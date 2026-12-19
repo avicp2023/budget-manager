@@ -1,27 +1,61 @@
-# ניהול תקציב
+# ניהול תקציב | Budget Manager
 
-אפליקציית Android לניהול הכנסות, הוצאות ותקציב אישי בעברית ובכיווניות RTL.
+אפליקציית Android לניהול תקציב אישי, הכנסות והוצאות, עם ממשק בעברית ובכיווניות RTL.
 
-## דרישות
-- Android 8.0 (API 26) ומעלה
-- נתונים מקומיים ב-SQLite; אין צורך בחיבור אינטרנט
+## בעברית
 
-## יכולות
-- הכנסות, הוצאות, קטגוריות ותקציבים
-- סטטיסטיקה לפי תקופה וקטגוריה עם תרשים טבעת בצבע ייחודי לכל קטגוריה
-- השוואת הכנסות והוצאות לפי קטגוריה לחודש הקודם, באותו מספר ימים, כולל סכום, הפרש ואחוז שינוי
-- השוואה כוללת גם קטגוריות ללא פעילות באחד החודשים או בשניהם
-- סיכום חודשי הכולל הוראות מחזוריות שצפויות בהמשך החודש
-- הוראות מחזוריות עם תאריך סיום או משך בחודשים
-- תאריך סיום מוצג בתנועות מחזוריות ובהגדרות; הערות המשתמש מוצגות לצד כל הוראה
-- PIN עם PBKDF2, תמיכה בספרות מקומיות והצגת ספרות בזמן הזנה
-- אפשרות לנעילת PIN מיד ביציאה או לאחר 5 או 10 דקות ברקע
-- טפסי הזנה מתכווצים ומתגלגלים בעת פתיחת המקלדת
-- פריסה רספונסיבית למסכים צרים
-- גיבוי JSON, שחזור וייצוא CSV
-- עיצוב בהיר בכחול חזק עם אייקון ארנק
+### דרישות
+- Android 8.0 (API 26) ומעלה.
+- הנתונים נשמרים מקומית במסד SQLite; אין צורך בחיבור לאינטרנט.
 
-## חתימה ועדכונים
-כל גרסה נבדקת מול טביעת החתימה של הגרסה היציבה הקודמת לפני פרסום. מפתח החתימה נשמר בין בניות.
+### יכולות עיקריות
+- רישום הכנסות והוצאות, ניהול קטגוריות ותקציבים.
+- הוראות מחזוריות להכנסות ולהוצאות, כולל תאריך סיום או משך בחודשים.
+- בחירת יום תחילת מחזור התקציב החודשי, למשל 15 בחודש, והתאמת התקציב והסטטיסטיקה החודשית למחזור זה.
+- סטטיסטיקה לפי יום, שבוע, מחזור חודשי ושנה.
+- השוואת קטגוריות לתקופה הקודמת, כולל סכומים, הפרשים ואחוזי שינוי.
+- פירוט הכנסות, הוצאות, קטגוריות, אמצעי תשלום וחיובים צפויים; ניתן לפתוח תנועות לעריכה או למחיקה.
+- חיפוש לפי תיאור, קטגוריה, סכום ותאריך.
+- נעילת PIN עם שמירה מאובטחת באמצעות PBKDF2, ואפשרות לנעילה מיידית או לאחר 5 או 10 דקות ברקע.
+- גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
+- ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
-עדכון אחרון: גרסה 2.5.0 מפרידה בין תחזית לפי הוראות מחזוריות קיימות לבין אומדן הוצאות משתנות המסומן כהערכה בלבד.
+### תחזית יתרה — גרסה 2.5.0
+התחזית מפרידה בין שלושה נתונים:
+1. תחזית לפי הוראות מחזוריות פעילות — הכנסות והוצאות עתידיות ידועות בלבד.
+2. אומדן הוצאות משתנות — הערכה שמוצגת בנפרד.
+3. תרחיש משולב — כולל את ההוראות המחזוריות ואת האומדן, ומסומן כמשוער.
+
+### הורדה ועדכונים
+הורידו את קובץ ה־APK העדכני בעמוד [Releases](https://github.com/avicp2023/budget-manager/releases). עדכונים מתפרסמים באותו מאגר ושומרים על תאימות חתימת ה־APK של הגרסאות הקודמות.
+
+---
+
+## English
+
+Budget Manager is an Android personal-finance app for tracking income, expenses and budgets. The interface is in Hebrew and uses right-to-left (RTL) layout.
+
+### Requirements
+- Android 8.0 (API 26) or later.
+- Data is stored locally in SQLite; an internet connection is not required.
+
+### Main features
+- Track income and expenses, manage categories and budgets.
+- Recurring income and expense instructions, with an end date or a duration in months.
+- Choose the monthly budget-cycle start day (for example, the 15th) and apply it to the monthly budget and statistics.
+- Statistics by day, week, budget cycle and year.
+- Compare categories with the previous period, including totals, differences and percentage changes.
+- Detailed views for income, expenses, categories, payment methods and expected recurring items, with editing and deletion.
+- Search by description, category, amount or date.
+- PIN lock with PBKDF2-based protection and options to lock immediately or after 5 or 10 minutes in the background.
+- JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
+- A light blue interface with summary cards and responsive layouts for small screens.
+
+### Balance forecast — version 2.5.0
+The forecast keeps three figures separate:
+1. **Existing recurring instructions:** known future recurring income and expenses only.
+2. **Variable-expense estimate:** an estimate shown separately.
+3. **Combined scenario:** recurring instructions plus the variable estimate, clearly marked as estimated.
+
+### Download and updates
+Download the latest APK from the [Releases page](https://github.com/avicp2023/budget-manager/releases). Updates are published in this repository and retain APK signing compatibility with previous versions.
