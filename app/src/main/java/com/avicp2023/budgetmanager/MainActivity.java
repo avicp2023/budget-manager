@@ -645,8 +645,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderWeeklySummary(LinearLayout parent,LocalDate today) {
-        LocalDate weekStart=today.with(java.time.temporal.TemporalAdjusters.previousOrSame(
-                java.time.DayOfWeek.MONDAY));
+        LocalDate weekStart=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay())[0];
         long income=db.sum("INCOME",weekStart.toString(),today.toString());
         long expense=db.sum("EXPENSE",weekStart.toString(),today.toString());
         List<BudgetDb.CategoryTotal> categories=db.categoryTotals(
@@ -902,9 +901,7 @@ public class MainActivity extends Activity {
         LocalDate today=LocalDate.now();
         if(period==0)return null;
         if(period==1){
-            LocalDate start=today.with(java.time.temporal.TemporalAdjusters.previousOrSame(
-                    java.time.DayOfWeek.MONDAY));
-            return new LocalDate[]{start,start.plusDays(6)};
+            return StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay());
         }
         if(period==2)return BudgetCycle.range(today,budgetCycleStartDay());
         LocalDate start=today.withDayOfYear(1);
@@ -1971,7 +1968,7 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,dp(45),0,dp(8),0,0));
         backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,dp(45),0,dp(8),0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
-        b.addView(infoCard("גרסה","ניהול תקציב 2.6.0",Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
+        b.addView(infoCard("גרסה","ניהול תקציב 2.6.1",Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
     }
 
