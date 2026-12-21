@@ -20,10 +20,10 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
-### תחזית יתרה — גרסה 2.6.0
+### תחזית יתרה — גרסה 2.6.1
 תחזית סוף המחזור מציגה את היתרה בתחילת המחזור, ההכנסות וההוצאות שנרשמו בפועל במחזור, ואת ההכנסות וההוצאות המחזוריות שעדיין צפויות. כל תנועה שכבר נרשמה נספרת פעם אחת בלבד.
 
-נוספה גם אפשרות להגדיר תקציב שבועי לקטגוריות הוצאה, לצד התקציב החודשי הקיים. במסך הראשי מוצג מעקב לפי קטגוריה, עם תנועות שנרשמו, חיובים מחזוריים עתידיים, פס התקדמות ויתרה או חריגה. השבוע נספר מיום שני עד יום ראשון.
+נוספה גם אפשרות להגדיר תקציב שבועי לקטגוריות הוצאה, לצד התקציב החודשי הקיים. במסך הראשי מוצג מעקב לפי קטגוריה, עם תנועות שנרשמו, חיובים מחזוריים עתידיים, פס התקדמות ויתרה או חריגה. השבוע נספר מיום ראשון עד שבת. אותה חלוקה משמשת גם את לשונית השבוע בסטטיסטיקה, ההשוואה לשבוע הקודם, הסיכום השבועי וסינון התנועות.
 
 התחזית ממשיכה להפריד בין שלושה נתונים:
 1. תחזית לפי הוראות מחזוריות פעילות — הכנסות והוצאות עתידיות ידועות בלבד.
@@ -55,10 +55,10 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
 
-### Balance forecast — version 2.6.0
+### Balance forecast — version 2.6.1
 The end-of-cycle forecast now shows the opening balance, income and expenses already recorded in the selected cycle, and future recurring income and expenses that are still scheduled. Posted transactions are counted only once.
 
-Weekly budgets are now available for expense categories alongside monthly budgets. The home screen shows a category-by-category tracker with recorded transactions, future recurring commitments, a progress bar, and the remaining amount or expected overrun. Weeks run Monday through Sunday.
+Weekly budgets are now available for expense categories alongside monthly budgets. The home screen shows a category-by-category tracker with recorded transactions, future recurring commitments, a progress bar, and the remaining amount or expected overrun. Weeks run Sunday through Saturday throughout weekly category budgets, statistics, previous-week comparisons, the home summary and transaction search.
 
 The forecast keeps three figures separate:
 1. **Existing recurring instructions:** known future recurring income and expenses only.
