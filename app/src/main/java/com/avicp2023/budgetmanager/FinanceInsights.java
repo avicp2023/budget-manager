@@ -39,6 +39,20 @@ public final class FinanceInsights {
         return currentBalance+futureRecurringIncome-futureRecurringExpenses;
     }
 
+    /**
+     * Forecasts the end-of-cycle balance from the cycle opening balance,
+     * posted transactions in the cycle, and future unposted recurring items.
+     * Posted transactions are included once; do not add them to currentBalance again.
+     */
+    public static long projectedBalanceFromCycle(long openingBalance,
+                                                  long actualIncome,
+                                                  long actualExpenses,
+                                                  long futureRecurringIncome,
+                                                  long futureRecurringExpenses) {
+        return openingBalance+actualIncome-actualExpenses+
+                futureRecurringIncome-futureRecurringExpenses;
+    }
+
     /** Transparent month-end formula: balance + future income - future expenses - variable estimate. */
     public static long projectedEndBalanceWithVariableExpenses(long currentBalance,
                                                                long futureRecurringIncome,
