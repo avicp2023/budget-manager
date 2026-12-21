@@ -16,15 +16,25 @@ public class StatisticsPeriodsTest {
         assertEquals(previous[0],previous[1]);
     }
 
-    @Test public void weeklyComparisonUsesTwoAdjacentSevenDayWeeks() {
+    @Test public void weeklyComparisonUsesSundayThroughSaturdayForBothWeeks() {
         LocalDate[] current=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,15);
         LocalDate[] previous=StatisticsPeriods.previousRange(today,StatisticsPeriods.WEEK,15);
-        assertEquals(LocalDate.of(2026,12,14),current[0]);
-        assertEquals(LocalDate.of(2026,12,20),current[1]);
-        assertEquals(LocalDate.of(2026,12,7),previous[0]);
-        assertEquals(LocalDate.of(2026,12,13),previous[1]);
+        assertEquals(LocalDate.of(2026,12,13),current[0]);
+        assertEquals(LocalDate.of(2026,12,19),current[1]);
+        assertEquals(LocalDate.of(2026,12,6),previous[0]);
+        assertEquals(LocalDate.of(2026,12,12),previous[1]);
         assertEquals(7,java.time.temporal.ChronoUnit.DAYS.between(current[0],current[1])+1);
         assertEquals(7,java.time.temporal.ChronoUnit.DAYS.between(previous[0],previous[1])+1);
+    }
+
+    @Test public void sundayWeekRangeCorrectlyCrossesCalendarYear() {
+        LocalDate newYearDay=LocalDate.of(2026,1,1);
+        LocalDate[] current=StatisticsPeriods.range(newYearDay,StatisticsPeriods.WEEK,1);
+        LocalDate[] previous=StatisticsPeriods.previousRange(newYearDay,StatisticsPeriods.WEEK,1);
+        assertEquals(LocalDate.of(2025,12,28),current[0]);
+        assertEquals(LocalDate.of(2026,1,3),current[1]);
+        assertEquals(LocalDate.of(2025,12,21),previous[0]);
+        assertEquals(LocalDate.of(2025,12,27),previous[1]);
     }
 
     @Test public void monthlyRangeFollowsConfiguredBudgetCycle() {
