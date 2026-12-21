@@ -2017,7 +2017,7 @@ public class MainActivity extends Activity {
         form.addView(text("התמונה תיחתך לריבוע, תוקטן ל־96×96 ותישמר כ־PNG בתוך האפליקציה.",
                 10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(3),0,dp(5)));
         form.addView(fieldLabel("תקציב חודשי"));form.addView(mb);
-        form.addView(fieldLabel("תקציב שבועי · שבוע מיום שני עד יום ראשון"));form.addView(wb);
+        form.addView(fieldLabel("תקציב שבועי · שבוע מיום ראשון עד שבת"));form.addView(wb);
         form.addView(text("התקציב השבועי והחודשי לקטגוריות מוצג במסך הראשי במעקב תקציבי קטגוריות.",
                 10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(3),0,dp(5)));
         form.addView(fieldLabel("תקציב שנתי"));form.addView(yb);
