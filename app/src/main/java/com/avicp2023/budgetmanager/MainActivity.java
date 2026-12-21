@@ -452,6 +452,7 @@ public class MainActivity extends Activity {
         View yearlyBudgetCard=budgetCard("תקציב שנתי",yBudget,yearlyExpense);
         yearlyBudgetCard.setOnClickListener(v->showAggregateDetailsForPeriod("EXPENSE",StatisticsPeriods.YEAR));
         b.addView(yearlyBudgetCard,params(-1,-2,0,0,0,15));
+        renderCategoryBudgetTracking(b,today);
         addText(b,"תנועות אחרונות",16,Color.rgb(18,45,86),true,0,8);
         List<BudgetDb.TransactionRecord> recent=db.recentTransactions(5);
         if(recent.isEmpty()) b.addView(emptyMessage("עדיין אין תנועות. הוסף הכנסה או הוצאה כדי להתחיל."));
@@ -481,13 +482,17 @@ public class MainActivity extends Activity {
 
         int elapsedDays=(int)Math.max(1,ChronoUnit.DAYS.between(cycleStart,today)+1);
         int remainingDays=(int)Math.max(0,ChronoUnit.DAYS.between(today,cycleEnd));
+        long actualCycleIncome=db.sum("INCOME",cycleStart.toString(),today.toString());
+        long actualCycleExpenses=db.sum("EXPENSE",cycleStart.toString(),today.toString());
+        long cycleOpeningBalance=balance-actualCycleIncome+actualCycleExpenses;
         long nonRecurringExpensesToDate=db.sumNonRecurring("EXPENSE",cycleStart.toString(),today.toString());
         long futureRecurringIncome=tomorrow.isAfter(cycleEnd)?0:
                 db.sumFutureRecurring("INCOME",tomorrow.toString(),cycleEnd.toString());
         long remainingVariableExpenses=FinanceInsights.projectedVariableExpenses(
                 nonRecurringExpensesToDate,elapsedDays,remainingDays);
-        long committedForecastBalance=FinanceInsights.projectedBalanceFromRecurring(
-                balance,futureRecurringIncome,futureRecurringExpenses);
+        long committedForecastBalance=FinanceInsights.projectedBalanceFromCycle(
+                cycleOpeningBalance,actualCycleIncome,actualCycleExpenses,
+                futureRecurringIncome,futureRecurringExpenses);
         long forecastEndBalance=FinanceInsights.projectedEndBalanceWithVariableExpenses(
                 committedForecastBalance,0,0,remainingVariableExpenses);
 
@@ -496,12 +501,19 @@ public class MainActivity extends Activity {
         committedForecastCard.addView(text(money(committedForecastBalance),23,
                 committedForecastBalance>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
         committedForecastCard.addView(text("יתרה צפויה בסוף המחזור · ללא אומדנים",11,Color.rgb(45,92,158),true));
-        committedForecastCard.addView(text("יתרה נוכחית: "+money(balance),11,Color.rgb(45,92,158),true));
+        committedForecastCard.addView(text("יתרה בתחילת המחזור: "+money(cycleOpeningBalance),
+                11,Color.rgb(45,92,158),true));
+        committedForecastCard.addView(text("הכנסות בפועל שנרשמו במחזור: +"+money(actualCycleIncome),
+                11,Color.rgb(35,145,112),true));
+        committedForecastCard.addView(text("הוצאות בפועל שנרשמו במחזור: −"+money(actualCycleExpenses),
+                11,Color.rgb(190,74,91),true));
+        committedForecastCard.addView(text("יתרה נוכחית: "+money(balance)+" · כבר כוללת את התנועות בפועל",
+                10,Color.rgb(45,92,158),false));
         committedForecastCard.addView(text("הכנסות מחזוריות מתוזמנות: +"+money(futureRecurringIncome),
                 11,Color.rgb(35,145,112),true));
         committedForecastCard.addView(text("הוצאות מחזוריות מתוזמנות: −"+money(futureRecurringExpenses),
                 11,Color.rgb(190,74,91),true));
-        committedForecastCard.addView(text("מבוסס רק על הוראות מחזוריות פעילות עם סכום ותאריך חיוב. אינו כולל הוצאות משתנות משוערות.",
+        committedForecastCard.addView(text("החישוב כולל יתרה בתחילת המחזור, תנועות שנרשמו בפועל וחיובים מחזוריים שעדיין צפויים. כל תנועה בפועל נספרת פעם אחת בלבד; אין כאן אומדן הוצאות משתנות.",
                 10,Color.rgb(103,122,148),false));
         committedForecastCard.addView(text("תקופה: "+DateFormats.display(cycleStart.toString())+" – "+
                 DateFormats.display(cycleEnd.toString())+" · "+remainingDays+" ימים נותרו",
@@ -526,7 +538,7 @@ public class MainActivity extends Activity {
                 10,Color.rgb(103,122,148),false));
         parent.addView(combinedForecastCard,params(-1,-2,0,0,0,7));
 
-        renderBudgetAlerts(parent,cycleStart,cycleEnd,projectedExpense,monthlyBudget);
+        renderBudgetAlerts(parent,today,cycleStart,cycleEnd,projectedExpense,monthlyBudget);
         renderSavingsGoal(parent);
         renderWeeklySummary(parent,today);
         renderSuspiciousTransactions(parent,today);
@@ -558,9 +570,28 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    private void renderBudgetAlerts(LinearLayout parent,LocalDate cycleStart,LocalDate cycleEnd,
+    private void renderBudgetAlerts(LinearLayout parent,LocalDate today,LocalDate cycleStart,LocalDate cycleEnd,
                                     long cycleExpense,long monthlyBudget) {
         List<String[]> alerts=new ArrayList<>();
+        LocalDate[] weekRange=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay());
+        LocalDate weekStart=weekRange[0],weekEnd=weekRange[1];
+        String weekKey=weekStart.toString();
+        Map<Long,Long> weeklyCategoryAmounts=new LinkedHashMap<>();
+        for(BudgetDb.CategoryTotal item:db.categoryTotalsIncludingRecurringForecast(
+                weekStart.toString(),weekEnd.toString(),"EXPENSE"))
+            weeklyCategoryAmounts.put(item.categoryId,item.total);
+        for(BudgetDb.Category category:db.categories("EXPENSE")){
+            if(category.weeklyBudget<=0)continue;
+            long used=weeklyCategoryAmounts.containsKey(category.id)?weeklyCategoryAmounts.get(category.id):0;
+            if(used>=category.weeklyBudget)
+                alerts.add(new String[]{"budget_week_"+weekKey+"_category_"+category.id+"_over",
+                        categoryIconLabel(category.icon)+" "+category.name+": חריגה צפויה מהתקציב השבועי של "+money(used-category.weeklyBudget)+"."});
+            else {
+                int pct=FinanceInsights.budgetUsagePercent(used,category.weeklyBudget);
+                if(pct>=80)alerts.add(new String[]{"budget_week_"+weekKey+"_category_"+category.id+"_80",
+                        categoryIconLabel(category.icon)+" "+category.name+": נוצלו או מתוזמנים "+pct+"% מהתקציב השבועי."});
+            }
+        }
         String cycleKey=cycleStart.toString();
         if(monthlyBudget>0){
             int pct=FinanceInsights.budgetUsagePercent(cycleExpense,monthlyBudget);
@@ -692,6 +723,94 @@ public class MainActivity extends Activity {
         amountView.setAutoSizeTextTypeUniformWithConfiguration(12,18,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         c.addView(amountView);
         return c;
+    }
+
+    private void renderCategoryBudgetTracking(LinearLayout parent,LocalDate today) {
+        List<BudgetDb.Category> categories=db.categories("EXPENSE");
+        boolean hasBudgets=false;
+        for(BudgetDb.Category category:categories) {
+            if(category.weeklyBudget>0||category.monthlyBudget>0){hasBudgets=true;break;}
+        }
+
+        addText(parent,"מעקב תקציבי קטגוריות",16,Color.rgb(18,45,86),true,0,8);
+        addText(parent,"כאן רואים כמה נרשם בכל קטגוריה, אילו חיובים מחזוריים עוד צפויים, והאם התקציב השבועי או החודשי עלול להיחרג.",
+                10,Color.rgb(103,122,148),false,0,7);
+        if(!hasBudgets) {
+            parent.addView(emptyMessage("עדיין לא הוגדרו תקציבים לקטגוריות. היכנס להגדרות ← קטגוריות, בחר קטגוריה והגדר לה תקציב שבועי או חודשי."));
+            return;
+        }
+
+        LocalDate[] week=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay());
+        LocalDate weekStart=week[0],weekEnd=week[1];
+        LocalDate[] month=BudgetCycle.range(today,budgetCycleStartDay());
+        LocalDate cycleStart=month[0],cycleEnd=month[1];
+
+        for(BudgetDb.Category category:categories) {
+            if(category.weeklyBudget<=0&&category.monthlyBudget<=0)continue;
+            LinearLayout categoryCard=card();
+            categoryCard.addView(text(categoryIconLabel(category.icon)+" "+category.name,
+                    14,Color.rgb(20,48,91),true));
+            if(category.weeklyBudget>0) {
+                String label="שבוע · "+DateFormats.display(weekStart.toString())+" – "+DateFormats.display(weekEnd.toString());
+                addCategoryBudgetMeter(categoryCard,category,label,category.weeklyBudget,
+                        weekStart,weekEnd,StatisticsPeriods.WEEK);
+            }
+            if(category.monthlyBudget>0) {
+                String label="מחזור חודשי · "+DateFormats.display(cycleStart.toString())+" – "+DateFormats.display(cycleEnd.toString());
+                addCategoryBudgetMeter(categoryCard,category,label,category.monthlyBudget,
+                        cycleStart,cycleEnd,StatisticsPeriods.MONTH);
+            }
+            parent.addView(categoryCard,params(-1,-2,0,0,0,7));
+        }
+    }
+
+    private void addCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,String periodLabel,
+                                        long budget,LocalDate start,LocalDate end,int statisticsPeriod) {
+        long recorded=db.sumCategory(category.id,"EXPENSE",start.toString(),end.toString());
+        long futureRecurring=db.sumFutureRecurringForCategory("EXPENSE",category.id,start.toString(),end.toString());
+        long planned=recorded+futureRecurring;
+        int exactPercent=budget<=0?0:(int)Math.max(0,Math.round(planned*100.0/budget));
+        int progress=Math.max(0,Math.min(100,exactPercent));
+
+        LinearLayout meter=new LinearLayout(this);
+        meter.setOrientation(LinearLayout.VERTICAL);
+        meter.setPadding(dp(9),dp(8),dp(9),dp(8));
+        meter.setBackground(rounded(Color.rgb(246,249,253),12));
+
+        LinearLayout heading=row();
+        heading.addView(text(periodLabel,11,Color.rgb(45,92,158),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(text("תקציב: "+money(budget),11,Color.rgb(20,48,91),true));
+        meter.addView(heading);
+
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(progress);
+        int statusColor=planned>budget?Color.rgb(177,91,103):
+                exactPercent>=80?Color.rgb(202,137,45):Color.rgb(53,130,111);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(statusColor));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
+        meter.addView(bar,params(-1,dp(7),0,dp(6),0,dp(5)));
+
+        meter.addView(text("תנועות שנרשמו במחזור: "+money(recorded)+
+                "   ·   חיובים מחזוריים שעוד צפויים: "+money(futureRecurring),
+                10,Color.rgb(103,122,148),false));
+        String status;
+        if(recorded>budget) {
+            status="חריגה בתנועות שנרשמו: "+money(recorded-budget);
+        } else if(planned>budget) {
+            status="צפויה חריגה של "+money(planned-budget)+" כולל החיובים המחזוריים";
+        } else {
+            status="נותרו לפי התכנון "+money(budget-planned);
+        }
+        meter.addView(text("שימוש צפוי: "+money(planned)+" מתוך "+money(budget)+
+                " · "+exactPercent+"% · "+status,
+                10,statusColor,true),params(-1,-2,0,dp(4),0,0));
+
+        meter.setOnClickListener(v->showCategoryDetailsForPeriod(
+                new BudgetDb.CategoryTotal(category.id,category.name,category.icon,recorded),
+                "EXPENSE",statisticsPeriod));
+        parent.addView(meter,params(-1,-2,0,dp(7),0,0));
     }
 
     private View budgetCard(String label,long budget,long used) {
@@ -1852,7 +1971,7 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,dp(45),0,dp(8),0,0));
         backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,dp(45),0,dp(8),0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
-        b.addView(infoCard("גרסה","ניהול תקציב 2.4.7",Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
+        b.addView(infoCard("גרסה","ניהול תקציב 2.6.0",Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
     }
 
@@ -1884,11 +2003,13 @@ public class MainActivity extends Activity {
         pendingCategoryIconPreview=iconPreview;
 
         EditText mb=edit("תקציב חודשי לקטגוריה (אופציונלי)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText wb=edit("תקציב שבועי לקטגוריית הוצאה (אופציונלי)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText yb=edit("תקציב שנתי לקטגוריה (אופציונלי)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         if(existing!=null){
             name.setText(existing.name);
             type.setSelection("INCOME".equals(existing.type)?1:0);
             mb.setText(formatInput(existing.monthlyBudget));
+            wb.setText(formatInput(existing.weeklyBudget));
             yb.setText(formatInput(existing.yearlyBudget));
         }
         form.addView(fieldLabel("שם"));form.addView(name);
@@ -1899,6 +2020,9 @@ public class MainActivity extends Activity {
         form.addView(text("התמונה תיחתך לריבוע, תוקטן ל־96×96 ותישמר כ־PNG בתוך האפליקציה.",
                 10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(3),0,dp(5)));
         form.addView(fieldLabel("תקציב חודשי"));form.addView(mb);
+        form.addView(fieldLabel("תקציב שבועי · שבוע מיום שני עד יום ראשון"));form.addView(wb);
+        form.addView(text("התקציב השבועי והחודשי לקטגוריות מוצג במסך הראשי במעקב תקציבי קטגוריות.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(3),0,dp(5)));
         form.addView(fieldLabel("תקציב שנתי"));form.addView(yb);
 
         showFormDialog(existing==null?"הוספת קטגוריה":"עריכת קטגוריה",form,"שמירה",()->{
@@ -1906,10 +2030,11 @@ public class MainActivity extends Activity {
             if(n.isEmpty()){name.setError("נדרש שם");return false;}
             String t=type.getSelectedItemPosition()==1?"INCOME":"EXPENSE";
             String ic=selectedIcon[0];
-            long m=parseMoney(mb.getText().toString()),y=parseMoney(yb.getText().toString());
+            long m=parseMoney(mb.getText().toString()),w=parseMoney(wb.getText().toString()),y=parseMoney(yb.getText().toString());
             if(m<0){mb.setError("סכום לא תקין");return false;}
+            if(w<0){wb.setError("סכום לא תקין");return false;}
             if(y<0){yb.setError("סכום לא תקין");return false;}
-            if(existing==null)db.addCategory(n,ic,t,m,y);else db.updateCategory(existing.id,n,ic,t,m,y);
+            if(existing==null)db.addCategory(n,ic,t,m,w,y);else db.updateCategory(existing.id,n,ic,t,m,w,y);
             toast("הקטגוריה נשמרה");render();return true;
         });
     }
