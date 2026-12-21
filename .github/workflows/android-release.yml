@@ -65,7 +65,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.5.0.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.6.0.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -88,11 +88,16 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.0
+          tag_name: v2.6.0
           target_commitish: budget-manager
-          name: ניהול תקציב v2.5.0
+          name: ניהול תקציב v2.6.0
           body: |
-            גרסה 2.5.0 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.6.0 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+
+            - תחזית סוף המחזור מציגה בנפרד יתרה בתחילת המחזור, הכנסות והוצאות שנרשמו בפועל, והכנסות והוצאות מחזוריות שעדיין צפויות. כל תנועה בפועל נספרת פעם אחת בלבד.
+            - נוספו תקציבים שבועיים לקטגוריות, לצד התקציב החודשי הקיים.
+            - במסך הראשי נוסף מעקב תקציבי קטגוריות עם פס התקדמות, סכום שנרשם, חיובים מחזוריים צפויים, יתרה לתקציב או חריגה.
+            - השבוע התקציבי מוגדר מיום שני עד יום ראשון; התקציב החודשי ממשיך להתאים ליום תחילת המחזור שהוגדר בהגדרות.
 
             - תאריך תחילת הנתונים נקבע אוטומטית לפי התנועה הראשונה שנשמרה באפליקציה ונשמר בהגדרות הנתונים
             - תיקון היתרה הכוללת: היא מסוכמת כעת מאותו תאריך תחילת שימוש ועד היום, כמו פירוט ״הכול״ בסטטיסטיקה; תנועות עתידיות אינן נכללות ביתרה הנוכחית
@@ -184,7 +189,7 @@ jobs:
             - לחיצה על סיכומי הכנסות, הוצאות ומאזן פותחת פירוט תנועות מלא לתקופה הנבחרת
             - ברירת המחדל בהוספת הוצאה היא קטגוריית מזון וקניות, ובהוספת הכנסה הכנסה נוספת
             - הזנת תאריך DD/MM ללא שנה משתמשת אוטומטית בשנה הנוכחית
-          files: dist/nihul-taktziv-v2.5.0.apk
+          files: dist/nihul-taktziv-v2.6.0.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
