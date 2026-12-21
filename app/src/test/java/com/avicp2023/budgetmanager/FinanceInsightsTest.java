@@ -37,6 +37,21 @@ public class FinanceInsightsTest {
         assertEquals(105000,FinanceInsights.projectedBalanceFromRecurring(100000,20000,15000));
     }
 
+    @Test public void cycleForecastIncludesPostedTransactionsAndFutureRecurringOnce() {
+        assertEquals(113000,FinanceInsights.projectedBalanceFromCycle(
+                80000,30000,12000,20000,5000));
+    }
+
+    @Test public void cycleForecastMatchesCurrentBalancePlusOnlyFutureRecurring() {
+        long openingBalance=80000;
+        long actualIncome=30000;
+        long actualExpenses=12000;
+        long currentBalance=openingBalance+actualIncome-actualExpenses;
+        long forecast=FinanceInsights.projectedBalanceFromCycle(
+                openingBalance,actualIncome,actualExpenses,20000,5000);
+        assertEquals(currentBalance+20000-5000,forecast);
+    }
+
     @Test public void variableEstimateIsAppliedOnlyInSeparateCombinedScenario() {
         long recurringOnly=FinanceInsights.projectedBalanceFromRecurring(100000,20000,15000);
         assertEquals(95000,FinanceInsights.projectedEndBalanceWithVariableExpenses(
