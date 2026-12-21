@@ -18,7 +18,7 @@ public final class StatisticsPeriods {
             case DAY:
                 return new LocalDate[]{date,date};
             case WEEK: {
-                LocalDate start=date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+                LocalDate start=date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
                 return new LocalDate[]{start,start.plusDays(6)};
             }
             case MONTH:
@@ -43,7 +43,7 @@ public final class StatisticsPeriods {
                 return new LocalDate[]{previous,previous};
             }
             case WEEK: {
-                LocalDate start=date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(1);
+                LocalDate start=date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)).minusWeeks(1);
                 return new LocalDate[]{start,start.plusDays(6)};
             }
             case MONTH:
