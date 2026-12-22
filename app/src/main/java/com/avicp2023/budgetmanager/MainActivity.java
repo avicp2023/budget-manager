@@ -473,6 +473,7 @@ public class MainActivity extends Activity {
         cycleIncomeCard.setOnClickListener(v->showAggregateDetailsForPeriod("INCOME",StatisticsPeriods.MONTH));
         cycleExpenseCard.setOnClickListener(v->showAggregateDetailsForPeriod("EXPENSE",StatisticsPeriods.MONTH));
         addSummaryPair(b,cycleIncomeCard,cycleExpenseCard,14);
+        addText(b,"הסכומים במחזור כוללים שלושה חלקים: תנועות עד היום, תנועות שכבר הוזנו עם תאריך עתידי והוראות מחזוריות שטרם נרשמו. לחץ על הסכום כדי לראות פירוט נפרד ולוודא שהכול מסתכם.",10,Color.rgb(103,122,148),false,0,8);
         renderFinanceInsights(b,today,balance,income,expense,mBudget,cycleStart,cycleEnd);
         addText(b,"תקציבים",16,Color.rgb(18,45,86),true,0,8);
         String cycleLabel=DateFormats.display(cycleStart.toString())+" – "+DateFormats.display(cycleEnd.toString());
@@ -534,27 +535,27 @@ public class MainActivity extends Activity {
                 committedForecastBalance,0,0,remainingVariableExpenses);
 
         LinearLayout committedForecastCard=card();
-        committedForecastCard.addView(text("תחזית לפי הוראות מחזוריות קיימות",15,Color.rgb(20,48,91),true));
+        committedForecastCard.addView(text("תחזית יתרה לסוף המחזור · לפי נתונים ידועים",15,Color.rgb(20,48,91),true));
         committedForecastCard.addView(text(money(committedForecastBalance),23,
                 committedForecastBalance>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
-        committedForecastCard.addView(text("יתרה צפויה בסוף המחזור · ללא אומדנים",11,Color.rgb(45,92,158),true));
+        committedForecastCard.addView(text("לא היתרה הנוכחית: חישוב של מה שצפוי להיכנס ולצאת עד סוף המחזור, ללא אומדן הוצאות משתנות.",11,Color.rgb(45,92,158),true));
         committedForecastCard.addView(text("יתרה בתחילת המחזור: "+money(cycleOpeningBalance),
                 11,Color.rgb(45,92,158),true));
-        committedForecastCard.addView(text("הכנסות בפועל שנרשמו במחזור: +"+money(actualCycleIncome),
+        committedForecastCard.addView(text("הכנסות שנרשמו עד היום: +"+money(actualCycleIncome),
                 11,Color.rgb(35,145,112),true));
-        committedForecastCard.addView(text("הוצאות בפועל שנרשמו במחזור: −"+money(actualCycleExpenses),
+        committedForecastCard.addView(text("הוצאות שנרשמו עד היום: −"+money(actualCycleExpenses),
                 11,Color.rgb(190,74,91),true));
         committedForecastCard.addView(text("יתרה נוכחית: "+money(balance)+" · כבר כוללת את התנועות בפועל",
                 10,Color.rgb(45,92,158),false));
-        committedForecastCard.addView(text("הכנסות מחזוריות מתוזמנות: +"+money(futureRecurringIncome),
+        committedForecastCard.addView(text("הכנסות מהוראות מחזוריות שטרם נרשמו: +"+money(futureRecurringIncome),
                 11,Color.rgb(35,145,112),true));
-        committedForecastCard.addView(text("הוצאות מחזוריות מתוזמנות: −"+money(futureRecurringExpenses),
+        committedForecastCard.addView(text("הוצאות מהוראות מחזוריות שטרם נרשמו: −"+money(futureRecurringExpenses),
                 11,Color.rgb(190,74,91),true));
-        committedForecastCard.addView(text("הכנסות עתידיות שהוזנו מראש: +"+money(futureEnteredIncome),
+        committedForecastCard.addView(text("הכנסות שהוזנו עם תאריך עתידי: +"+money(futureEnteredIncome),
                 11,Color.rgb(35,145,112),true));
-        committedForecastCard.addView(text("הוצאות עתידיות שהוזנו מראש: −"+money(futureEnteredExpenses),
+        committedForecastCard.addView(text("הוצאות שהוזנו עם תאריך עתידי: −"+money(futureEnteredExpenses),
                 11,Color.rgb(190,74,91),true));
-        committedForecastCard.addView(text("התחזית כוללת תנועות בפועל, תנועות עתידיות שהוזנו מראש והוראות מחזוריות שטרם נרשמו. כל סכום נספר פעם אחת בלבד; אין כאן אומדן הוצאות משתנות.",
+        committedForecastCard.addView(text("הסכום מחושב מיתרת הפתיחה, מהתנועות שנרשמו עד היום, מתנועות שהוזנו לתאריך עתידי ומהוראות מחזוריות שטרם נרשמו. אומדן ההוצאות המשתנות מוצג בנפרד.",
                 10,Color.rgb(103,122,148),false));
         committedForecastCard.addView(text("תקופה: "+DateFormats.display(cycleStart.toString())+" – "+
                 DateFormats.display(cycleEnd.toString())+" · "+remainingDays+" ימים נותרו",
