@@ -91,4 +91,33 @@ public final class FinanceInsights {
     public static boolean hasReachedBudgetPercent(long used,long budget,double percent) {
         return budget>0&&percent>=0&&used*100.0>=budget*percent;
     }
+
+    /** A reconciled breakdown: entered through today + future-dated entries + unposted recurring. */
+    public static final class PeriodBreakdown {
+        public final long recordedThroughToday;
+        public final long enteredForFutureDates;
+        public final long unpostedRecurring;
+        public final long total;
+
+        private PeriodBreakdown(long recorded,long futureEntered,long recurring) {
+            if(recorded<0||futureEntered<0||recurring<0)
+                throw new IllegalArgumentException("Period components cannot be negative");
+            this.recordedThroughToday=recorded;
+            this.enteredForFutureDates=futureEntered;
+            this.unpostedRecurring=recurring;
+            this.total=Math.addExact(Math.addExact(recorded,futureEntered),recurring);
+        }
+    }
+
+    public static PeriodBreakdown periodBreakdown(long recorded,long futureEntered,long recurring) {
+        return new PeriodBreakdown(recorded,futureEntered,recurring);
+    }
+
+    public static PeriodBreakdown combinePeriodBreakdowns(PeriodBreakdown first,PeriodBreakdown second) {
+        if(first==null||second==null)throw new IllegalArgumentException("Both period breakdowns are required");
+        return periodBreakdown(
+                Math.addExact(first.recordedThroughToday,second.recordedThroughToday),
+                Math.addExact(first.enteredForFutureDates,second.enteredForFutureDates),
+                Math.addExact(first.unpostedRecurring,second.unpostedRecurring));
+    }
 }
