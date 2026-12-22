@@ -447,7 +447,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(categoryId>0&&rule.categoryId!=categoryId)continue;
 
             LocalDate due=LocalDate.parse(rule.nextDue);
-            LocalDate anchor=parseAnchor(rule.anchorDate,rule.nextDue);
+            LocalDate storedAnchor=parseAnchor(rule.anchorDate,rule.nextDue);
+            LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,storedAnchor);
             LocalDate ruleEnd=(rule.endDate==null||rule.endDate.trim().isEmpty())
                     ?until:LocalDate.parse(rule.endDate);
             LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
@@ -671,6 +672,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 (nextDue.equals(existing.nextDue)
                         ?parseAnchor(existing.anchorDate,existing.nextDue)
                         :LocalDate.parse(nextDue));
+        anchor=RecurringDates.alignAnchorToCurrentDue(LocalDate.parse(nextDue),frequency,anchor);
         ContentValues v=new ContentValues();
         v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
         v.put("category_name",category.name);v.put("category_icon",category.icon);
@@ -701,6 +703,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     ?parseAnchor(previousRule.anchorDate,previousRule.nextDue)
                     :LocalDate.parse(date);
             LocalDate occurrenceDate=LocalDate.parse(date);
+            anchor=RecurringDates.alignAnchorToCurrentDue(occurrenceDate,frequency,anchor);
             LocalDate next=nextDate(occurrenceDate,frequency,anchor);
             LocalDate today=LocalDate.now();
             while(!next.isAfter(today))next=nextDate(next,frequency,anchor);
@@ -738,8 +741,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(active) {
             RecurringRule rule=recurringRule(id);
             if(rule!=null) {
-                LocalDate anchor=parseAnchor(rule.anchorDate,rule.nextDue);
                 LocalDate due=LocalDate.parse(rule.nextDue);
+                LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,
+                        parseAnchor(rule.anchorDate,rule.nextDue));
                 LocalDate today=LocalDate.now();
                 while(due.isBefore(today))due=nextDate(due,rule.frequency,anchor);
                 v.put("next_due",due.toString());
@@ -771,7 +775,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                 String next = c.getString(c.getColumnIndexOrThrow("next_due"));
                 String end = c.getString(c.getColumnIndexOrThrow("end_date"));
                 LocalDate due = LocalDate.parse(next);
-                LocalDate anchor=parseAnchor(c.getString(c.getColumnIndexOrThrow("anchor_date")),next);
+                LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,frequency,
+                        parseAnchor(c.getString(c.getColumnIndexOrThrow("anchor_date")),next));
                 while (due.isBefore(dataStart)) due=nextDate(due,frequency,anchor);
                 while (!due.isAfter(today) && (end == null || end.isEmpty() || !due.isAfter(LocalDate.parse(end)))) {
                     addTransaction(type, amount, categoryId, categoryName, categoryIcon, note, due.toString(), "הוראת קבע", id, due.toString());
@@ -779,6 +784,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 }
                 ContentValues v = new ContentValues();
                 v.put("next_due", due.toString());
+                v.put("anchor_date",anchor.toString());
                 if (end != null && !end.isEmpty() && due.isAfter(LocalDate.parse(end))) v.put("active", 0);
                 db.update("recurring", v, "_id=?", new String[]{String.valueOf(id)});
             }
