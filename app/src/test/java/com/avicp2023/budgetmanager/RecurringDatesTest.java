@@ -27,7 +27,9 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2025,2,28),nonLeap);
         LocalDate following=RecurringDates.next(nonLeap,"YEARLY",anchor);
         assertEquals(LocalDate.of(2026,2,28),following);
-        assertEquals(LocalDate.of(2028,2,29),RecurringDates.next(following,"YEARLY",anchor));
+        LocalDate nextNonLeap=RecurringDates.next(following,"YEARLY",anchor);
+        assertEquals(LocalDate.of(2027,2,28),nextNonLeap);
+        assertEquals(LocalDate.of(2028,2,29),RecurringDates.next(nextNonLeap,"YEARLY",anchor));
     }
     @Test public void durationDoesNotIncludeTheNextAnniversaryCharge() {
         assertEquals(LocalDate.of(2027,3,9),RecurringDates.durationEndDate(LocalDate.of(2027,1,10),2));
