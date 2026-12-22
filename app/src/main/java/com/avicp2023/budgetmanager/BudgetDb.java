@@ -658,7 +658,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate anchor=(date.equals(previousTransactionDate)&&previousRule!=null)
                     ?parseAnchor(previousRule.anchorDate,previousRule.nextDue)
                     :LocalDate.parse(date);
-            LocalDate next=nextDate(anchor,frequency,anchor);
+            LocalDate occurrenceDate=LocalDate.parse(date);
+            LocalDate next=nextDate(occurrenceDate,frequency,anchor);
             LocalDate today=LocalDate.now();
             while(!next.isAfter(today))next=nextDate(next,frequency,anchor);
 
