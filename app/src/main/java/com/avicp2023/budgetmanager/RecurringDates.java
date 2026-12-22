@@ -5,9 +5,35 @@ import java.time.LocalDate;
 public final class RecurringDates {
     private RecurringDates() { }
 
+    /**
+     * Reconciles a stored anchor with the next due date before calculating another
+     * occurrence. If the current due date no longer belongs to the anchored schedule,
+     * it becomes the new anchor. Legitimate month-end and leap-day clamping is retained.
+     */
+    public static LocalDate alignAnchorToCurrentDue(LocalDate current,String frequency,
+                                                     LocalDate anchor) {
+        if(current==null)throw new IllegalArgumentException("current date is required");
+        if(anchor==null)return current;
+        String interval=frequency==null?"MONTHLY":frequency;
+        switch(interval) {
+            case "MONTHLY":
+            case "BIMONTHLY": {
+                int expectedDay=Math.min(anchor.getDayOfMonth(),current.lengthOfMonth());
+                return current.getDayOfMonth()==expectedDay?anchor:current;
+            }
+            case "YEARLY": {
+                int expectedDay=Math.min(anchor.getDayOfMonth(),current.lengthOfMonth());
+                return current.getMonthValue()==anchor.getMonthValue()&&
+                        current.getDayOfMonth()==expectedDay?anchor:current;
+            }
+            default:
+                return anchor;
+        }
+    }
+
     public static LocalDate next(LocalDate current,String frequency,LocalDate anchor) {
         if(current==null)throw new IllegalArgumentException("current date is required");
-        if(anchor==null)anchor=current;
+        anchor=alignAnchorToCurrentDue(current,frequency,anchor);
         switch(frequency==null?"MONTHLY":frequency) {
             case "DAILY": return current.plusDays(1);
             case "WEEKLY": return current.plusWeeks(1);
