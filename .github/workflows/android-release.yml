@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.0.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.1.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,9 +103,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.0
+          tag_name: v2.8.1
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.0
+          name: ניהול תקציב v2.8.1
           body: |
             גרסה 2.8.0 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
 
@@ -124,8 +124,10 @@ jobs:
             - איחוד חישוב מועדי ההוראות המחזוריות למנגנון אחד עבור הסכום הכולל, פירוט התנועות והסטטיסטיקה, כולל שמירה על יום העוגן בסוף חודש ובשנים מעוברות.
             - פירוט המחזור מציג כל סכום בנפרד ומתריע כאשר סכום ההוראות המחזוריות ברשימה אינו תואם לסכום התחזית.
             - שינוי ניסוח תחזית סוף המחזור כדי להבדיל בינה לבין היתרה הנוכחית ובין אומדן ההוצאות המשתנות.
+            - תיקון יום העוגן של הוראה מחזורית כאשר תאריך החיוב הבא אינו תואם לעוגן הישן, כדי למנוע שני חיובים בהפרש קצר ולא צפוי.
+            - התאמת עוגן אוטומטית בעת עיבוד הוראות קיימות, תוך שמירה על תאריכי סוף חודש ושנים מעוברות.
 
-          files: dist/nihul-taktziv-v2.8.0.apk
+          files: dist/nihul-taktziv-v2.8.1.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

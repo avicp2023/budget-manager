@@ -20,6 +20,11 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקון מועדי הוראות מחזוריות — גרסה 2.8.1
+- תיקון מצב שבו תאריך החיוב הבא ויום העוגן השמור לא תאמו, ועלולים היו ליצור שני חיובים בהפרש קצר, למשל 24/12 ו־2/1.
+- כאשר התאריך הבא אינו תואם לעוגן הישן, העוגן מתוקן לפי תאריך החיוב בפועל.
+- נשמרת התמיכה בתאריכי סוף חודש ובשנים מעוברות, לרבות הוראות שהוגדרו ל־29, 30 או 31 בחודש.
+
 ### תיקוני אמינות בחישובי מחזור ותחזית — גרסה 2.8.0
 - סכומי הכנסות והוצאות במחזור מפורקים לשלושה חלקים נפרדים: תנועות שנרשמו עד היום, תנועות שכבר הוזנו עם תאריך עתידי, והוראות מחזוריות שטרם נרשמו.
 - מסך הפירוט משתמש באותו מנגנון חישוב מועדים כמו הסכום הכולל והסטטיסטיקה, כולל הוראות בסוף חודש ובשנים מעוברות.
@@ -70,6 +75,11 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - PIN lock with PBKDF2-based protection and options to lock immediately or after 5 or 10 minutes in the background.
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
+
+### Recurring-date correction — version 2.8.1
+- Fixed a mismatch between a recurring instruction's next due date and its stored anchor day that could create two payments too close together, such as December 24 and January 2.
+- When the next due date no longer matches the old anchor, the schedule is re-anchored to the actual next due date.
+- Month-end and leap-year schedules remain supported, including instructions anchored to the 29th, 30th or 31st.
 
 ### Forecast reconciliation and reliability fixes — version 2.8.0
 - Cycle income and expense totals are split into three separate components: transactions recorded through today, transactions entered with future dates, and recurring occurrences that have not yet been recorded.
