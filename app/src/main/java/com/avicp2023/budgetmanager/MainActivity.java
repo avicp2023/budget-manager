@@ -1116,8 +1116,12 @@ public class MainActivity extends Activity {
                 LocalDate next=nextOccurrence(LocalDate.parse(dt),frequency);
                 String endDate=resolveRecurringEndDate(selectedEndControls,dt,next);
                 if(endDate==null)return false;
-                if(existing==null)db.addTransactionWithRecurring(type,value,selected,description,dt,pay,frequency,endDate);
-                else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,frequency,endDate);
+                String endMode=recurringEndMode(selectedEndControls);
+                int durationMonths=recurringDurationMonths(selectedEndControls);
+                if(existing==null)db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
+                        frequency,endDate,endMode,durationMonths);
+                else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
+                        frequency,endDate,endMode,durationMonths);
                 db.processRecurring();
             } else if(existing==null)db.addTransaction(type,value,selected,description,dt,pay);
             else db.updateTransaction(existing.id,type,value,selected,description,dt,pay);
@@ -1194,6 +1198,21 @@ public class MainActivity extends Activity {
         } catch(Exception e) {
             controls.preview.setText("הזן תאריך ראשון ומספר חודשים כדי לחשב תאריך סיום");
         }
+    }
+
+    private String recurringEndMode(RecurrenceEndControls controls) {
+        if(controls==null)return "NONE";
+        switch(controls.mode.getSelectedItemPosition()) {
+            case 2:return "DURATION";
+            case 1:return "DATE";
+            default:return "NONE";
+        }
+    }
+
+    private int recurringDurationMonths(RecurrenceEndControls controls) {
+        if(controls==null||controls.mode.getSelectedItemPosition()!=2)return 0;
+        try{return Integer.parseInt(controls.months.getText().toString().trim());}
+        catch(Exception ignored){return 0;}
     }
 
     private String resolveRecurringEndDate(RecurrenceEndControls controls,String anchorDate,LocalDate firstDue) {
@@ -2037,7 +2056,7 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,dp(45),0,dp(8),0,0));
         backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,dp(45),0,dp(8),0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
-        b.addView(infoCard("גרסה","ניהול תקציב 2.8.1",Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
+        b.addView(infoCard("גרסה","ניהול תקציב 2.8.2",Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
     }
 
@@ -2263,9 +2282,14 @@ public class MainActivity extends Activity {
             next.setText(DateFormats.display(existing.nextDue));
             for(int i=0;i<cats.size();i++)if(cats.get(i).id==existing.categoryId){cat.setSelection(i);break;}
             for(int i=0;i<frequencyCodes.length;i++)if(frequencyCodes[i].equals(existing.frequency)){freq.setSelection(i);break;}
-            if(existing.endDate!=null&&!existing.endDate.trim().isEmpty()){
+            if("DURATION".equals(existing.endMode)&&existing.durationMonths>0) {
+                endControls.mode.setSelection(2);
+                endControls.months.setText(String.valueOf(existing.durationMonths));
+            } else if(existing.endDate!=null&&!existing.endDate.trim().isEmpty()) {
                 endControls.mode.setSelection(1);
                 endControls.endDate.setText(DateFormats.display(existing.endDate));
+            } else {
+                endControls.mode.setSelection(0);
             }
         }
         showFormDialog(existing==null?"הוספת הוראה מחזורית":"עריכת הוראה מחזורית",
@@ -2281,8 +2305,10 @@ public class MainActivity extends Activity {
             if(selected==null){toast("בחר קטגוריה");return false;}
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
             String description=note.getText().toString().trim();
-            if(existing==null)db.addRecurring(type,value,selected,description,frequency,n,endDate);
-            else db.updateRecurring(existing.id,type,value,selected,description,frequency,n,endDate);
+            String endMode=recurringEndMode(endControls);
+            int durationMonths=recurringDurationMonths(endControls);
+            if(existing==null)db.addRecurring(type,value,selected,description,frequency,n,endDate,endMode,durationMonths);
+            else db.updateRecurring(existing.id,type,value,selected,description,frequency,n,endDate,endMode,durationMonths);
             db.processRecurring();
             toast(existing==null?"ההוראה נשמרה":"ההוראה המחזורית וכל החיובים הבאים עודכנו");
             render();return true;

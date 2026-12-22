@@ -20,6 +20,13 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקוני אמינות בהוראות מחזוריות ובשמירת נתונים — גרסה 2.8.2
+- תאריך תחילת הנתונים אינו יכול להיקבע לתאריך עתידי, כך שניתן להזין תנועות עד היום גם לאחר שהרשומה הראשונה הוזנה לתאריך עתידי.
+- עריכת הוראה מחזורית מדלגת על חודש שכבר כולל חיוב שנרשם, כדי למנוע חיוב כפול באותו חודש.
+- חלונות פתוחים חוזרים להופיע לאחר פתיחת נעילת PIN, כולל תיקון התנהגות במכשירי Android 8–9.
+- נשמרים סוג סיום ההוראה ומספר חודשי המשך. שינוי תאריך העוגן מחשב מחדש את תאריך הסיום להוראות שהוגדרו לפי משך.
+- מסד הנתונים שודרג לגרסה 6. גיבויים קודמים נשארים נתמכים. הוראות ישנות שתאריך הסיום שלהן כבר נשמר כתאריך קבוע אינן מסווגות אוטומטית כמשך, כדי למנוע שינוי שגוי בתאריכים שהוזנו ידנית.
+
 ### תיקון מועדי הוראות מחזוריות — גרסה 2.8.1
 - תיקון מצב שבו תאריך החיוב הבא ויום העוגן השמור לא תאמו, ועלולים היו ליצור שני חיובים בהפרש קצר, למשל 24/12 ו־2/1.
 - כאשר התאריך הבא אינו תואם לעוגן הישן, העוגן מתוקן לפי תאריך החיוב בפועל.
@@ -75,6 +82,13 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - PIN lock with PBKDF2-based protection and options to lock immediately or after 5 or 10 minutes in the background.
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
+
+### Recurring and data-integrity fixes — version 2.8.2
+- The data-start date can no longer be set in the future, so transactions through today remain enterable even when the first record was future-dated.
+- Editing a recurring instruction skips a month that already contains a recorded charge, preventing a second charge in that same month.
+- Open dialogs are restored after PIN unlock, including the Android 8–9 visibility behavior.
+- The instruction's end mode and duration in months are now persisted. Changing the schedule anchor recalculates the end date for duration-based instructions.
+- Database schema version 6; older JSON backups remain supported. Existing rules whose old end date was stored as a fixed date are not automatically reclassified as duration-based, to avoid changing dates that may have been chosen manually.
 
 ### Recurring-date correction — version 2.8.1
 - Fixed a mismatch between a recurring instruction's next due date and its stored anchor day that could create two payments too close together, such as December 24 and January 2.

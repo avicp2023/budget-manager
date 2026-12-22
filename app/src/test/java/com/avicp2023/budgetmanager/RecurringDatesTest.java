@@ -57,4 +57,53 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2027,12,24),
                 RecurringDates.next(shiftedDue,"YEARLY",oldAnchor));
     }
+
+    @Test public void monthlyEditSkipsMonthThatAlreadyHasRecordedCharge() {
+        LocalDate editedDue=LocalDate.of(2026,11,28);
+        LocalDate anchor=editedDue;
+        LocalDate candidate=RecurringDates.next(editedDue,"MONTHLY",anchor);
+        LocalDate latestRecorded=LocalDate.of(2026,12,22);
+        assertEquals(LocalDate.of(2027,1,28),
+                RecurringDates.nextAfterLatestRecorded(candidate,"MONTHLY",anchor,latestRecorded));
+    }
+
+    @Test public void monthlyEditDoesNotSkipFollowingMonthWithoutExistingCharge() {
+        LocalDate editedDue=LocalDate.of(2026,11,28);
+        LocalDate anchor=editedDue;
+        LocalDate candidate=RecurringDates.next(editedDue,"MONTHLY",anchor);
+        assertEquals(LocalDate.of(2026,12,28),
+                RecurringDates.nextAfterLatestRecorded(candidate,"MONTHLY",anchor,
+                        LocalDate.of(2026,11,22)));
+    }
+
+    @Test public void bimonthlyEditSkipsAlreadyChargedMonth() {
+        LocalDate editedDue=LocalDate.of(2026,10,28);
+        LocalDate anchor=editedDue;
+        LocalDate candidate=RecurringDates.next(editedDue,"BIMONTHLY",anchor);
+        assertEquals(LocalDate.of(2027,2,28),
+                RecurringDates.nextAfterLatestRecorded(candidate,"BIMONTHLY",anchor,
+                        LocalDate.of(2026,12,22)));
+    }
+
+    @Test public void weeklyEditAdvancesUntilAfterLatestRecordedDate() {
+        LocalDate editedDue=LocalDate.of(2026,12,1);
+        LocalDate candidate=RecurringDates.next(editedDue,"WEEKLY",editedDue);
+        assertEquals(LocalDate.of(2026,12,29),
+                RecurringDates.nextAfterLatestRecorded(candidate,"WEEKLY",editedDue,
+                        LocalDate.of(2026,12,22)));
+    }
+
+    @Test public void futureFirstTransactionIsClampedToToday() {
+        LocalDate today=LocalDate.of(2026,12,22);
+        assertEquals(today,RecurringDates.notAfterToday(LocalDate.of(2027,1,2),today));
+        assertEquals(LocalDate.of(2026,12,10),
+                RecurringDates.notAfterToday(LocalDate.of(2026,12,10),today));
+    }
+
+    @Test public void durationEndRemainsTheDayBeforeAnniversary() {
+        assertEquals(LocalDate.of(2027,3,9),
+                RecurringDates.durationEndDate(LocalDate.of(2027,1,10),2));
+        assertEquals(LocalDate.of(2027,2,27),
+                RecurringDates.durationEndDate(LocalDate.of(2027,1,31),1));
+    }
 }

@@ -1,6 +1,7 @@
 package com.avicp2023.budgetmanager;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 
 public final class RecurringDates {
     private RecurringDates() { }
@@ -50,6 +51,33 @@ public final class RecurringDates {
                 return target.withDayOfMonth(Math.min(anchor.getDayOfMonth(),target.lengthOfMonth()));
             }
         }
+    }
+
+    /** A future-dated first record must not move the usable baseline beyond today. */
+    public static LocalDate notAfterToday(LocalDate value,LocalDate today) {
+        if(value==null||today==null)throw new IllegalArgumentException("dates are required");
+        return value.isAfter(today)?today:value;
+    }
+
+    /**
+     * Advances a candidate beyond any billing period that already has a recorded occurrence.
+     * Month-based schedules skip the whole month if it already contains a charge.
+     */
+    public static LocalDate nextAfterLatestRecorded(LocalDate candidate,String frequency,
+                                                     LocalDate anchor,LocalDate latestRecorded) {
+        if(candidate==null)throw new IllegalArgumentException("candidate date is required");
+        if(anchor==null)anchor=candidate;
+        if(latestRecorded==null)return candidate;
+        String interval=frequency==null?"MONTHLY":frequency;
+        boolean monthBased="MONTHLY".equals(interval)||"BIMONTHLY".equals(interval)||
+                "YEARLY".equals(interval);
+        LocalDate next=candidate;
+        while(monthBased
+                ? !YearMonth.from(next).isAfter(YearMonth.from(latestRecorded))
+                : !next.isAfter(latestRecorded)) {
+            next=next(next,interval,anchor);
+        }
+        return next;
     }
 
     public static LocalDate durationEndDate(LocalDate anchor,int months) {
