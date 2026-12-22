@@ -429,33 +429,53 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
-    /** Posted transactions plus scheduled occurrences still due later in the selected range. */
+    /** A single source of truth for every not-yet-recorded recurring occurrence in a date range. */
+    public List<RecurringForecastItem> recurringForecastItems(String type,long categoryId,
+                                                               String start,String end) {
+        if(!"ALL".equals(type)&&!"INCOME".equals(type)&&!"EXPENSE".equals(type))
+            throw new IllegalArgumentException("type must be ALL, INCOME or EXPENSE");
+        LocalDate from=LocalDate.parse(start);
+        LocalDate until=LocalDate.parse(end);
+        LocalDate dataStart=LocalDate.parse(dataStartDate());
+        if(from.isBefore(dataStart))from=dataStart;
+        List<RecurringForecastItem> out=new ArrayList<>();
+        if(until.isBefore(from))return out;
+
+        for(RecurringRule rule:recurringRules()) {
+            if(!rule.active)continue;
+            if(!"ALL".equals(type)&&!type.equals(rule.type))continue;
+            if(categoryId>0&&rule.categoryId!=categoryId)continue;
+
+            LocalDate due=LocalDate.parse(rule.nextDue);
+            LocalDate anchor=parseAnchor(rule.anchorDate,rule.nextDue);
+            LocalDate ruleEnd=(rule.endDate==null||rule.endDate.trim().isEmpty())
+                    ?until:LocalDate.parse(rule.endDate);
+            LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
+            if(limit.isBefore(from))continue;
+
+            while(due.isBefore(from))due=nextDate(due,rule.frequency,anchor);
+            while(!due.isAfter(limit)) {
+                if(!hasRecurringTransaction(rule.id,due.toString()))
+                    out.add(new RecurringForecastItem(rule,due.toString()));
+                due=nextDate(due,rule.frequency,anchor);
+            }
+        }
+        out.sort((a,b)->{
+            int byDate=a.dueDate.compareTo(b.dueDate);
+            if(byDate!=0)return byDate;
+            return Long.compare(a.rule.id,b.rule.id);
+        });
+        return out;
+    }
+
     /** Returns only unposted future recurring occurrences of the requested type. */
     public long sumFutureRecurring(String type,String start,String end) {
         if(!"INCOME".equals(type)&&!"EXPENSE".equals(type))
             throw new IllegalArgumentException("type must be INCOME or EXPENSE");
         LocalDate from=LocalDate.parse(start);
-        LocalDate until=LocalDate.parse(end);
-        LocalDate dataStart=LocalDate.parse(dataStartDate());
-        if(from.isBefore(dataStart))from=dataStart;
-        LocalDate firstFuture=LocalDate.now().plusDays(1);
-        if(from.isBefore(firstFuture))from=firstFuture;
-        if(until.isBefore(from))return 0;
-
-        long total=0;
-        for(RecurringRule rule:recurringRules()) {
-            if(!rule.active||!type.equals(rule.type))continue;
-            LocalDate due=LocalDate.parse(rule.nextDue);
-            LocalDate ruleEnd=(rule.endDate==null||rule.endDate.isEmpty())
-                    ?until:LocalDate.parse(rule.endDate);
-            LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
-            while(due.isBefore(from))due=nextDate(due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue));
-            while(!due.isAfter(limit)) {
-                if(!hasRecurringTransaction(rule.id,due.toString()))total+=rule.amount;
-                due=nextDate(due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue));
-            }
-        }
-        return total;
+        LocalDate tomorrow=LocalDate.now().plusDays(1);
+        if(from.isBefore(tomorrow))from=tomorrow;
+        return sumForecastItems(recurringForecastItems(type,0,from.toString(),end));
     }
 
     /** Returns unposted future recurring amounts for one category within the requested range. */
@@ -463,45 +483,79 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(!"INCOME".equals(type)&&!"EXPENSE".equals(type))
             throw new IllegalArgumentException("type must be INCOME or EXPENSE");
         LocalDate from=LocalDate.parse(start);
-        LocalDate until=LocalDate.parse(end);
-        LocalDate dataStart=LocalDate.parse(dataStartDate());
-        if(from.isBefore(dataStart))from=dataStart;
         LocalDate tomorrow=LocalDate.now().plusDays(1);
         if(from.isBefore(tomorrow))from=tomorrow;
-        if(until.isBefore(from))return 0;
-
-        long total=0;
-        for(RecurringRule rule:recurringRules()) {
-            if(!rule.active||!type.equals(rule.type)||rule.categoryId!=categoryId)continue;
-            LocalDate due=LocalDate.parse(rule.nextDue);
-            LocalDate ruleEnd=(rule.endDate==null||rule.endDate.isEmpty())
-                    ?until:LocalDate.parse(rule.endDate);
-            LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
-            while(due.isBefore(from))due=nextDate(due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue));
-            while(!due.isAfter(limit)) {
-                if(!hasRecurringTransaction(rule.id,due.toString()))total+=rule.amount;
-                due=nextDate(due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue));
-            }
-        }
-        return total;
+        return sumForecastItems(recurringForecastItems(type,categoryId,from.toString(),end));
     }
 
     public long sumIncludingRecurringForecast(String type,String start,String end) {
-        long total=sum(type,start,end);
-        LocalDate from=LocalDate.parse(start), until=LocalDate.parse(end);
+        return Math.addExact(sum(type,start,end),
+                sumForecastItems(recurringForecastItems(type,0,start,end)));
+    }
+
+    public long sumIncludingRecurringForecastForCategory(long categoryId,String type,
+                                                          String start,String end) {
+        return Math.addExact(sumCategory(categoryId,type,start,end),
+                sumForecastItems(recurringForecastItems(type,categoryId,start,end)));
+    }
+
+    private long sumForecastItems(List<RecurringForecastItem> items) {
+        long total=0;
+        for(RecurringForecastItem item:items)total=Math.addExact(total,item.rule.amount);
+        return total;
+    }
+
+    /**
+     * Splits a period total into amounts recorded through today, transactions already
+     * entered with a future date, and recurring occurrences that are not recorded yet.
+     * The three components always reconcile to the same total used by the dashboard.
+     */
+    public FinanceInsights.PeriodBreakdown periodBreakdown(String type,String start,String end) {
+        return periodBreakdown(type,0,start,end);
+    }
+
+    public FinanceInsights.PeriodBreakdown categoryPeriodBreakdown(long categoryId,String type,
+                                                                    String start,String end) {
+        if(categoryId<=0)throw new IllegalArgumentException("categoryId must be positive");
+        return periodBreakdown(type,categoryId,start,end);
+    }
+
+    private FinanceInsights.PeriodBreakdown periodBreakdown(String type,long categoryId,
+                                                             String start,String end) {
+        LocalDate from=LocalDate.parse(start);
+        LocalDate until=LocalDate.parse(end);
         LocalDate dataStart=LocalDate.parse(dataStartDate());
         if(from.isBefore(dataStart))from=dataStart;
-        for(RecurringRule rule:recurringRules()) {
-            if(!rule.active || !type.equals(rule.type))continue;
-            LocalDate due=LocalDate.parse(rule.nextDue);
-            LocalDate ruleEnd=(rule.endDate==null||rule.endDate.isEmpty())?until:LocalDate.parse(rule.endDate);
-            LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
-            while(!due.isAfter(limit)) {
-                if(!due.isBefore(from) && !hasRecurringTransaction(rule.id,due.toString())) total+=rule.amount;
-                due=nextDate(due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue));
-            }
+        if(until.isBefore(from))return FinanceInsights.periodBreakdown(0,0,0);
+
+        LocalDate today=LocalDate.now();
+        long recorded=0;
+        LocalDate recordedEnd=until.isBefore(today)?until:today;
+        if(!from.isAfter(recordedEnd)) {
+            recorded=categoryId>0
+                    ?sumCategory(categoryId,type,from.toString(),recordedEnd.toString())
+                    :sum(type,from.toString(),recordedEnd.toString());
         }
-        return total;
+
+        LocalDate futureStart=today.plusDays(1);
+        if(from.isAfter(futureStart))futureStart=from;
+        long futureEntered=0;
+        if(!futureStart.isAfter(until)) {
+            futureEntered=categoryId>0
+                    ?sumCategory(categoryId,type,futureStart.toString(),until.toString())
+                    :sum(type,futureStart.toString(),until.toString());
+        }
+
+        long entered=categoryId>0
+                ?sumCategory(categoryId,type,from.toString(),until.toString())
+                :sum(type,from.toString(),until.toString());
+        long total=categoryId>0
+                ?sumIncludingRecurringForecastForCategory(categoryId,type,from.toString(),until.toString())
+                :sumIncludingRecurringForecast(type,from.toString(),until.toString());
+        long scheduled=total-entered;
+        if(scheduled<0)
+            throw new IllegalStateException("Recurring forecast is smaller than the entered transactions");
+        return FinanceInsights.periodBreakdown(recorded,futureEntered,scheduled);
     }
 
     public List<CategoryTotal> categoryTotalsIncludingRecurringForecast(String start,String end,String type) {
@@ -513,30 +567,18 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         Map<Long,Category> categoryLabels=new LinkedHashMap<>();
         for(Category category:categories("ALL"))categoryLabels.put(category.id,category);
-        LocalDate from=LocalDate.parse(start), until=LocalDate.parse(end);
-        LocalDate dataStart=LocalDate.parse(dataStartDate());
-        if(from.isBefore(dataStart))from=dataStart;
-        for(RecurringRule rule:recurringRules()) {
-            if(!rule.active || !type.equals(rule.type))continue;
-            LocalDate due=LocalDate.parse(rule.nextDue);
-            LocalDate ruleEnd=(rule.endDate==null||rule.endDate.isEmpty())?until:LocalDate.parse(rule.endDate);
-            LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
+        for(RecurringForecastItem forecast:recurringForecastItems(type,0,start,end)) {
+            RecurringRule rule=forecast.rule;
             Category label=categoryLabels.get(rule.categoryId);
             String displayName=label==null?rule.categoryName:label.name;
             String displayIcon=label==null?rule.categoryIcon:label.icon;
-            LocalDate anchor=parseAnchor(rule.anchorDate,rule.nextDue);
-            while(!due.isAfter(limit)) {
-                if(!due.isBefore(from) && !hasRecurringTransaction(rule.id,due.toString())) {
-                    String key=CategoryIdentity.key(rule.categoryId,displayName,displayIcon);
-                    CategoryTotal item=totals.get(key);
-                    if(item==null){
-                        item=new CategoryTotal(rule.categoryId,displayName,displayIcon,0);
-                        totals.put(key,item);
-                    }
-                    item.total+=rule.amount;
-                }
-                due=nextDate(due,rule.frequency,anchor);
+            String key=CategoryIdentity.key(rule.categoryId,displayName,displayIcon);
+            CategoryTotal item=totals.get(key);
+            if(item==null) {
+                item=new CategoryTotal(rule.categoryId,displayName,displayIcon,0);
+                totals.put(key,item);
             }
+            item.total=Math.addExact(item.total,rule.amount);
         }
         List<CategoryTotal> result=new ArrayList<>(totals.values());
         result.sort((a,b)->Long.compare(b.total,a.total));
@@ -833,6 +875,14 @@ public class BudgetDb extends SQLiteOpenHelper {
         public String name,icon;
         public CategoryTotal(String n,String i,long t){this(0,n,i,t);}
         public CategoryTotal(long id,String n,String i,long t){categoryId=id;name=n;icon=i;total=t;}
+    }
+    public static class RecurringForecastItem {
+        public final RecurringRule rule;
+        public final String dueDate;
+        public RecurringForecastItem(RecurringRule rule,String dueDate) {
+            this.rule=rule;
+            this.dueDate=dueDate;
+        }
     }
     public static class PaymentTotal {
         public String method;
