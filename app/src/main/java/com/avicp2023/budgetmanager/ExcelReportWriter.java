@@ -206,11 +206,11 @@ public final class ExcelReportWriter {
          .append("<col min=\"1\" max=\"1\" width=\"28\" customWidth=\"1\"/>")
          .append("<col min=\"2\" max=\"2\" width=\"17\" customWidth=\"1\"/>")
          .append("<col min=\"3\" max=\"3\" width=\"13\" customWidth=\"1\"/>")
-         .append("<col min=\"4\" max=\"4\" width=\"3\" customWidth=\"1\"/>")
+         .append("<col min=\"4\" max=\"4\" width=\"17\" customWidth=\"1\"/>")
          .append("<col min=\"5\" max=\"5\" width=\"28\" customWidth=\"1\"/>")
          .append("<col min=\"6\" max=\"6\" width=\"17\" customWidth=\"1\"/>")
          .append("<col min=\"7\" max=\"7\" width=\"13\" customWidth=\"1\"/>")
-         .append("<col min=\"8\" max=\"8\" width=\"3\" customWidth=\"1\"/>")
+         .append("<col min=\"8\" max=\"8\" width=\"17\" customWidth=\"1\"/>")
          .append("<col min=\"9\" max=\"21\" width=\"12\" customWidth=\"1\"/>")
          .append("</cols><sheetData>");
 
