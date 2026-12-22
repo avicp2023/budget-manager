@@ -20,7 +20,7 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
-### תיקוני אמינות בהוראות מחזוריות ובשמירת נתונים — גרסה 2.8.2
+### תיקוני אמינות בהוראות מחזוריות ובשמירת נתונים — גרסה 2.8.3
 - תאריך תחילת הנתונים אינו יכול להיקבע לתאריך עתידי, כך שניתן להזין תנועות עד היום גם לאחר שהרשומה הראשונה הוזנה לתאריך עתידי.
 - עריכת הוראה מחזורית מדלגת על חודש שכבר כולל חיוב שנרשם, כדי למנוע חיוב כפול באותו חודש.
 - חלונות פתוחים חוזרים להופיע לאחר פתיחת נעילת PIN, כולל תיקון התנהגות במכשירי Android 8–9.
@@ -83,7 +83,7 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
 
-### Recurring and data-integrity fixes — version 2.8.2
+### Recurring and data-integrity fixes — version 2.8.3
 - The data-start date can no longer be set in the future, so transactions through today remain enterable even when the first record was future-dated.
 - Editing a recurring instruction skips a month that already contains a recorded charge, preventing a second charge in that same month.
 - Open dialogs are restored after PIN unlock, including the Android 8–9 visibility behavior.
