@@ -20,6 +20,12 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקוני אמינות בחישובי מחזור ותחזית — גרסה 2.8.0
+- סכומי הכנסות והוצאות במחזור מפורקים לשלושה חלקים נפרדים: תנועות שנרשמו עד היום, תנועות שכבר הוזנו עם תאריך עתידי, והוראות מחזוריות שטרם נרשמו.
+- מסך הפירוט משתמש באותו מנגנון חישוב מועדים כמו הסכום הכולל והסטטיסטיקה, כולל הוראות בסוף חודש ובשנים מעוברות.
+- כל אחד משלושת המרכיבים מוצג בנפרד, ורשימת ההוראות הצפויות נבדקת מול סכום התחזית ומציגה אזהרה אם יש אי-התאמה.
+- שופרו הכותרות וההסברים כדי להבהיר שהתחזית היא יתרה צפויה לסוף המחזור, ולא היתרה הנוכחית; אומדן ההוצאות המשתנות ממשיך להיות מוצג בנפרד.
+
 ### תחזית, תקציבים ותיקוני הוראות מחזוריות — גרסה 2.7.0
 תחזית סוף המחזור מציגה את היתרה בתחילת המחזור, ההכנסות וההוצאות שנרשמו בפועל, את התנועות העתידיות שהוזנו מראש ואת ההכנסות וההוצאות המחזוריות שעדיין צפויות. כל תנועה נספרת פעם אחת בלבד. גם חישוב ״כמה באמת נשאר לי להוציא״ מתחשב בתנועות עתידיות שכבר הוזנו.
 
@@ -64,6 +70,12 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - PIN lock with PBKDF2-based protection and options to lock immediately or after 5 or 10 minutes in the background.
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
+
+### Forecast reconciliation and reliability fixes — version 2.8.0
+- Cycle income and expense totals are split into three separate components: transactions recorded through today, transactions entered with future dates, and recurring occurrences that have not yet been recorded.
+- The detail page uses the same recurrence-date calculation as the aggregate total and statistics, including month-end and leap-year schedules.
+- Each component is displayed separately. The listed recurring occurrences are checked against the forecast total, with a warning if they do not reconcile.
+- Forecast labels clarify that the figure is an expected end-of-cycle balance, not the current balance; the variable-expense estimate remains separate.
 
 ### Forecast, budgets and recurring-payment fixes — version 2.7.0
 The end-of-cycle forecast shows the opening balance, income and expenses already recorded, future transactions entered in advance, and recurring income and expenses that are still scheduled. Each transaction is counted only once. The “free to spend” calculation also accounts for future transactions already entered.
