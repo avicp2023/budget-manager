@@ -1736,111 +1736,125 @@ public class MainActivity extends Activity {
         }else{
             transactions=db.categoryTransactions(categoryDetailId,categoryDetailType,start,end);
         }
-        long actual=0,actualIncome=0,actualExpense=0;
-        for(BudgetDb.TransactionRecord transaction:transactions){
-            actual+=transaction.amount;
-            if("INCOME".equals(transaction.type))actualIncome+=transaction.amount;
-            else actualExpense+=transaction.amount;
-        }
-        long totalIncludingForecast=actual;
+        long entered=0;
+        for(BudgetDb.TransactionRecord transaction:transactions)entered=Math.addExact(entered,transaction.amount);
+
+        FinanceInsights.PeriodBreakdown breakdown=FinanceInsights.periodBreakdown(entered,0,0);
+        FinanceInsights.PeriodBreakdown incomeBreakdown=null;
+        FinanceInsights.PeriodBreakdown expenseBreakdown=null;
+        long totalIncludingForecast=entered;
         if(detailPaymentMethod==null){
             if(detailAggregateTypeMode){
                 if("ALL".equals(categoryDetailType)){
-                    totalIncludingForecast=db.sumIncludingRecurringForecast("INCOME",start,end)+
-                            db.sumIncludingRecurringForecast("EXPENSE",start,end);
-                }else totalIncludingForecast=db.sumIncludingRecurringForecast(categoryDetailType,start,end);
-            }else{
-                totalIncludingForecast=0;
-                for(BudgetDb.CategoryTotal item:db.categoryTotalsIncludingRecurringForecast(
-                        start,end,categoryDetailType)){
-                    if(item.categoryId==categoryDetailId){totalIncludingForecast=item.total;break;}
+                    incomeBreakdown=db.periodBreakdown("INCOME",start,end);
+                    expenseBreakdown=db.periodBreakdown("EXPENSE",start,end);
+                    breakdown=FinanceInsights.combinePeriodBreakdowns(incomeBreakdown,expenseBreakdown);
+                }else{
+                    breakdown=db.periodBreakdown(categoryDetailType,start,end);
                 }
+            }else{
+                breakdown=db.categoryPeriodBreakdown(categoryDetailId,categoryDetailType,start,end);
             }
+            totalIncludingForecast=breakdown.total;
         }
-        long expected=Math.max(0,totalIncludingForecast-actual);
         boolean income="INCOME".equals(categoryDetailType);
         String totalLabel=detailPaymentMethod!=null?"סה״כ לפי אמצעי תשלום":
-                detailAggregateTypeMode?("ALL".equals(categoryDetailType)?"סיכום כל התנועות":"סה״כ בתקופה"):
+                detailAggregateTypeMode?("ALL".equals(categoryDetailType)?"סיכום כל התנועות":"סה״כ במחזור"):
                 "סה״כ בקטגוריה";
         LinearLayout summary=card();
         summary.addView(text(totalLabel,12,Color.rgb(103,122,148),false));
         summary.addView(text(money(totalIncludingForecast),25,
                 income?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
+        if(detailPaymentMethod==null){
+            summary.addView(text("נרשם עד היום: "+money(breakdown.recordedThroughToday),
+                    11,Color.rgb(45,92,158),true));
+            summary.addView(text("הוזן מראש עם תאריך עתידי: "+money(breakdown.enteredForFutureDates),
+                    11,Color.rgb(45,92,158),true));
+            summary.addView(text("הוראות מחזוריות שטרם נרשמו: "+money(breakdown.unpostedRecurring),
+                    11,Color.rgb(37,99,235),true));
+        }else{
+            summary.addView(text("סכום התנועות לפי אמצעי התשלום: "+money(entered),
+                    11,Color.rgb(45,92,158),true));
+        }
         if(detailAggregateTypeMode&&"ALL".equals(categoryDetailType)){
-            long projectedIncome=db.sumIncludingRecurringForecast("INCOME",start,end);
-            long projectedExpense=db.sumIncludingRecurringForecast("EXPENSE",start,end);
-            summary.addView(text("הכנסות: "+money(projectedIncome)+"  ·  הוצאות: "+
-                    money(projectedExpense),11,Color.rgb(45,92,158),true));
-            long periodNet=projectedIncome-projectedExpense;
+            long periodNet=incomeBreakdown.total-expenseBreakdown.total;
+            summary.addView(text("הכנסות: "+money(incomeBreakdown.total)+"  ·  הוצאות: "+
+                    money(expenseBreakdown.total),11,Color.rgb(45,92,158),true));
             summary.addView(text("מאזן התקופה: "+money(periodNet),12,
                     periodNet>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
         }
-        summary.addView(text("נרשם בפועל: "+money(actual),11,Color.rgb(45,92,158),true));
-        if(expected>0)summary.addView(text("צפוי אך טרם נרשם: "+money(expected)+
-                " מהוראות מחזוריות.",11,Color.rgb(37,99,235),true));
         b.addView(summary,params(-1,-2,0,0,0,11));
 
-        addText(b,"תנועות שנרשמו",16,Color.rgb(20,48,91),true,0,7);
-        if(transactions.isEmpty()){
-            b.addView(emptyMessage(expected>0?
-                    "אין תנועות שנרשמו בתקופה זו. הסכום שמוצג למעלה כולל הוראות מחזוריות צפויות.":
-                    "אין תנועות מתאימות בתקופה זו."));
-        }else{
-            for(BudgetDb.TransactionRecord transaction:transactions){
-                // Same transaction card as the main list: tap to edit or delete the real record.
-                b.addView(transactionCard(transaction),params(-1,-2,0,0,0,8));
-            }
+        LocalDate today=LocalDate.now();
+        List<BudgetDb.TransactionRecord> recordedTransactions=new ArrayList<>();
+        List<BudgetDb.TransactionRecord> futureEnteredTransactions=new ArrayList<>();
+        for(BudgetDb.TransactionRecord transaction:transactions){
+            if(LocalDate.parse(transaction.date).isAfter(today))futureEnteredTransactions.add(transaction);
+            else recordedTransactions.add(transaction);
         }
 
-        List<BudgetDb.RecurringRule> matchingRules=new ArrayList<>();
+        if(!recordedTransactions.isEmpty()||detailPaymentMethod!=null){
+            addText(b,detailPaymentMethod!=null?"תנועות בתקופה":"תנועות עד היום",16,
+                    Color.rgb(20,48,91),true,0,7);
+            if(detailPaymentMethod!=null&&transactions.isEmpty())
+                b.addView(emptyMessage("אין תנועות מתאימות בתקופה זו."));
+            List<BudgetDb.TransactionRecord> rows=detailPaymentMethod!=null?transactions:recordedTransactions;
+            for(BudgetDb.TransactionRecord transaction:rows)
+                b.addView(transactionCard(transaction),params(-1,-2,0,0,0,8));
+        }
+
+        if(detailPaymentMethod==null&&!futureEnteredTransactions.isEmpty()){
+            addText(b,"תנועות שהוזנו מראש עם תאריך עתידי",16,
+                    Color.rgb(20,48,91),true,8,7);
+            addText(b,"אלו תנועות שכבר הכנסת לאפליקציה, אך התאריך שלהן עדיין לא הגיע. הן נכללות בסכום המחזור, ולא נספרות שוב כהוראה מחזורית.",10,
+                    Color.rgb(103,122,148),false,0,6);
+            for(BudgetDb.TransactionRecord transaction:futureEnteredTransactions)
+                b.addView(transactionCard(transaction),params(-1,-2,0,0,0,8));
+        }
+
+        List<BudgetDb.RecurringForecastItem> forecastItems=new ArrayList<>();
         if(detailPaymentMethod==null){
-            for(BudgetDb.RecurringRule rule:db.recurringRules()){
-                if(!rule.active)continue;
-                boolean matches=detailAggregateTypeMode
-                        ?("ALL".equals(categoryDetailType)||categoryDetailType.equals(rule.type))
-                        :(rule.categoryId==categoryDetailId&&categoryDetailType.equals(rule.type));
-                if(matches)matchingRules.add(rule);
+            String forecastType=detailAggregateTypeMode?categoryDetailType:categoryDetailType;
+            long forecastCategory=detailAggregateTypeMode?0:categoryDetailId;
+            forecastItems=db.recurringForecastItems(forecastType,forecastCategory,start,end);
+        }
+        long listedForecastTotal=0;
+        if(!forecastItems.isEmpty()){
+            addText(b,"הוראות מחזוריות שטרם נרשמו",16,Color.rgb(20,48,91),true,8,7);
+            addText(b,"כל שורה כאן היא מופע עתידי נפרד של הוראה מחזורית. המועדים והסכומים מחושבים באותה דרך שבה מחושב הסכום הכולל למעלה.",10,
+                    Color.rgb(103,122,148),false,0,6);
+            for(BudgetDb.RecurringForecastItem forecast:forecastItems){
+                BudgetDb.RecurringRule rule=forecast.rule;
+                listedForecastTotal=Math.addExact(listedForecastTotal,rule.amount);
+                boolean isFuture=LocalDate.parse(forecast.dueDate).isAfter(today);
+                LinearLayout item=card();
+                String typeLabel="INCOME".equals(rule.type)?"הכנסה":"הוצאה";
+                String sign="INCOME".equals(rule.type)?"+":"−";
+                item.addView(text((isFuture?"צפוי":"מועד שעבר · ממתין לרישום")+" · "+
+                        DateFormats.display(forecast.dueDate)+" · "+sign+money(rule.amount)+
+                        " · "+typeLabel+" · "+rule.categoryName,
+                        13,Color.rgb(37,99,235),true));
+                String description=(rule.note==null||rule.note.trim().isEmpty())?
+                        "ללא תיאור":rule.note.trim();
+                item.addView(text(description,11,Color.rgb(103,122,148),false));
+                item.addView(text("תדירות: "+frequencyHeb(rule.frequency)+
+                        " · טרם נרשם כתנועה",10,Color.rgb(103,122,148),false));
+                item.addView(actionButton("עריכת ההוראה המחזורית",Color.rgb(31,103,210),
+                        ()->showRecurringDialog(rule.type,rule)),params(-1,42,0,dp(7),0,0));
+                item.setOnClickListener(v->showRecurringDialog(rule.type,rule));
+                b.addView(item,params(-1,-2,0,0,0,7));
             }
         }
-        if(!matchingRules.isEmpty()){
-            LinearLayout forecasts=new LinearLayout(this);
-            forecasts.setOrientation(LinearLayout.VERTICAL);
-            boolean hasForecast=false;
-            LocalDate today=LocalDate.now();
-            for(BudgetDb.RecurringRule rule:matchingRules){
-                LocalDate due=LocalDate.parse(rule.nextDue);
-                LocalDate limit=range[1];
-                if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()){
-                    LocalDate ruleEnd=LocalDate.parse(rule.endDate);
-                    if(ruleEnd.isBefore(limit))limit=ruleEnd;
-                }
-                while(!due.isAfter(limit)){
-                    if(!due.isBefore(range[0])&&due.isAfter(today)){
-                        hasForecast=true;
-                        LinearLayout item=card();
-                        String typeLabel="INCOME".equals(rule.type)?"הכנסה":"הוצאה";
-                        item.addView(text("צפוי · "+DateFormats.display(due.toString())+
-                                " · "+money(rule.amount)+" · "+typeLabel+" · "+rule.categoryName,
-                                13,Color.rgb(37,99,235),true));
-                        String description=(rule.note==null||rule.note.trim().isEmpty())?
-                                "ללא תיאור":rule.note.trim();
-                        item.addView(text(description,11,Color.rgb(103,122,148),false));
-                        item.addView(text("תדירות: "+frequencyHeb(rule.frequency)+
-                                " · טרם נרשם בפועל",10,Color.rgb(103,122,148),false));
-                        item.addView(actionButton("עריכת ההוראה המחזורית",Color.rgb(31,103,210),
-                                ()->showRecurringDialog(rule.type,rule)),params(-1,42,0,dp(7),0,0));
-                        item.setOnClickListener(v->showRecurringDialog(rule.type,rule));
-                        forecasts.addView(item,params(-1,-2,0,0,0,7));
-                    }
-                    due=nextOccurrence(due,rule.frequency);
-                }
-            }
-            if(hasForecast){
-                addText(b,"חיובים צפויים — טרם נרשמו בפועל",16,Color.rgb(20,48,91),true,8,7);
-                b.addView(forecasts,params(-1,-2,0,0,0,8));
-            }
+        if(detailPaymentMethod==null&&listedForecastTotal!=breakdown.unpostedRecurring){
+            addText(b,"אזהרה: סכום ההוראות המחזוריות המפורטות ("+
+                    money(listedForecastTotal)+") אינו תואם לסכום התחזית ("+
+                    money(breakdown.unpostedRecurring)+"). אין להסתמך על הסכום עד לבדיקת הנתונים.",
+                    11,Color.rgb(190,55,70),true,8,8);
         }
+        if(transactions.isEmpty()&&forecastItems.isEmpty())
+            b.addView(emptyMessage("אין תנועות או הוראות מחזוריות בתקופה זו."));
     }
+
 
     private View infoCard(String label,String value,int color) {
         LinearLayout c=card();c.addView(text(label,12,Color.rgb(103,122,148),false));c.addView(text(value,23,color,true));return c;
