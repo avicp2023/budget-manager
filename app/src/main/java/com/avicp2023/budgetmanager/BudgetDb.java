@@ -624,11 +624,16 @@ public class BudgetDb extends SQLiteOpenHelper {
     /** Update a recurring instruction without changing transactions already recorded. */
     public void updateRecurring(long id,String type,long amount,Category category,String note,
                                 String frequency,String nextDue,String endDate) {
+        RecurringRule existing=recurringRule(id);
+        LocalDate anchor=existing==null?LocalDate.parse(nextDue):
+                (nextDue.equals(existing.nextDue)
+                        ?parseAnchor(existing.anchorDate,existing.nextDue)
+                        :LocalDate.parse(nextDue));
         ContentValues v=new ContentValues();
         v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
         v.put("category_name",category.name);v.put("category_icon",category.icon);
         v.put("note",note);v.put("frequency",frequency);v.put("next_due",nextDue);
-        v.put("anchor_date",nextDue);v.put("end_date",endDate);
+        v.put("anchor_date",anchor.toString());v.put("end_date",endDate);
         getWritableDatabase().update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
     }
 
@@ -640,12 +645,19 @@ public class BudgetDb extends SQLiteOpenHelper {
         database.beginTransaction();
         try {
             String previousDue=date;
+            String previousTransactionDate=date;
             try(Cursor current=database.rawQuery(
-                    "SELECT COALESCE(recurring_due,date) FROM transactions WHERE _id=? AND recurring_id=?",
+                    "SELECT COALESCE(recurring_due,date),date FROM transactions WHERE _id=? AND recurring_id=?",
                     new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})) {
-                if(current.moveToFirst()&&current.getString(0)!=null)previousDue=current.getString(0);
+                if(current.moveToFirst()) {
+                    if(current.getString(0)!=null)previousDue=current.getString(0);
+                    if(current.getString(1)!=null)previousTransactionDate=current.getString(1);
+                }
             }
-            LocalDate anchor=LocalDate.parse(date);
+            RecurringRule previousRule=recurringRule(recurringId);
+            LocalDate anchor=(date.equals(previousTransactionDate)&&previousRule!=null)
+                    ?parseAnchor(previousRule.anchorDate,previousRule.nextDue)
+                    :LocalDate.parse(date);
             LocalDate next=nextDate(anchor,frequency,anchor);
             LocalDate today=LocalDate.now();
             while(!next.isAfter(today))next=nextDate(next,frequency,anchor);

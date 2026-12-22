@@ -49,8 +49,21 @@ public final class FinanceInsights {
                                                   long actualExpenses,
                                                   long futureRecurringIncome,
                                                   long futureRecurringExpenses) {
+        return projectedBalanceFromCycle(openingBalance,actualIncome,actualExpenses,
+                futureRecurringIncome,futureRecurringExpenses,0,0);
+    }
+
+    /** Adds future transactions entered manually, separately from unposted recurring instructions. */
+    public static long projectedBalanceFromCycle(long openingBalance,
+                                                  long actualIncome,
+                                                  long actualExpenses,
+                                                  long futureRecurringIncome,
+                                                  long futureRecurringExpenses,
+                                                  long futureEnteredIncome,
+                                                  long futureEnteredExpenses) {
         return openingBalance+actualIncome-actualExpenses+
-                futureRecurringIncome-futureRecurringExpenses;
+                futureRecurringIncome-futureRecurringExpenses+
+                futureEnteredIncome-futureEnteredExpenses;
     }
 
     /** Transparent month-end formula: balance + future income - future expenses - variable estimate. */
@@ -64,6 +77,18 @@ public final class FinanceInsights {
 
     public static int budgetUsagePercent(long used,long budget) {
         if(budget<=0)return 0;
-        return (int)Math.max(0,Math.min(100,Math.round(used*100.0/budget)));
+        return (int)Math.min(Integer.MAX_VALUE,Math.max(0,Math.round(used*100.0/budget)));
+    }
+
+    public static boolean isOverBudget(long used,long budget) {
+        return budget>0&&used>budget;
+    }
+
+    public static boolean isExactlyAtBudget(long used,long budget) {
+        return budget>0&&used==budget;
+    }
+
+    public static boolean hasReachedBudgetPercent(long used,long budget,double percent) {
+        return budget>0&&percent>=0&&used*100.0>=budget*percent;
     }
 }

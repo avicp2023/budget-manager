@@ -68,9 +68,29 @@ public class FinanceInsightsTest {
         assertEquals(0,FinanceInsights.projectedVariableExpenses(0,10,10));
     }
 
-    @Test public void budgetUsageIsBounded() {
+    @Test public void budgetUsageShowsValuesAboveOneHundredPercent() {
         assertEquals(80,FinanceInsights.budgetUsagePercent(80000,100000));
-        assertEquals(100,FinanceInsights.budgetUsagePercent(120000,100000));
+        assertEquals(120,FinanceInsights.budgetUsagePercent(120000,100000));
         assertEquals(0,FinanceInsights.budgetUsagePercent(10,0));
+    }
+
+    @Test public void roundedOneHundredPercentDoesNotMeanOverBudget() {
+        assertEquals(100,FinanceInsights.budgetUsagePercent(9960,10000));
+        org.junit.Assert.assertFalse(FinanceInsights.isOverBudget(9960,10000));
+        org.junit.Assert.assertFalse(FinanceInsights.isExactlyAtBudget(9960,10000));
+        org.junit.Assert.assertTrue(FinanceInsights.hasReachedBudgetPercent(9960,10000,80));
+    }
+
+    @Test public void exactBudgetAndActualOverrunAreDifferentStates() {
+        assertEquals(100,FinanceInsights.budgetUsagePercent(10000,10000));
+        org.junit.Assert.assertTrue(FinanceInsights.isExactlyAtBudget(10000,10000));
+        org.junit.Assert.assertFalse(FinanceInsights.isOverBudget(10000,10000));
+        org.junit.Assert.assertTrue(FinanceInsights.isOverBudget(10001,10000));
+        assertEquals(150,FinanceInsights.budgetUsagePercent(15000,10000));
+    }
+
+    @Test public void cycleForecastIncludesManuallyEnteredFutureTransactions() {
+        assertEquals(133000,FinanceInsights.projectedBalanceFromCycle(
+                100000,50000,20000,10000,5000,1000,3000));
     }
 }
