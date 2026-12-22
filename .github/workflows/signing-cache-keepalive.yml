@@ -1,6 +1,11 @@
 name: Keep APK signing key alive
 
 on:
+  push:
+    branches:
+      - budget-manager
+    paths:
+      - '.github/workflows/signing-cache-keepalive.yml'
   schedule:
     - cron: '37 4 * * *'
   workflow_dispatch:
