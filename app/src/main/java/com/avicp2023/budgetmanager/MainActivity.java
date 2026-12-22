@@ -88,8 +88,10 @@ public class MainActivity extends Activity {
     private void restoreTrackedDialogsAfterUnlock() {
         if(!restoreTrackedDialogsAfterUnlock)return;
         restoreTrackedDialogsAfterUnlock=false;
+        // Dialog.isShowing() may remain true after hide() on Android 8–9.
+        // Calling show() restores the hidden decor view on these versions.
         for(Dialog dialog:new ArrayList<>(trackedDialogs)) {
-            if(!dialog.isShowing())dialog.show();
+            dialog.show();
         }
     }
 
@@ -2320,6 +2322,9 @@ public class MainActivity extends Activity {
         if(first==null||first.trim().isEmpty()) {
             db.dataStartDate();
             first=db.getSetting("data_start_date","");
+        } else {
+            // Normalize an already-saved future baseline before validating the form.
+            first=db.dataStartDate();
         }
         if(first!=null&&!first.trim().isEmpty()&&isoDate.compareTo(first)<0&&
                 (unchangedDate==null||!isoDate.equals(unchangedDate))) {
