@@ -93,4 +93,35 @@ public class FinanceInsightsTest {
         assertEquals(133000,FinanceInsights.projectedBalanceFromCycle(
                 100000,50000,20000,10000,5000,1000,3000));
     }
+
+    @Test public void periodBreakdownReconcilesRecordedAndForecastIncomeExactly() {
+        FinanceInsights.PeriodBreakdown breakdown=
+                FinanceInsights.periodBreakdown(440000,0,1383700);
+        assertEquals(440000,breakdown.recordedThroughToday);
+        assertEquals(0,breakdown.enteredForFutureDates);
+        assertEquals(1383700,breakdown.unpostedRecurring);
+        assertEquals(1823700,breakdown.total);
+    }
+
+    @Test public void periodBreakdownSeparatesFutureEnteredTransactionsFromRecurringForecast() {
+        FinanceInsights.PeriodBreakdown breakdown=
+                FinanceInsights.periodBreakdown(100000,25000,70000);
+        assertEquals(100000,breakdown.recordedThroughToday);
+        assertEquals(25000,breakdown.enteredForFutureDates);
+        assertEquals(70000,breakdown.unpostedRecurring);
+        assertEquals(195000,breakdown.total);
+    }
+
+    @Test public void combinedIncomeAndExpenseBreakdownsReconcileTheirComponents() {
+        FinanceInsights.PeriodBreakdown income=
+                FinanceInsights.periodBreakdown(440000,0,1383700);
+        FinanceInsights.PeriodBreakdown expense=
+                FinanceInsights.periodBreakdown(120000,30000,50000);
+        FinanceInsights.PeriodBreakdown combined=
+                FinanceInsights.combinePeriodBreakdowns(income,expense);
+        assertEquals(560000,combined.recordedThroughToday);
+        assertEquals(30000,combined.enteredForFutureDates);
+        assertEquals(1433700,combined.unpostedRecurring);
+        assertEquals(2023700,combined.total);
+    }
 }
