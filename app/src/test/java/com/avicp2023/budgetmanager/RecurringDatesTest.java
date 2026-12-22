@@ -35,4 +35,26 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2027,3,9),RecurringDates.durationEndDate(LocalDate.of(2027,1,10),2));
         assertEquals(LocalDate.of(2027,2,27),RecurringDates.durationEndDate(LocalDate.of(2027,1,31),1));
     }
+
+    @Test public void monthlyScheduleDoesNotJumpToOldAnchorNineDaysLater() {
+        LocalDate oldAnchor=LocalDate.of(2027,1,2);
+        LocalDate shiftedDue=LocalDate.of(2026,12,24);
+        LocalDate next=RecurringDates.next(shiftedDue,"MONTHLY",oldAnchor);
+        assertEquals(LocalDate.of(2027,1,24),next);
+        assertEquals(LocalDate.of(2027,2,24),RecurringDates.next(next,"MONTHLY",oldAnchor));
+    }
+
+    @Test public void monthlyMonthEndAnchorSurvivesLegitimateFebruaryClamping() {
+        LocalDate anchor=LocalDate.of(2027,1,31);
+        LocalDate february=RecurringDates.next(anchor,"MONTHLY",anchor);
+        assertEquals(LocalDate.of(2027,2,28),february);
+        assertEquals(LocalDate.of(2027,3,31),RecurringDates.next(february,"MONTHLY",anchor));
+    }
+
+    @Test public void yearlyScheduleReanchorsWhenStoredMonthDoesNotMatchDueDate() {
+        LocalDate oldAnchor=LocalDate.of(2027,1,2);
+        LocalDate shiftedDue=LocalDate.of(2026,12,24);
+        assertEquals(LocalDate.of(2027,12,24),
+                RecurringDates.next(shiftedDue,"YEARLY",oldAnchor));
+    }
 }
