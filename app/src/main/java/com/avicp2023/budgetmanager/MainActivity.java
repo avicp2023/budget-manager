@@ -1851,7 +1851,7 @@ public class MainActivity extends Activity {
                     money(breakdown.unpostedRecurring)+"). אין להסתמך על הסכום עד לבדיקת הנתונים.",
                     11,Color.rgb(190,55,70),true,8,8);
         }
-        if(transactions.isEmpty()&&forecastItems.isEmpty())
+        if(detailPaymentMethod==null&&transactions.isEmpty()&&forecastItems.isEmpty())
             b.addView(emptyMessage("אין תנועות או הוראות מחזוריות בתקופה זו."));
     }
 
