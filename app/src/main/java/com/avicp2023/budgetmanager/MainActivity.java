@@ -3,6 +3,7 @@ package com.avicp2023.budgetmanager;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Bitmap;
@@ -12,10 +13,12 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.Window;
 import android.util.Base64;
@@ -62,6 +65,8 @@ public class MainActivity extends Activity {
     private final String[] frequencyLabels = {"חודשי","שבועי","אחת לחודשיים","שנתי","יומי"};
     private final String[] frequencyCodes = {"MONTHLY","WEEKLY","BIMONTHLY","YEARLY","DAILY"};
     private interface FormSaveAction { boolean save(); }
+    private interface AsyncFormSaveCompletion { void complete(boolean success); }
+    private interface AsyncFormSaveAction { void save(AsyncFormSaveCompletion completion); }
     private final List<Dialog> trackedDialogs = new ArrayList<>();
     private boolean restoreTrackedDialogsAfterUnlock = false;
 
@@ -100,7 +105,9 @@ public class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setStatusBarColor(Color.rgb(18,45,86));
         getWindow().setNavigationBarColor(Color.rgb(255,255,255));
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(Build.VERSION.SDK_INT>=35
+                ?View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                :View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         db = new BudgetDb(this);
         pinSecurity = new PinSecurity(this);
         db.processRecurring();
@@ -217,6 +224,7 @@ public class MainActivity extends Activity {
         screen.addView(panel,new LinearLayout.LayoutParams(-1,-2));
         scroll.addView(screen,new ScrollView.LayoutParams(-1,-2));
         setContentView(scroll);
+        applySystemBarInsets(scroll);
 
         pinField.setOnFocusChangeListener((view,hasFocus)->{
             if(hasFocus) scroll.post(()->scrollFocusedField(scroll,pinField));
@@ -242,15 +250,20 @@ public class MainActivity extends Activity {
     }
 
     private void unlockWithPin(EditText field) {
-        if(pinSecurity.verifyPin(field.getText().toString())) {
-            openMainApp();
-        } else {
+        if(field==null||!field.isEnabled())return;
+        String supplied=field.getText().toString();field.setEnabled(false);
+        new Thread(()->{
+            boolean verified=pinSecurity.verifyPin(supplied);
             String issue=pinSecurity.getLastVerificationIssue();
-            field.setError(issue==null||issue.isEmpty()
-                    ?"הקוד אינו תואם. בדוק את הספרות או הצג אותן לפני שליחה."
-                    :issue);
-            field.requestFocus();
-        }
+            runOnUiThread(()->{
+                if(verified)openMainApp();
+                else {
+                    field.setEnabled(true);
+                    field.setError(issue==null||issue.isEmpty()?"הקוד אינו תואם. בדוק את הספרות או הצג אותן לפני שליחה.":issue);
+                    field.requestFocus();
+                }
+            });
+        },"pin-unlock").start();
     }
 
     private void showPinSetupDialog() {
@@ -258,85 +271,74 @@ public class MainActivity extends Activity {
         LinearLayout form=formBox();
         EditText current=null;
         if(alreadyEnabled) {
-            current=pinEdit("קוד PIN נוכחי");
-            form.addView(fieldLabel("אימות הקוד הנוכחי"));
-            form.addView(current);
+            current=pinEdit("קוד PIN נוכחי");form.addView(fieldLabel("אימות הקוד הנוכחי"));form.addView(current);
         }
         EditText newPin=pinEdit("קוד חדש – 4 עד 8 ספרות");
         EditText confirm=pinEdit("הקלד שוב את הקוד החדש");
-        form.addView(fieldLabel("קוד חדש"));
-        form.addView(newPin);
-        form.addView(fieldLabel("אימות הקוד החדש"));
-        form.addView(confirm);
-
+        form.addView(fieldLabel("קוד חדש"));form.addView(newPin);
+        form.addView(fieldLabel("אימות הקוד החדש"));form.addView(confirm);
         EditText currentField=current;
         CheckBox reveal=new CheckBox(this);
-        reveal.setText("הצג ספרות בזמן ההקלדה");
-        reveal.setTextSize(12);
+        reveal.setText("הצג ספרות בזמן ההקלדה");reveal.setTextSize(12);
         reveal.setTextColor(Color.rgb(45,92,158));
         reveal.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
         reveal.setOnCheckedChangeListener((button,checked)->{
             if(currentField!=null)setPinFieldVisible(currentField,checked);
-            setPinFieldVisible(newPin,checked);
-            setPinFieldVisible(confirm,checked);
+            setPinFieldVisible(newPin,checked);setPinFieldVisible(confirm,checked);
         });
-        form.addView(reveal,params(-1,-2,0,dp(8),0,0));
+        form.addView(reveal,params(-1,-2,0,8,0,0));
         addText(form,"הזן את אותו הקוד בשני השדות. אפשר להציג את הספרות כדי לוודא שהן זהות.",11,Color.rgb(103,122,148),false,4,4);
-
-        showFormDialog(alreadyEnabled?"שינוי קוד PIN":"הפעלת נעילה עם PIN",form,"שמירה",()->{
-            if(alreadyEnabled&&!pinSecurity.verifyPin(currentField.getText().toString())) {
-                currentField.setError("קוד PIN נוכחי אינו תואם");
-                return false;
-            }
+        showAsyncFormDialog(alreadyEnabled?"שינוי קוד PIN":"הפעלת נעילה עם PIN",form,"שמירה",completion->{
             String one=PinSecurity.normalizeDigits(newPin.getText().toString());
             String two=PinSecurity.normalizeDigits(confirm.getText().toString());
-            if(!PinSecurity.isValidPin(one)) {
-                newPin.setError("הקוד חייב להכיל 4 עד 8 ספרות");
-                return false;
-            }
-            if(!one.equals(two)) {
-                confirm.setError("הקודים אינם זהים. הצג את הספרות ובדוק שוב.");
-                return false;
-            }
-            try {
-                pinSecurity.savePin(one);
-                if(!pinSecurity.verifyPin(one))
-                    throw new IllegalStateException("בדיקת ה-PIN לאחר השמירה נכשלה. הקוד לא הופעל.");
-                getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE);
-                toast("נעילת PIN נשמרה ונבדקה בהצלחה");
-                render();
-                return true;
-            } catch(Exception e) {
-                showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור PIN")
-                        .setMessage(e.getMessage()==null?"שגיאה בשמירת קוד ה-PIN":e.getMessage())
-                        .setPositiveButton("אישור",null).create());
-                return false;
-            }
+            if(!PinSecurity.isValidPin(one)){newPin.setError("הקוד חייב להכיל 4 עד 8 ספרות");completion.complete(false);return;}
+            if(!one.equals(two)){confirm.setError("הקודים אינם זהים. הצג את הספרות ובדוק שוב.");completion.complete(false);return;}
+            String old=currentField==null?null:currentField.getText().toString();
+            new Thread(()->{
+                try {
+                    if(alreadyEnabled&&!pinSecurity.verifyPin(old)) {
+                        String issue=pinSecurity.getLastVerificationIssue();
+                        runOnUiThread(()->{currentField.setError(issue==null||issue.isEmpty()?"קוד PIN נוכחי אינו תואם":issue);completion.complete(false);});
+                        return;
+                    }
+                    pinSecurity.savePin(one);
+                    runOnUiThread(()->{
+                        getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE);
+                        toast("נעילת PIN נשמרה");render();completion.complete(true);
+                    });
+                } catch(Exception e) {
+                    runOnUiThread(()->{
+                        showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור PIN")
+                                .setMessage(e.getMessage()==null?"שגיאה בשמירת קוד ה-PIN":e.getMessage())
+                                .setPositiveButton("אישור",null).create());
+                        completion.complete(false);
+                    });
+                }
+            },"pin-save").start();
         });
     }
 
     private void showDisablePinDialog() {
         LinearLayout form=formBox();
         EditText current=pinEdit("קוד PIN נוכחי");
-        form.addView(fieldLabel("לאימות זהותך, הזן את הקוד הנוכחי"));
-        form.addView(current);
+        form.addView(fieldLabel("לאימות זהותך, הזן את הקוד הנוכחי"));form.addView(current);
         CheckBox reveal=new CheckBox(this);
-        reveal.setText("הצג ספרות בזמן ההקלדה");
-        reveal.setTextSize(12);
-        reveal.setOnCheckedChangeListener((button,checked)->setPinFieldVisible(current,checked));
-        form.addView(reveal);
-        showFormDialog("ביטול נעילת PIN",form,"ביטול נעילה",()->{
-            if(!pinSecurity.verifyPin(current.getText().toString())) {
-                current.setError("קוד PIN אינו תואם");
-                return false;
-            }
-            pinSecurity.clearPin();
-            pinSecurity.clearBackgroundedAt();
-            lockOnResume=false;
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            toast("נעילת PIN בוטלה");
-            render();
-            return true;
+        reveal.setText("הצג ספרות בזמן ההקלדה");reveal.setTextSize(12);
+        reveal.setOnCheckedChangeListener((button,checked)->setPinFieldVisible(current,checked));form.addView(reveal);
+        showAsyncFormDialog("ביטול נעילת PIN",form,"ביטול נעילה",completion->{
+            String supplied=current.getText().toString();
+            new Thread(()->{
+                if(!pinSecurity.verifyPin(supplied)) {
+                    String issue=pinSecurity.getLastVerificationIssue();
+                    runOnUiThread(()->{current.setError(issue==null||issue.isEmpty()?"קוד PIN אינו תואם":issue);completion.complete(false);});
+                    return;
+                }
+                pinSecurity.clearPin();pinSecurity.clearBackgroundedAt();
+                runOnUiThread(()->{
+                    lockOnResume=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                    toast("נעילת PIN בוטלה");render();completion.complete(true);
+                });
+            },"pin-disable").start();
         });
     }
 
@@ -409,6 +411,7 @@ public class MainActivity extends Activity {
         }
         root.addView(bottomBar);
         setContentView(root);
+        applySystemBarInsets(root);
     }
 
     private void render() {
@@ -739,7 +742,7 @@ public class MainActivity extends Activity {
         c.addView(text("תנועות שכדאי לבדוק",15,Color.rgb(20,48,91),true));
         for(String[] alert:alerts)addDismissibleAlert(c,alert[0],alert[1]);
         c.addView(text("לאחר סימון התראה כנקראה, היא לא תוצג שוב. הסימונים הם הצעות לבדיקה בלבד ואינם משנים תנועות.",
-                10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(8),0,0));
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,8,0,0));
         parent.addView(c,params(-1,-2,0,0,0,9));
     }
 
@@ -838,7 +841,7 @@ public class MainActivity extends Activity {
                 exactPercent>=80?Color.rgb(202,137,45):Color.rgb(53,130,111);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(statusColor));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
-        meter.addView(bar,params(-1,dp(7),0,dp(6),0,dp(5)));
+        meter.addView(bar,params(-1,7,0,6,0,5));
 
         meter.addView(text("תנועות שנרשמו במחזור: "+money(recorded)+
                 "   ·   חיובים מחזוריים שעוד צפויים: "+money(futureRecurring),
@@ -850,12 +853,12 @@ public class MainActivity extends Activity {
         else status="נותרו לפי התכנון "+money(budget-planned);
         String percentLabel=String.format(Locale.US,"%.2f%%",planned*100.0/budget);
         meter.addView(text("שימוש צפוי: "+money(planned)+" מתוך "+money(budget)+
-                " · "+percentLabel+" · "+status,10,statusColor,true),params(-1,-2,0,dp(4),0,0));
+                " · "+percentLabel+" · "+status,10,statusColor,true),params(-1,-2,0,4,0,0));
 
         meter.setOnClickListener(v->showCategoryDetailsForPeriod(
                 new BudgetDb.CategoryTotal(category.id,category.name,category.icon,recorded),
                 "EXPENSE",statisticsPeriod));
-        parent.addView(meter,params(-1,-2,0,dp(7),0,0));
+        parent.addView(meter,params(-1,-2,0,7,0,0));
     }
 
     private View budgetCard(String label,long budget,long used) {
@@ -869,7 +872,7 @@ public class MainActivity extends Activity {
         ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);bar.setProgress(pct);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(pct>=100?Color.rgb(177,91,103):Color.rgb(53,130,111)));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
-        c.addView(bar,params(-1,dp(8),0,8,0,3));
+        c.addView(bar,params(-1,8,0,8,0,3));
         LinearLayout bottom=row();
         bottom.addView(text("נוצלו "+money(used),11,Color.rgb(103,122,148),false),new LinearLayout.LayoutParams(0,-2,1));
         bottom.addView(text(pct+"%",11,pct>=100?Color.rgb(177,91,103):Color.rgb(53,130,111),true));
@@ -888,11 +891,11 @@ public class MainActivity extends Activity {
         actions.addView(actionButton("＋ הכנסה",Color.rgb(31,103,210),()->showTransactionDialog("INCOME",null)),new LinearLayout.LayoutParams(0,dp(46),1));
         b.addView(actions,params(-1,-2,0,0,0,12));
         EditText search=edit("חיפוש לפי תיאור, קטגוריה, תאריך או סכום",InputType.TYPE_CLASS_TEXT);
-        b.addView(search,params(-1,dp(48),0,0,0,8));
+        b.addView(search,params(-1,48,0,0,0,8));
         Spinner filter=spinner(new String[]{"הכל","הכנסות בלבד","הוצאות בלבד"});
-        b.addView(filter,params(-1,dp(46),0,0,0,7));
+        b.addView(filter,params(-1,46,0,0,0,7));
         Spinner period=spinner(new String[]{"כל התקופות","שבועי","חודשי","שנתי"});
-        b.addView(period,params(-1,dp(46),0,0,0,10));
+        b.addView(period,params(-1,46,0,0,0,10));
         LinearLayout summary=new LinearLayout(this);
         summary.setOrientation(LinearLayout.VERTICAL);
         b.addView(summary,params(-1,-2,0,0,0,8));
@@ -1064,7 +1067,7 @@ public class MainActivity extends Activity {
             recurringCheck.setTextSize(13);
             recurringCheck.setTextColor(Color.rgb(29,67,119));
             recurringCheck.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
-            form.addView(recurringCheck,params(-1,-2,0,dp(8),0,0));
+            form.addView(recurringCheck,params(-1,-2,0,8,0,0));
             LinearLayout recurrenceOptions=new LinearLayout(this);
             recurrenceOptions.setOrientation(LinearLayout.VERTICAL);
             recurrenceOptions.setVisibility(View.GONE);
@@ -1082,7 +1085,7 @@ public class MainActivity extends Activity {
                     ?"↻ השינוי יחול על תנועה זו ועל כל החיובים הבאים של ההוראה המחזורית."
                     :"↻ השינוי יחול רק על התנועה הזו. ההוראה והחיובים הבאים לא ישתנו.";
             TextView notice=text(scopeMessage,11,Color.rgb(37,99,235),true);
-            form.addView(notice,params(-1,-2,0,dp(8),0,0));
+            form.addView(notice,params(-1,-2,0,8,0,0));
         }
 
         if(existing!=null) {
@@ -1282,6 +1285,59 @@ public class MainActivity extends Activity {
             calculated=RecurringDates.durationEndDate(LocalDate.parse(anchorIso),months);
         }catch(Exception e){controls.months.setError("תאריך ההתחלה או משך ההוראה אינם תקינים");return null;}
         return calculated.toString();
+    }
+
+    private void showAsyncFormDialog(String title,LinearLayout form,String saveLabel,AsyncFormSaveAction saveAction) {
+        Dialog dialog=new Dialog(this);
+        LinearLayout shell=new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);shell.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        shell.setBackground(rounded(Color.WHITE,20));
+        int compact=screenWidthDp()<360?1:0;
+        shell.setPadding(dp(compact==1?7:10),dp(8),dp(compact==1?7:10),dp(8));
+        TextView heading=text(title,compact==1?18:20,Color.rgb(18,45,86),true);
+        heading.setPadding(dp(8),dp(7),dp(8),dp(7));shell.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+        View separator=new View(this);separator.setBackgroundColor(Color.rgb(215,229,248));
+        shell.addView(separator,new LinearLayout.LayoutParams(-1,dp(1)));
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);scroll.setSmoothScrollingEnabled(true);scroll.setVerticalScrollBarEnabled(true);
+        scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        scroll.addView(form,new ScrollView.LayoutParams(-1,-2));
+        shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout actions=row();
+        TextView cancel=(TextView)actionButton("ביטול",Color.rgb(103,122,148),dialog::dismiss);
+        TextView[] ref=new TextView[1];
+        TextView save=(TextView)actionButton(saveLabel,Color.rgb(31,103,210),()->{
+            TextView button=ref[0];if(button==null||!button.isEnabled())return;
+            button.setEnabled(false);button.setText("בודק...");
+            saveAction.save(success->runOnUiThread(()->{
+                if(success)dialog.dismiss();else{button.setEnabled(true);button.setText(saveLabel);}
+            }));
+        });
+        ref[0]=save;
+        actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(compact==1?44:48),1));
+        actions.addView(save,new LinearLayout.LayoutParams(0,dp(compact==1?44:48),1));
+        shell.addView(actions,new LinearLayout.LayoutParams(-1,dp(compact==1?50:56)));
+        dialog.setContentView(shell);dialog.setCancelable(true);dialog.setCanceledOnTouchOutside(false);
+        trackDialog(dialog);dialog.show();
+        Window window=dialog.getWindow();
+        if(window!=null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams attr=window.getAttributes();attr.dimAmount=0.48f;window.setAttributes(attr);
+            int margin=screenWidthDp()<360?16:24;
+            int available=getResources().getDisplayMetrics().widthPixels-dp(margin);
+            window.setLayout(Math.min(dp(screenWidthDp()<360?480:560),available),ViewGroup.LayoutParams.MATCH_PARENT);
+            window.setGravity(getResources().getConfiguration().screenHeightDp<680?Gravity.BOTTOM:Gravity.CENTER);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
+        form.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus,newFocus)->{
+            if(newFocus==null||!isDescendantOf(newFocus,form))return;
+            scroll.post(()->scrollFocusedField(scroll,newFocus));
+        });
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            View focused=getCurrentFocus();
+            if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
+        });
     }
 
     private void showFormDialog(String title,LinearLayout form,String saveLabel,FormSaveAction saveAction) {
@@ -1754,7 +1810,7 @@ public class MainActivity extends Activity {
         back.setPadding(dp(12),dp(8),dp(12),dp(8));
         back.setBackground(rounded(Color.rgb(232,241,255),12));
         back.setOnClickListener(v->{categoryTransactionsOpen=false;detailPaymentMethod=null;detailAggregateTypeMode=false;render();});
-        heading.addView(back,params(-2,dp(40),0,0,0,0));
+        heading.addView(back,params(-2,40,0,0,0,0));
         int headingColor=(detailPaymentMethod!=null||detailAggregateTypeMode)?
                 Color.rgb(239,245,255):softCategoryColor(categoryDetailId);
         heading.addView(categoryIconView(categoryDetailIcon,36,headingColor),
@@ -1905,7 +1961,7 @@ public class MainActivity extends Activity {
                 item.addView(text("תדירות: "+frequencyHeb(rule.frequency)+
                         " · טרם נרשם כתנועה",10,Color.rgb(103,122,148),false));
                 item.addView(actionButton("עריכת ההוראה המחזורית",Color.rgb(31,103,210),
-                        ()->showRecurringDialog(rule.type,rule)),params(-1,42,0,dp(7),0,0));
+                        ()->showRecurringDialog(rule.type,rule)),params(-1,42,0,7,0,0));
                 item.setOnClickListener(v->showRecurringDialog(rule.type,rule));
                 b.addView(item,params(-1,-2,0,0,0,7));
             }
@@ -1923,6 +1979,35 @@ public class MainActivity extends Activity {
 
     private View infoCard(String label,String value,int color) {
         LinearLayout c=card();c.addView(text(label,12,Color.rgb(103,122,148),false));c.addView(text(value,23,color,true));return c;
+    }
+
+    private void showDataStartDateDialog() {
+        LocalDate current=LocalDate.parse(db.dataStartDate());
+        showTrackedAlert(new AlertDialog.Builder(this)
+                .setTitle("שינוי תאריך תחילת הנתונים")
+                .setMessage("התאריך קובע מאיזה יום ייכללו תנועות בחישובי היתרה, הסטטיסטיקה והתחזיות. שום תנועה לא תימחק. תנועות ישנות יישארו שמורות; שינוי התאריך משנה רק את טווח החישוב.")
+                .setNegativeButton("ביטול",null)
+                .setPositiveButton("בחירת תאריך",(dialog,which)->{
+                    DatePickerDialog picker=new DatePickerDialog(this,(view,year,month,day)->{
+                        LocalDate selected=LocalDate.of(year,month+1,day);
+                        showTrackedAlert(new AlertDialog.Builder(this)
+                                .setTitle("אישור שינוי תאריך")
+                                .setMessage("לקבוע את תחילת הנתונים ל־"+DateFormats.display(selected.toString())+"? תנועות שלפני התאריך יישארו שמורות אך לא ייכללו בחישובים.")
+                                .setNegativeButton("ביטול",null)
+                                .setPositiveButton("אישור ושמירה",(confirm,choice)->{
+                                    try {
+                                        db.setDataStartDate(selected.toString());
+                                        toast("תאריך תחילת הנתונים עודכן. שום תנועה לא נמחקה.");
+                                        render();
+                                    } catch(Exception e) {
+                                        showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור את התאריך")
+                                                .setMessage(e.getMessage()==null?"תאריך לא תקין":e.getMessage())
+                                                .setPositiveButton("אישור",null).create());
+                                    }
+                                }).create());
+                    },current.getYear(),current.getMonthValue()-1,current.getDayOfMonth());
+                    picker.getDatePicker().setMaxDate(System.currentTimeMillis());picker.show();
+                }).create());
     }
 
     private void renderSettings() {
@@ -1986,8 +2071,15 @@ public class MainActivity extends Activity {
             db.setSetting("savings_goal_amount",String.valueOf(savingsTargetValue));
             db.setSetting("savings_goal_saved",String.valueOf(savingsSavedValue));
             toast("ההגדרות נשמרו");render();
-        }),params(-1,dp(46),0,dp(10),0,0));
+        }),params(-1,46,0,10,0,0));
         b.addView(moneySettings,params(-1,-2,0,0,0,12));
+
+        LinearLayout dataStartSection=card();
+        dataStartSection.addView(text("תאריך תחילת הנתונים",16,Color.rgb(18,45,86),true));
+        dataStartSection.addView(text("תאריך זה קובע מאיזה יום התנועות נכללות ביתרה, בסטטיסטיקה ובחישובים. שינוי התאריך לא מוחק שום תנועה.",11,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,8));
+        dataStartSection.addView(text("מוגדר כרגע: "+DateFormats.display(db.dataStartDate()),12,Color.rgb(45,92,158),true));
+        dataStartSection.addView(actionButton("שינוי תאריך תחילת הנתונים",Color.rgb(31,103,210),()->showDataStartDateDialog()),params(-1,44,0,8,0,0));
+        b.addView(dataStartSection,params(-1,-2,0,0,0,12));
 
         LinearLayout security = card();
         security.addView(text("אבטחה ונעילה",16,Color.rgb(18,45,86),true));
@@ -2001,11 +2093,11 @@ public class MainActivity extends Activity {
         }
         if (pinSecurity.isEnabled()) {
             security.addView(text("מתי לנעול מחדש אחרי יציאה מהאפליקציה?",12,Color.rgb(45,92,158),true),
-                    params(-1,-2,0,dp(10),0,4));
+                    params(-1,-2,0,10,0,4));
             Spinner pinDelay = spinner(new String[]{"מיד עם היציאה","לא לנעול במשך 5 דקות","לא לנעול במשך 10 דקות"});
             int savedDelay = pinSecurity.getLockDelayMinutes();
             pinDelay.setSelection(savedDelay == 5 ? 1 : savedDelay == 10 ? 2 : 0);
-            security.addView(pinDelay,params(-1,dp(48),0,0,0,4));
+            security.addView(pinDelay,params(-1,48,0,0,0,4));
             security.addView(actionButton("שמירת זמן ההמתנה",Color.rgb(31,103,210),()->{
                 int selected = pinDelay.getSelectedItemPosition()==1 ? 5 :
                         pinDelay.getSelectedItemPosition()==2 ? 10 : 0;
@@ -2016,14 +2108,14 @@ public class MainActivity extends Activity {
                 } else {
                     toast("לא ניתן לשמור את זמן ההמתנה");
                 }
-            }),params(-1,dp(44),0,dp(5),0,dp(8)));
+            }),params(-1,44,0,5,0,8));
             security.addView(actionButton("שינוי קוד PIN",Color.rgb(26,83,166),()->showPinSetupDialog()),
-                    params(-1,dp(45),0,dp(10),0,0));
+                    params(-1,45,0,10,0,0));
             security.addView(actionButton("ביטול נעילת PIN",Color.rgb(177,91,103),()->showDisablePinDialog()),
-                    params(-1,dp(45),0,dp(8),0,0));
+                    params(-1,45,0,8,0,0));
         } else {
             security.addView(actionButton("הפעלת נעילה עם PIN",Color.rgb(31,103,210),()->showPinSetupDialog()),
-                    params(-1,dp(45),0,dp(10),0,0));
+                    params(-1,45,0,10,0,0));
         }
         b.addView(security,params(-1,-2,0,0,0,12));
 
@@ -2031,6 +2123,7 @@ public class MainActivity extends Activity {
         LinearLayout ch=row();ch.addView(text("קטגוריות",16,Color.rgb(18,45,86),true),new LinearLayout.LayoutParams(0,-2,1));
         ch.addView(actionButton("＋ הוספה",Color.rgb(31,103,210),()->showCategoryDialog(null)));
         categorySection.addView(ch);
+        categorySection.addView(text("מחיקה מסירה את הקטגוריה מהרשימה בלבד ומשאירה את תנועות העבר ללא שינוי. שינוי שם יעדכן גם את השם בתנועות הקודמות.",10,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,5));
         List<BudgetDb.Category> cats=db.categories("ALL");
         for(BudgetDb.Category c:cats){
             LinearLayout line=row();
@@ -2040,7 +2133,7 @@ public class MainActivity extends Activity {
             labels.addView(text(c.name,13,Color.rgb(29,67,119),true));labels.addView(text("INCOME".equals(c.type)?"הכנסה":"הוצאה",10,Color.rgb(103,122,148),false));
             line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
             line.setOnClickListener(v->showCategoryActions(c));
-            categorySection.addView(line,params(-1,-2,0,dp(8),0,0));
+            categorySection.addView(line,params(-1,-2,0,8,0,0));
             addDivider(categorySection);
         }
         b.addView(categorySection,params(-1,-2,0,0,0,12));
@@ -2100,17 +2193,17 @@ public class MainActivity extends Activity {
                     .setNegativeButton("ביטול",null)
                     .setPositiveButton("מחיקה",(d,w)->{db.deleteRecurring(r.id);render();})
                     .create());return true;});
-            recurringSection.addView(line,params(-1,-2,0,dp(9),0,0));addDivider(recurringSection);
+            recurringSection.addView(line,params(-1,-2,0,9,0,0));addDivider(recurringSection);
         }
         b.addView(recurringSection,params(-1,-2,0,0,0,12));
 
         LinearLayout backup=card();
         backup.addView(text("גיבוי וייצוא",16,Color.rgb(18,45,86),true));
         backup.addView(text("המידע נשמר במכשיר. מומלץ ליצור גיבוי לפני החלפת מכשיר או התקנה מחדש.",11,Color.rgb(103,122,148),false));
-        backup.addView(actionButton("יצירת גיבוי מלא (JSON)",Color.rgb(31,103,210),()->backupIntent()),params(-1,dp(45),0,dp(10),0,0));
-        backup.addView(actionButton("ייצוא דוח Excel חודשי ושנתי עם תרשימים",Color.rgb(37,99,235),()->excelIntent()),params(-1,dp(45),0,dp(8),0,0));
-        backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,dp(45),0,dp(8),0,0));
-        backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,dp(45),0,dp(8),0,0));
+        backup.addView(actionButton("יצירת גיבוי מלא (JSON)",Color.rgb(31,103,210),()->backupIntent()),params(-1,45,0,10,0,0));
+        backup.addView(actionButton("ייצוא דוח Excel חודשי ושנתי עם תרשימים",Color.rgb(37,99,235),()->excelIntent()),params(-1,45,0,8,0,0));
+        backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,45,0,8,0,0));
+        backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,45,0,8,0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
         b.addView(infoCard("גרסה","ניהול תקציב "+BuildConfig.VERSION_NAME,Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
@@ -2121,7 +2214,7 @@ public class MainActivity extends Activity {
                 .setItems(new String[]{"עריכת קטגוריה","מחיקת קטגוריה"},(d,w)->{
                     if(w==0)showCategoryDialog(c);
                     else showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת קטגוריה")
-                            .setMessage("למחוק את הקטגוריה? תנועות קודמות ישמרו את שם הקטגוריה והאייקון שלהן.")
+                            .setMessage("מחיקת הקטגוריה תסיר אותה מהרשימה בלבד. תנועות העבר ישמרו את השם והאייקון שהיו בהן; שינוי שם הקטגוריה מעדכן גם את התנועות הקודמות.")
                             .setNegativeButton("ביטול",null)
                             .setPositiveButton("מחיקה",(x,y)->{db.deleteCategory(c.id);render();})
                             .create());
@@ -2162,13 +2255,13 @@ public class MainActivity extends Activity {
         form.addView(fieldLabel("סוג"));form.addView(type);
         form.addView(fieldLabel("אייקון"));form.addView(iconField,params(-1,56,0,0,0,0));
         form.addView(actionButton("ייבוא תמונה מהמכשיר",Color.rgb(31,103,210),()->chooseCategoryImage()),
-                params(-1,dp(42),0,dp(6),0,0));
+                params(-1,42,0,6,0,0));
         form.addView(text("התמונה תיחתך לריבוע, תוקטן ל־96×96 ותישמר כ־PNG בתוך האפליקציה.",
-                10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(3),0,dp(5)));
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,3,0,5));
         form.addView(fieldLabel("תקציב חודשי"));form.addView(mb);
         form.addView(fieldLabel("תקציב שבועי · שבוע מיום ראשון עד שבת"));form.addView(wb);
         form.addView(text("התקציב השבועי והחודשי לקטגוריות מוצג במסך הראשי במעקב תקציבי קטגוריות.",
-                10,Color.rgb(103,122,148),false),params(-1,-2,0,dp(3),0,dp(5)));
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,3,0,5));
         form.addView(fieldLabel("תקציב שנתי"));form.addView(yb);
 
         showFormDialog(existing==null?"הוספת קטגוריה":"עריכת קטגוריה",form,"שמירה",()->{
@@ -2453,30 +2546,43 @@ public class MainActivity extends Activity {
             if(requestCode==REQ_CATEGORY_ICON) {
                 String customIcon=importCategoryIcon(uri);
                 if(pendingCategoryIcon!=null&&pendingCategoryIconPreview!=null) {
-                    pendingCategoryIcon[0]=customIcon;
-                    updateCategoryIconPreview(pendingCategoryIconPreview,customIcon);
+                    pendingCategoryIcon[0]=customIcon;updateCategoryIconPreview(pendingCategoryIconPreview,customIcon);
                     toast("האייקון יובא והומר ל־PNG");
                 } else toast("פתח עריכת קטגוריה ובחר שוב ייבוא אייקון");
-            }
-            else if(requestCode==REQ_BACKUP){try(OutputStream out=getContentResolver().openOutputStream(uri)){out.write(db.exportJson().getBytes(StandardCharsets.UTF_8));}toast("הגיבוי נוצר בהצלחה");}
-            else if(requestCode==REQ_CSV){try(OutputStream out=getContentResolver().openOutputStream(uri)){out.write(db.exportCsv().getBytes(StandardCharsets.UTF_8));}toast("קובץ CSV נשמר");}
-            else if(requestCode==REQ_EXCEL){
+            } else if(requestCode==REQ_BACKUP) {
+                try(OutputStream out=getContentResolver().openOutputStream(uri)) {
+                    if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
+                    out.write(db.exportJson().getBytes(StandardCharsets.UTF_8));
+                }
+                toast("הגיבוי נוצר בהצלחה");
+            } else if(requestCode==REQ_CSV) {
+                try(OutputStream out=getContentResolver().openOutputStream(uri)) {
+                    if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ CSV לכתיבה");
+                    out.write(db.exportCsv().getBytes(StandardCharsets.UTF_8));
+                }
+                toast("קובץ CSV נשמר");
+            } else if(requestCode==REQ_EXCEL) {
                 if(pendingExcelMonthRange==null||pendingExcelYearRange==null)
                     throw new IllegalStateException("לא ניתן להכין את דוחות החודש והשנה");
                 ExcelReportWriter.ReportData monthly=buildExcelReportData("חודשי",pendingExcelMonthRange);
                 ExcelReportWriter.ReportData yearly=buildExcelReportData("שנתי",pendingExcelYearRange);
-                try(OutputStream out=getContentResolver().openOutputStream(uri)){
+                try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ היעד");
                     ExcelReportWriter.write(out,monthly,yearly);
                 }
-                pendingExcelMonthRange=null;
-                pendingExcelYearRange=null;
+                pendingExcelMonthRange=null;pendingExcelYearRange=null;
                 toast("דוח Excel חודשי ושנתי נשמר בהצלחה");
+            } else if(requestCode==REQ_RESTORE) {
+                try(InputStream in=getContentResolver().openInputStream(uri)) {
+                    db.importJson(BackupJsonReader.readUtf8(in));
+                }
+                db.processRecurring();toast("הגיבוי שוחזר בהצלחה");render();
             }
-            else if(requestCode==REQ_RESTORE){StringBuilder s=new StringBuilder();try(InputStream in=getContentResolver().openInputStream(uri)){byte[] buf=new byte[4096];int n;while((n=in.read(buf))>0)s.append(new String(buf,0,n,StandardCharsets.UTF_8));}db.importJson(s.toString());db.processRecurring();toast("הגיבוי שוחזר בהצלחה");render();}
-        } catch(Exception e){showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")
-                .setMessage(e.getMessage()==null?"שגיאה בקריאת הקובץ":e.getMessage())
-                .setPositiveButton("אישור",null).create());}
+        } catch(Exception e) {
+            showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")
+                    .setMessage(e.getMessage()==null?"שגיאה בקריאת הקובץ":e.getMessage())
+                    .setPositiveButton("אישור",null).create());
+        }
     }
 
     private LinearLayout card() {
@@ -2516,7 +2622,19 @@ public class MainActivity extends Activity {
         TextView v=text(label,13,Color.WHITE,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(42));v.setPadding(dp(14),dp(7),dp(14),dp(7));v.setBackground(rounded(color,13));v.setElevation(dp(1));v.setOnClickListener(w->action.run());return v;
     }
     private View emptyMessage(String msg){LinearLayout c=card();TextView t=text(msg,12,Color.rgb(103,122,148),false);t.setGravity(Gravity.CENTER);t.setPadding(dp(8),dp(10),dp(8),dp(10));c.addView(t);return c;}
-    private void addDivider(LinearLayout p){View v=new View(this);v.setBackgroundColor(Color.rgb(215,229,248));p.addView(v,params(-1,dp(1),0,dp(8),0,0));}
+    private void addDivider(LinearLayout p){View v=new View(this);v.setBackgroundColor(Color.rgb(215,229,248));p.addView(v,params(-1,1,0,8,0,0));}
+    private void applySystemBarInsets(View target) {
+        if(target==null||Build.VERSION.SDK_INT<35)return;
+        final int left=target.getPaddingLeft(),top=target.getPaddingTop();
+        final int right=target.getPaddingRight(),bottom=target.getPaddingBottom();
+        target.setOnApplyWindowInsetsListener((view,insets)->{
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            view.setPadding(left+bars.left,top+bars.top,right+bars.right,bottom+bars.bottom);
+            return insets;
+        });
+        target.requestApplyInsets();
+    }
+
     private LinearLayout.LayoutParams params(int w,int h,int left,int top,int right,int bottom){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(w<0?w:dp(w),h<0?h:dp(h));p.setMargins(dp(left),dp(top),dp(right),dp(bottom));return p;}
     private int screenWidthDp(){
         return (int)(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density);

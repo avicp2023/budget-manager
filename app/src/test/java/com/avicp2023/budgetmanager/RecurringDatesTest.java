@@ -209,4 +209,20 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2026,7,9),
                 RecurringDates.endDateForTotalDuration(originalStart,6));
     }
+
+    @Test public void monthlyOccupiedRangeIncludesDueMonth() {
+        LocalDate due=LocalDate.of(2026,5,15);
+        assertEquals(LocalDate.of(2026,5,1),RecurringDates.recurringPeriodStart(due,"MONTHLY"));
+        assertEquals(LocalDate.of(2026,6,1),RecurringDates.recurringPeriodEnd(due,"MONTHLY"));
+    }
+    @Test public void bimonthlyOccupiedRangeIncludesMovedPreviousMonth() {
+        LocalDate due=LocalDate.of(2026,3,15);
+        assertEquals(LocalDate.of(2026,2,1),RecurringDates.recurringPeriodStart(due,"BIMONTHLY"));
+        assertEquals(LocalDate.of(2026,4,1),RecurringDates.recurringPeriodEnd(due,"BIMONTHLY"));
+    }
+    @Test public void yearlyOccupiedRangeCoversElevenPreviousMonths() {
+        LocalDate due=LocalDate.of(2027,1,10);
+        assertEquals(LocalDate.of(2026,2,1),RecurringDates.recurringPeriodStart(due,"YEARLY"));
+        assertEquals(LocalDate.of(2027,2,1),RecurringDates.recurringPeriodEnd(due,"YEARLY"));
+    }
 }
