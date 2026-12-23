@@ -173,6 +173,12 @@ public final class RecurringDates {
      * Keeps the originally scheduled slot when only amount/category/note is edited.
      * If the transaction date itself changes, its recurring slot follows the new date.
      */
+    public static LocalDate firstDueAfterEditedOccurrence(LocalDate occurrenceDate,
+                                                           String frequency,LocalDate anchor) {
+        if(occurrenceDate==null)throw new IllegalArgumentException("occurrence date is required");
+        return next(occurrenceDate,frequency,anchor==null?occurrenceDate:anchor);
+    }
+
     public static String recurringDueAfterEdit(String previousDue,String transactionDate,
                                                 boolean occurrenceDateChanged) {
         if(occurrenceDateChanged)return transactionDate;

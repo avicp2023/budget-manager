@@ -20,6 +20,15 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקוני נתונים ויציבות — גרסה 2.8.9
+- עריכת תאריך של תנועה מחזורית משאירה מועדי חיוב חסרים בתור להשלמה, במקום לדלג עליהם עד התאריך הנוכחי. שינוי תאריך שמכניס את התנועה לתקופה שכבר כוללת חיוב מאותה הוראה נחסם.
+- שינוי פרטים בהוראה מחזורית מעדכן גם את אמצעי התשלום בתנועות העתידיות שכבר נוצרו.
+- סיכומי אמצעי תשלום, תנועות אחרונות והתראות על תנועות חריגות או כפולות מתחשבים בתאריך תחילת הנתונים.
+- כל הוראה מחזורית מעובדת בעסקה נפרדת; תקלה בהוראה אחת אינה מבטלת את עיבוד האחרות. נוספו מגבלות בטיחות לחישובי מועדים ארוכים, והעיבוד מתבצע ברקע.
+- שחזור גיבוי דוחה מספרים עשרוניים בשדות שלמים, תאריכי סיום לא תקינים ומפתחות הגדרה שאינם מוכרים.
+- לא ניתן לשנות את סוג הקטגוריה לאחר ששויכו אליה תנועות או הוראות; כך נמנעת סתירה בין סוג הקטגוריה לסוג הנתונים הקיימים.
+- שופרה ניגודיות כותרות מסוימות בדוח Excel וסינון תווים שאינם חוקיים ב־XML.
+
 ### שיפורי אמינות ואבטחה — גרסה 2.8.8
 - שחזור JSON מפענח UTF-8 ברצף ומאמת את הנתונים לפני החלפת מסד הנתונים. אם הייבוא נכשל, העסקה מתבטלת והנתונים הקיימים נשארים.
 - ניתן לשנות בהגדרות את תאריך תחילת הנתונים לאחר אזהרה ואישור נוסף. השינוי משפיע על החישובים בלבד ואינו מוחק תנועות ישנות.
@@ -100,6 +109,15 @@
 ---
 
 ## English
+
+### Version 2.8.9 — data integrity and stability
+- Editing a recurring transaction date keeps missing due dates queued for backfill instead of skipping them up to today. Moving an occurrence into a period already occupied by the same instruction is blocked.
+- Updating a recurring instruction also updates the payment method on future transactions that were already created.
+- Payment summaries, recent transactions, and duplicate/unusual-expense insights now honor the configured data-start date.
+- Each recurring instruction is processed in its own database transaction, so one invalid rule does not cancel the others. Long date calculations are bounded, and recurring processing runs in the background.
+- Backup restore rejects fractional values in integer fields, invalid recurring end dates, and unknown settings keys.
+- A category's type is locked once transactions or recurring instructions use it, preventing mismatches with existing records.
+- Improved selected Excel header contrast and filtering of characters that are not valid in XML 1.0.
 
 ### Version 2.8.8 — reliability, backup and security
 - JSON restore uses a continuous UTF-8 decoder and validates the backup before replacing the database. Failed inserts roll back, preserving existing data.

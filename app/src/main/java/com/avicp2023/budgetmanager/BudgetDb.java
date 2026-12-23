@@ -21,6 +21,8 @@ import java.util.Set;
 public class BudgetDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "budget_manager.db";
     private static final int DB_VERSION = 7;
+    private static final int MAX_RECURRENCE_ADVANCES_PER_RULE = 100_000;
+    private static final int MAX_RECURRING_CATCH_UP_PER_RULE = 5_000;
 
     public BudgetDb(Context context) { super(context, DB_NAME, null, DB_VERSION); }
 
@@ -174,10 +176,28 @@ public class BudgetDb extends SQLiteOpenHelper {
         return addCategory(name, icon, type, monthly, 0, yearly);
     }
 
+    public boolean categoryHasUsage(long id) {
+        String value=String.valueOf(id);
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT 1 FROM transactions WHERE category_id=? UNION ALL " +
+                "SELECT 1 FROM recurring WHERE category_id=? LIMIT 1",
+                new String[]{value,value})) {
+            return c.moveToFirst();
+        }
+    }
+
     public void updateCategory(long id, String name, String icon, String type, long monthly, long weekly, long yearly) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
+            String storedType=null;
+            try(Cursor current=database.rawQuery("SELECT type FROM categories WHERE _id=?",
+                    new String[]{String.valueOf(id)})) {
+                if(current.moveToFirst())storedType=current.getString(0);
+            }
+            if(storedType!=null&&!storedType.equals(type)&&categoryHasUsage(id))
+                throw new IllegalArgumentException(
+                        "לא ניתן לשנות את סוג הקטגוריה לאחר ששויכו אליה תנועות או הוראות. יש ליצור קטגוריה חדשה.");
             ContentValues v = new ContentValues();
             v.put("name", name); v.put("icon", icon); v.put("type", type);
             v.put("monthly_budget", monthly); v.put("weekly_budget", weekly); v.put("yearly_budget", yearly);
@@ -385,6 +405,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public List<TransactionRecord> potentialDuplicateExpenses(String since,int limit) {
+        since=clampToDataStart(since);
         List<TransactionRecord> out=new ArrayList<>();
         String sql="SELECT t.* FROM transactions t WHERE t.type='EXPENSE' AND t.recurring_id=0 AND t.date>=? " +
                 "AND EXISTS (SELECT 1 FROM transactions x WHERE x._id<t._id AND x.type=t.type " +
@@ -398,6 +419,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public List<TransactionRecord> unusualExpenses(String lookbackStart,int limit) {
+        lookbackStart=clampToDataStart(lookbackStart);
         List<TransactionRecord> out=new ArrayList<>();
         String sql="SELECT * FROM transactions WHERE type='EXPENSE' AND recurring_id=0 AND date>=? " +
                 "ORDER BY date DESC,_id DESC LIMIT 60";
@@ -436,7 +458,10 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public List<TransactionRecord> recentTransactions(int limit) {
         List<TransactionRecord> out = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM transactions ORDER BY date DESC, _id DESC LIMIT ?", new String[]{String.valueOf(limit)})) {
+        String start=dataStartDate();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT * FROM transactions WHERE date>=? ORDER BY date DESC, _id DESC LIMIT ?",
+                new String[]{start,String.valueOf(limit)})) {
             while (c.moveToNext()) out.add(readTransaction(c));
         }
         return out;
@@ -484,23 +509,39 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(until.isBefore(from))return out;
 
         for(RecurringRule rule:recurringRules()) {
-            if(!rule.active)continue;
-            if(!"ALL".equals(type)&&!type.equals(rule.type))continue;
-            if(categoryId>0&&rule.categoryId!=categoryId)continue;
-
-            LocalDate due=LocalDate.parse(rule.nextDue);
-            LocalDate storedAnchor=parseAnchor(rule.anchorDate,rule.nextDue);
-            LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,storedAnchor);
-            LocalDate ruleEnd=(rule.endDate==null||rule.endDate.trim().isEmpty())
-                    ?until:LocalDate.parse(rule.endDate);
-            LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
-            if(limit.isBefore(from))continue;
-
-            while(due.isBefore(from))due=nextDate(due,rule.frequency,anchor);
-            while(!due.isAfter(limit)) {
-                if(!hasRecurringChargeInPeriod(getReadableDatabase(),rule.id,due,rule.frequency,-1))
-                    out.add(new RecurringForecastItem(rule,due.toString()));
-                due=nextDate(due,rule.frequency,anchor);
+            try {
+                if(!rule.active)continue;
+                if(!"ALL".equals(type)&&!type.equals(rule.type))continue;
+                if(categoryId>0&&rule.categoryId!=categoryId)continue;
+                LocalDate due=LocalDate.parse(rule.nextDue);
+                LocalDate storedAnchor=parseAnchor(rule.anchorDate,rule.nextDue);
+                LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,storedAnchor);
+                LocalDate ruleEnd=(rule.endDate==null||rule.endDate.trim().isEmpty())
+                        ?until:LocalDate.parse(rule.endDate);
+                LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
+                if(limit.isBefore(from))continue;
+                int advances=0;
+                while(due.isBefore(from)) {
+                    if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                        throw new IllegalStateException("Forecast schedule exceeds its safety limit");
+                    LocalDate following=nextDate(due,rule.frequency,anchor);
+                    if(!following.isAfter(due))throw new IllegalStateException("Forecast schedule did not advance");
+                    due=following;
+                }
+                int generated=0;
+                while(!due.isAfter(limit)) {
+                    if(++generated>MAX_RECURRING_CATCH_UP_PER_RULE) {
+                        Log.w("BudgetDb","Forecast truncated at safety limit for recurring rule "+rule.id);
+                        break;
+                    }
+                    if(!hasRecurringChargeInPeriod(getReadableDatabase(),rule.id,due,rule.frequency,-1))
+                        out.add(new RecurringForecastItem(rule,due.toString()));
+                    LocalDate following=nextDate(due,rule.frequency,anchor);
+                    if(!following.isAfter(due))throw new IllegalStateException("Forecast schedule did not advance");
+                    due=following;
+                }
+            } catch(Exception error) {
+                Log.w("BudgetDb","Skipping invalid forecast schedule for recurring rule "+rule.id,error);
             }
         }
         out.sort((a,b)->{
@@ -659,6 +700,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public List<PaymentTotal> paymentTotals(String start,String end,String type) {
+        start=clampToDataStart(start);
         List<PaymentTotal> out=new ArrayList<>();
         String sql="SELECT COALESCE(NULLIF(TRIM(payment),''),'לא צוין') AS payment_method, " +
                 "COALESCE(SUM(amount),0) AS total FROM transactions " +
@@ -762,6 +804,11 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     /** True when another transaction from this instruction already occupies this due date. */
     public boolean hasRecurringOccurrence(long recurringId,String dueDate,long excludedTransactionId) {
+        RecurringRule rule=recurringRule(recurringId);
+        if(rule!=null) {
+            return hasRecurringChargeInPeriod(getReadableDatabase(),recurringId,
+                    LocalDate.parse(dueDate),rule.frequency,excludedTransactionId);
+        }
         try(Cursor c=getReadableDatabase().rawQuery(
                 "SELECT 1 FROM transactions WHERE recurring_id=? AND " +
                 "COALESCE(NULLIF(recurring_due,''),date)=? AND _id<>? LIMIT 1",
@@ -791,6 +838,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             RecurringRule previousRule=recurringRule(recurringId);
             LocalDate occurrenceDate=LocalDate.parse(date);
             boolean occurrenceDateChanged=!date.equals(previousTransactionDate);
+            if(previousRule!=null&&occurrenceDateChanged&&
+                    hasRecurringChargeInPeriod(database,recurringId,occurrenceDate,
+                            frequency,transactionId))
+                throw new IllegalArgumentException(
+                        "כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
             LocalDate storedAnchor=previousRule==null?null:
                     parseAnchor(previousRule.anchorDate,previousRule.nextDue);
             LocalDate anchor=RecurringDates.anchorAfterTransactionEdit(
@@ -814,13 +866,9 @@ public class BudgetDb extends SQLiteOpenHelper {
                 next=nextUnoccupiedRecurringDue(database,recurringId,
                         LocalDate.parse(previousRule.nextDue),frequency,anchor);
             } else {
-                next=nextDate(occurrenceDate,frequency,anchor);
-                LocalDate today=LocalDate.now();
-                while(true) {
-                    next=nextUnoccupiedRecurringDue(database,recurringId,next,frequency,anchor);
-                    if(next.isAfter(today))break;
-                    next=nextDate(next,frequency,anchor);
-                }
+                next=RecurringDates.firstDueAfterEditedOccurrence(
+                        occurrenceDate,frequency,anchor);
+                next=nextUnoccupiedRecurringDue(database,recurringId,next,frequency,anchor);
             }
 
             String mode=previousRule==null
@@ -848,9 +896,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             later.put("type",type);later.put("amount",amount);later.put("category_id",category.id);
             later.put("category_name",category.name);later.put("category_icon",category.icon);
             later.put("note",note);
+            later.put("payment",payment);
+            String futureCutoff=occurrenceDateChanged?date:previousDue;
             database.update("transactions",later,
-                    "recurring_id=? AND COALESCE(NULLIF(recurring_due,''),date)>?",
-                    new String[]{String.valueOf(recurringId),previousDue});
+                    "recurring_id=? AND _id<>? AND COALESCE(NULLIF(recurring_due,''),date)>?",
+                    new String[]{String.valueOf(recurringId),String.valueOf(transactionId),futureCutoff});
             database.setTransactionSuccessful();
         } finally {
             database.endTransaction();
@@ -878,41 +928,67 @@ public class BudgetDb extends SQLiteOpenHelper {
     public void processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
         LocalDate today = LocalDate.now();
-        db.beginTransaction();
-        try (Cursor c = db.rawQuery("SELECT * FROM recurring WHERE active=1", null)) {
-            LocalDate dataStart=LocalDate.parse(dataStartDate());
-            // Historical recurring occurrences remain stored. The reporting baseline
-            // excludes them from calculations without physically deleting user history.
-            while (c.moveToNext()) {
-                long id = c.getLong(c.getColumnIndexOrThrow("_id"));
-                String type = c.getString(c.getColumnIndexOrThrow("type"));
-                long amount = c.getLong(c.getColumnIndexOrThrow("amount"));
-                long categoryId = c.getLong(c.getColumnIndexOrThrow("category_id"));
-                String categoryName = c.getString(c.getColumnIndexOrThrow("category_name"));
-                String categoryIcon = c.getString(c.getColumnIndexOrThrow("category_icon"));
-                String note = c.getString(c.getColumnIndexOrThrow("note"));
-                String frequency = c.getString(c.getColumnIndexOrThrow("frequency"));
-                String next = c.getString(c.getColumnIndexOrThrow("next_due"));
-                String end = c.getString(c.getColumnIndexOrThrow("end_date"));
-                LocalDate due = LocalDate.parse(next);
-                LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,frequency,
-                        parseAnchor(c.getString(c.getColumnIndexOrThrow("anchor_date")),next));
-                while (due.isBefore(dataStart)) due=nextDate(due,frequency,anchor);
-                while (!due.isAfter(today) && (end == null || end.isEmpty() || !due.isAfter(LocalDate.parse(end)))) {
-                    if(!hasRecurringChargeInPeriod(db,id,due,frequency,-1))
-                        addTransaction(type, amount, categoryId, categoryName, categoryIcon, note, due.toString(), "הוראת קבע", id, due.toString());
-                    due = nextDate(due, frequency, anchor);
+        LocalDate dataStart=LocalDate.parse(dataStartDate());
+        List<Long> ruleIds=new ArrayList<>();
+        try(Cursor ids=db.rawQuery("SELECT _id FROM recurring WHERE active=1 ORDER BY _id",null)) {
+            while(ids.moveToNext())ruleIds.add(ids.getLong(0));
+        }
+        for(long id:ruleIds) {
+            db.beginTransaction();
+            try {
+                try(Cursor c=db.rawQuery("SELECT * FROM recurring WHERE _id=? AND active=1",
+                        new String[]{String.valueOf(id)})) {
+                    if(!c.moveToFirst()) {
+                        db.setTransactionSuccessful();
+                        continue;
+                    }
+                    String type=c.getString(c.getColumnIndexOrThrow("type"));
+                    long amount=c.getLong(c.getColumnIndexOrThrow("amount"));
+                    long categoryId=c.getLong(c.getColumnIndexOrThrow("category_id"));
+                    String categoryName=c.getString(c.getColumnIndexOrThrow("category_name"));
+                    String categoryIcon=c.getString(c.getColumnIndexOrThrow("category_icon"));
+                    String note=c.getString(c.getColumnIndexOrThrow("note"));
+                    String frequency=c.getString(c.getColumnIndexOrThrow("frequency"));
+                    String next=c.getString(c.getColumnIndexOrThrow("next_due"));
+                    String end=c.getString(c.getColumnIndexOrThrow("end_date"));
+                    LocalDate due=LocalDate.parse(next);
+                    LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,frequency,
+                            parseAnchor(c.getString(c.getColumnIndexOrThrow("anchor_date")),next));
+                    int advances=0;
+                    while(due.isBefore(dataStart)) {
+                        if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                            throw new IllegalStateException("Recurring schedule exceeds its safety limit before data start");
+                        LocalDate following=nextDate(due,frequency,anchor);
+                        if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
+                        due=following;
+                    }
+                    // Process overdue entries in bounded batches; next_due keeps the
+                    // first unprocessed slot so later passes can continue without loss.
+                    int generated=0;
+                    while(!due.isAfter(today) &&
+                            (end==null||end.isEmpty()||!due.isAfter(LocalDate.parse(end))) &&
+                            generated<MAX_RECURRING_CATCH_UP_PER_RULE) {
+                        if(!hasRecurringChargeInPeriod(db,id,due,frequency,-1))
+                            addTransaction(type,amount,categoryId,categoryName,categoryIcon,
+                                    note,due.toString(),"הוראת קבע",id,due.toString());
+                        LocalDate following=nextDate(due,frequency,anchor);
+                        if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
+                        due=following;
+                        generated++;
+                    }
+                    ContentValues v=new ContentValues();
+                    v.put("next_due",due.toString());
+                    v.put("anchor_date",anchor.toString());
+                    if(end!=null&&!end.isEmpty()&&due.isAfter(LocalDate.parse(end)))v.put("active",0);
+                    db.update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
                 }
-                ContentValues v = new ContentValues();
-                v.put("next_due", due.toString());
-                v.put("anchor_date",anchor.toString());
-                if (end != null && !end.isEmpty() && due.isAfter(LocalDate.parse(end))) v.put("active", 0);
-                db.update("recurring", v, "_id=?", new String[]{String.valueOf(id)});
+                db.setTransactionSuccessful();
+            } catch(Exception error) {
+                Log.e("BudgetDb","Failed to process recurring instruction "+id+"; other instructions will continue",error);
+            } finally {
+                db.endTransaction();
             }
-            db.setTransactionSuccessful();
-        } catch (Exception error) {
-            Log.e("BudgetDb","Failed to process recurring instructions; transaction rolled back",error);
-        } finally { db.endTransaction(); }
+        }
     }
 
     private String normalizeEndMode(String mode,String endDate,int durationMonths) {
@@ -1165,7 +1241,11 @@ public class BudgetDb extends SQLiteOpenHelper {
                 if(start==null||start.trim().isEmpty())start=anchor;
                 backupDate(start,"תאריך תחילת הוראה");
                 String end=backupOptionalText(o,"end_date");
-                if(end!=null&&!end.trim().isEmpty())backupDate(end,"תאריך סיום הוראה");
+                if(end!=null&&!end.trim().isEmpty()) {
+                    backupDate(end,"תאריך סיום הוראה");
+                    if(LocalDate.parse(end).isBefore(LocalDate.parse(start)))
+                        throw new Exception("תאריך סיום הוראה אינו יכול להיות לפני תאריך תחילתה");
+                }
                 String mode=backupOptionalText(o,"end_mode");
                 if(mode!=null&&!mode.trim().isEmpty()&&!"NONE".equals(mode)&&!"DATE".equals(mode)&&!"DURATION".equals(mode))
                     throw new Exception("אופן סיום הוראה אינו תקין");
@@ -1180,21 +1260,55 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(settingKeys!=null)for(int i=0;i<settingKeys.length();i++) {
             String key=settingKeys.getString(i);
             Object value=settings.get(key);
-            if(!(value instanceof String))throw new Exception("ערך הגדרה אינו טקסט תקין: "+key);
+            if(!allowedBackupSetting(key))
+                throw new Exception("מפתח הגדרה אינו מוכר בגיבוי: "+key);
+            if(!(value instanceof String))
+                throw new Exception("ערך הגדרה אינו טקסט תקין: "+key);
             String setting=(String)value;
-            if("data_start_date".equals(key)&&!setting.trim().isEmpty())backupDate(setting,"תאריך תחילת הנתונים");
+            if("data_start_date".equals(key)&&!setting.trim().isEmpty()) {
+                backupDate(setting,"תאריך תחילת הנתונים");
+                if(LocalDate.parse(setting).isAfter(LocalDate.now()))
+                    throw new Exception("תאריך תחילת הנתונים בגיבוי אינו יכול להיות בעתיד");
+            }
             if("budget_cycle_start_day".equals(key)&&!setting.trim().isEmpty()) {
-                int day;
-                try{day=Integer.parseInt(setting);}catch(Exception e){throw new Exception("יום תחילת מחזור התקציב אינו תקין");}
+                long day=backupSettingLong(setting,key,false);
                 if(day<1||day>31)throw new Exception("יום תחילת מחזור התקציב חייב להיות בין 1 ל־31");
             }
+            if("opening_balance".equals(key)&&!setting.trim().isEmpty())
+                backupSettingLong(setting,key,false);
+            if(("monthly_budget".equals(key)||"yearly_budget".equals(key)||
+                    "savings_goal_amount".equals(key)||"savings_goal_saved".equals(key))&&
+                    !setting.trim().isEmpty())
+                backupSettingLong(setting,key,true);
+        }
+    }
+
+    private static boolean allowedBackupSetting(String key) {
+        if(key==null)return false;
+        if("data_start_date".equals(key)||"budget_cycle_start_day".equals(key)||
+                "opening_balance".equals(key)||"monthly_budget".equals(key)||
+                "yearly_budget".equals(key)||"savings_goal_amount".equals(key)||
+                "savings_goal_saved".equals(key)||"savings_goal_name".equals(key))return true;
+        return key.matches("read_alert_[A-Za-z0-9_-]+");
+    }
+
+    private static long backupSettingLong(String value,String key,boolean nonNegative) throws Exception {
+        try {
+            long parsed=new java.math.BigDecimal(value).longValueExact();
+            if(nonNegative&&parsed<0)throw new IllegalArgumentException("negative");
+            return parsed;
+        } catch(Exception error) {
+            throw new Exception("ערך מספרי אינו תקין בהגדרה: "+key,error);
         }
     }
 
     private static long backupLong(JSONObject o,String key) throws Exception {
         Object value=o.get(key);
-        if(!(value instanceof Number))throw new Exception("שדה מספרי חסר או לא תקין: "+key);
-        return ((Number)value).longValue();
+        try {
+            return BackupNumberParser.toLongExact(value);
+        } catch(IllegalArgumentException error) {
+            throw new Exception("שדה מספרי חסר או לא תקין: "+key,error);
+        }
     }
     private static long backupNonNegative(JSONObject o,String key) throws Exception {
         if(!o.has(key)||o.isNull(key))return 0;
