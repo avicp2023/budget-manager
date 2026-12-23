@@ -177,7 +177,7 @@ public final class ExcelReportWriter {
                 "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
                 "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
                 "<xf numFmtId=\"0\" fontId=\"2\" fillId=\"4\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"2\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
+                "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
                 "<xf numFmtId=\"164\" fontId=\"3\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
                 "<xf numFmtId=\"164\" fontId=\"4\" fillId=\"6\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
                 "<xf numFmtId=\"164\" fontId=\"2\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
@@ -423,17 +423,23 @@ public final class ExcelReportWriter {
         return icon+" "+name;
     }
 
-    private static String xml(String value) {
+    static String xml(String value) {
         if(value==null)return "";
         StringBuilder b=new StringBuilder();
         for(int i=0;i<value.length();i++) {
-            char ch=value.charAt(i);
-            if(ch=='&')b.append("&amp;");
-            else if(ch=='<')b.append("&lt;");
-            else if(ch=='>')b.append("&gt;");
-            else if(ch=='\"')b.append("&quot;");
-            else if(ch=='\'')b.append("&apos;");
-            else if(ch=='\t'||ch=='\n'||ch=='\r'||ch>=0x20)b.append(ch);
+            int codePoint=value.codePointAt(i);
+            if(Character.isSupplementaryCodePoint(codePoint))i++;
+            boolean valid=codePoint==0x9||codePoint==0xA||codePoint==0xD||
+                    (codePoint>=0x20&&codePoint<=0xD7FF)||
+                    (codePoint>=0xE000&&codePoint<=0xFFFD)||
+                    (codePoint>=0x10000&&codePoint<=0x10FFFF);
+            if(!valid)continue;
+            if(codePoint=='&')b.append("&amp;");
+            else if(codePoint=='<')b.append("&lt;");
+            else if(codePoint=='>')b.append("&gt;");
+            else if(codePoint=='\"')b.append("&quot;");
+            else if(codePoint=='\'')b.append("&apos;");
+            else b.appendCodePoint(codePoint);
         }
         return b.toString();
     }

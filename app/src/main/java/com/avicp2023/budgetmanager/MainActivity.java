@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.time.temporal.ChronoUnit;
 
 public class MainActivity extends Activity {
@@ -69,6 +70,24 @@ public class MainActivity extends Activity {
     private interface AsyncFormSaveAction { void save(AsyncFormSaveCompletion completion); }
     private final List<Dialog> trackedDialogs = new ArrayList<>();
     private boolean restoreTrackedDialogsAfterUnlock = false;
+    private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
+
+    private void processRecurringInBackground() {
+        if(db==null||!recurringProcessing.compareAndSet(false,true))return;
+        Thread worker=new Thread(()->{
+            try {
+                db.processRecurring();
+            } catch(Exception error) {
+                android.util.Log.e("BudgetManager","Background recurring processing failed",error);
+            } finally {
+                recurringProcessing.set(false);
+                runOnUiThread(()->{
+                    if(!isFinishing()&&!isDestroyed()&&!locked&&root!=null)render();
+                });
+            }
+        },"budget-recurring-processing");
+        worker.start();
+    }
 
     private void trackDialog(Dialog dialog) {
         if(!trackedDialogs.contains(dialog))trackedDialogs.add(dialog);
@@ -110,13 +129,13 @@ public class MainActivity extends Activity {
                 :View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         db = new BudgetDb(this);
         pinSecurity = new PinSecurity(this);
-        db.processRecurring();
         activityReady = true;
         if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(System.currentTimeMillis())) {
             showPinLockScreen();
         } else {
             openMainApp();
         }
+        processRecurringInBackground();
     }
 
     @Override protected void onPause() {
@@ -129,7 +148,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if(activityReady && db!=null)db.processRecurring();
+        if(activityReady && db!=null)processRecurringInBackground();
         if (activityReady && lockOnResume && pinSecurity != null && pinSecurity.isEnabled()) {
             lockOnResume = false;
             if (pinSecurity.shouldLockNow(System.currentTimeMillis())) {
@@ -1114,7 +1133,7 @@ public class MainActivity extends Activity {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
                 if(db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
-                    date.setError("כבר קיים חיוב של ההוראה בתאריך הזה");
+                    date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
                     return false;
                 }
                 try {
@@ -1124,7 +1143,7 @@ public class MainActivity extends Activity {
                     date.setError("כבר קיים חיוב של ההוראה בתאריך הזה");
                     return false;
                 }
-                db.processRecurring();
+                processRecurringInBackground();
             } else if(makeRecurring) {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
                 LocalDate next=nextOccurrence(LocalDate.parse(dt),frequency);
@@ -1136,7 +1155,7 @@ public class MainActivity extends Activity {
                         frequency,endDate,endMode,durationMonths);
                 else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
                         frequency,endDate,endMode,durationMonths);
-                db.processRecurring();
+                processRecurringInBackground();
             } else if(existing==null)db.addTransaction(type,value,selected,description,dt,pay);
             else db.updateTransaction(existing.id,type,value,selected,description,dt,pay);
             toast(existing!=null&&existing.recurringId>0&&applyToFuture
@@ -2160,7 +2179,7 @@ public class MainActivity extends Activity {
             labels.addView(text("תדירות: "+frequencyHeb(r.frequency)+" · התאריך הבא: "+
                     displayEndDate(r.nextDue)+(r.active?"":" · מושהה"),10,Color.rgb(103,122,148),false));
             labels.addView(text("תאריך סיום: "+displayEndDate(r.endDate),10,Color.rgb(45,92,158),true));
-            labels.addView(text("אמצעי תשלום בתנועה: הוראה קבועה",10,Color.rgb(103,122,148),false));
+            labels.addView(text("אמצעי תשלום בתנועה: הוראת קבע",10,Color.rgb(103,122,148),false));
             String ruleNote = r.note == null ? "" : r.note.trim();
             TextView noteLine = text(ruleNote.isEmpty() ? "תיאור התנועה: לא הוזן" : "תיאור התנועה: "+ruleNote,
                     10,Color.rgb(103,122,148),false);
@@ -2244,6 +2263,7 @@ public class MainActivity extends Activity {
         EditText mb=edit("תקציב חודשי לקטגוריה (אופציונלי)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText wb=edit("תקציב שבועי לקטגוריית הוצאה (אופציונלי)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         EditText yb=edit("תקציב שנתי לקטגוריה (אופציונלי)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        boolean categoryTypeLocked=existing!=null&&db.categoryHasUsage(existing.id);
         if(existing!=null){
             name.setText(existing.name);
             type.setSelection("INCOME".equals(existing.type)?1:0);
@@ -2251,8 +2271,12 @@ public class MainActivity extends Activity {
             wb.setText(formatInput(existing.weeklyBudget));
             yb.setText(formatInput(existing.yearlyBudget));
         }
+        if(categoryTypeLocked)type.setEnabled(false);
         form.addView(fieldLabel("שם"));form.addView(name);
         form.addView(fieldLabel("סוג"));form.addView(type);
+        if(categoryTypeLocked)form.addView(text(
+                "לא ניתן לשנות סוג של קטגוריה שכבר משויכת לתנועות או להוראות. אפשר ליצור קטגוריה חדשה.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,3,0,5));
         form.addView(fieldLabel("אייקון"));form.addView(iconField,params(-1,56,0,0,0,0));
         form.addView(actionButton("ייבוא תמונה מהמכשיר",Color.rgb(31,103,210),()->chooseCategoryImage()),
                 params(-1,42,0,6,0,0));
@@ -2459,7 +2483,7 @@ public class MainActivity extends Activity {
             int durationMonths=recurringDurationMonths(endControls);
             if(existing==null)db.addRecurring(type,value,selected,description,frequency,n,endDate,endMode,durationMonths);
             else db.updateRecurring(existing.id,type,value,selected,description,frequency,n,endDate,endMode,durationMonths);
-            db.processRecurring();
+            processRecurringInBackground();
             toast(existing==null?"ההוראה נשמרה":"ההוראה המחזורית וכל החיובים הבאים עודכנו");
             render();return true;
         });
@@ -2576,7 +2600,7 @@ public class MainActivity extends Activity {
                 try(InputStream in=getContentResolver().openInputStream(uri)) {
                     db.importJson(BackupJsonReader.readUtf8(in));
                 }
-                db.processRecurring();toast("הגיבוי שוחזר בהצלחה");render();
+                processRecurringInBackground();toast("הגיבוי שוחזר בהצלחה");render();
             }
         } catch(Exception e) {
             showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")

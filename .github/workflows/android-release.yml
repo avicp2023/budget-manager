@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.8'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.9'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.8.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.9.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,11 +103,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.8
+          tag_name: v2.8.9
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.8
+          name: ניהול תקציב v2.8.9
           body: |
-            גרסה 2.8.8 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.9 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
 
             - שחזור JSON מפענח UTF-8 ברצף, כך ששמות בעברית ואמוג׳י אינם נפגמים כשהקובץ נקרא במקטעים.
             - לפני שחזור נבדקים מבנה הגיבוי, מזהים, תאריכים, סכומים ונתוני הוראות מחזוריות. כל הכנסת נתונים משתמשת ב-insertOrThrow בתוך עסקה אחת; כשל מחזיר את הנתונים הקודמים.
@@ -118,8 +118,8 @@ jobs:
             - משך הוראה בחודשים נשמר בנפרד מתאריך העוגן, ולכן שינוי מועד החיוב אינו מתחיל מחדש את התקופה המקורית. מסד הנתונים שודרג לגרסה 7 תוך שמירה על ההוראות הקיימות.
             - ייצוא CSV מנטרל תאים שעלולים להתפרש כנוסחאות בגיליונות אלקטרוניים.
             - אימות PIN ויצירת PIN מתבצעים ברקע. לאחר חמישה ניסיונות שגויים מופעלת השהיה של 30 שניות, והיא מוכפלת בכל נעילה נוספת עד 15 דקות.
-            - מספר הגרסה: 2.8.8 (versionCode 40).
-          files: dist/nihul-taktziv-v2.8.8.apk
+            - מספר הגרסה: 2.8.9 (versionCode 40).
+          files: dist/nihul-taktziv-v2.8.9.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

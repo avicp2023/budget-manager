@@ -225,4 +225,18 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2026,2,1),RecurringDates.recurringPeriodStart(due,"YEARLY"));
         assertEquals(LocalDate.of(2027,2,1),RecurringDates.recurringPeriodEnd(due,"YEARLY"));
     }
+    @Test public void movingAHistoricalOccurrenceKeepsTheFirstMissedDueForBackfill() {
+        LocalDate edited=LocalDate.of(2026,10,12);
+        LocalDate today=LocalDate.of(2026,12,23);
+        LocalDate firstDue=RecurringDates.firstDueAfterEditedOccurrence(edited,"MONTHLY",edited);
+        assertEquals(LocalDate.of(2026,11,12),firstDue);
+        org.junit.Assert.assertTrue(firstDue.isBefore(today));
+    }
+
+    @Test public void dailyNextDueAdvancesByOneDay() {
+        LocalDate edited=LocalDate.of(2026,12,20);
+        assertEquals(LocalDate.of(2026,12,21),
+                RecurringDates.firstDueAfterEditedOccurrence(edited,"DAILY",edited));
+    }
 }
+
