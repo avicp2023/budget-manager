@@ -32,6 +32,23 @@ public final class RecurringDates {
         }
     }
 
+    /** Calendar range occupied by a recurring charge slot, including its prior interval. */
+    public static LocalDate recurringPeriodStart(LocalDate due,String frequency) {
+        if(due==null)throw new IllegalArgumentException("due date is required");
+        String f=frequency==null?"MONTHLY":frequency;
+        int months="YEARLY".equals(f)?12:"BIMONTHLY".equals(f)?2:"MONTHLY".equals(f)?1:0;
+        return months>0?due.withDayOfMonth(1).minusMonths(months-1L):due;
+    }
+
+    public static LocalDate recurringPeriodEnd(LocalDate due,String frequency) {
+        if(due==null)throw new IllegalArgumentException("due date is required");
+        String f=frequency==null?"MONTHLY":frequency;
+        if("YEARLY".equals(f)||"BIMONTHLY".equals(f)||"MONTHLY".equals(f))
+            return due.withDayOfMonth(1).plusMonths(1);
+        if("WEEKLY".equals(f))return due.plusWeeks(1);
+        return due.plusDays(1);
+    }
+
     public static LocalDate next(LocalDate current,String frequency,LocalDate anchor) {
         if(current==null)throw new IllegalArgumentException("current date is required");
         anchor=alignAnchorToCurrentDue(current,frequency,anchor);

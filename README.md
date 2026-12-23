@@ -20,6 +20,16 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### שיפורי אמינות ואבטחה — גרסה 2.8.8
+- שחזור JSON מפענח UTF-8 ברצף ומאמת את הנתונים לפני החלפת מסד הנתונים. אם הייבוא נכשל, העסקה מתבטלת והנתונים הקיימים נשארים.
+- ניתן לשנות בהגדרות את תאריך תחילת הנתונים לאחר אזהרה ואישור נוסף. השינוי משפיע על החישובים בלבד ואינו מוחק תנועות ישנות.
+- מחיקת קטגוריה מסירה אותה מהרשימה בלבד ומשאירה את פרטי הקטגוריה בתנועות עבר; שינוי שם מעדכן גם את התנועות הקודמות.
+- תוקנה המרת dp כפולה, והותאמה התצוגה לשורת המצב והניווט ב־Android 15.
+- התחזית בודקת חיובים שנרשמו באותה דרך שבה מנגנון ההוראות בפועל מזהה אותם.
+- משך הוראה נשמר מתאריך ההתחלה המקורי גם כאשר משנים את מועד העוגן. מסד הנתונים שודרג לגרסה 7 תוך שמירה על ההוראות הקיימות.
+- ייצוא CSV מוגן מפני תאים שעלולים להתפרש כנוסחאות.
+- אימות PIN מתבצע ברקע, ולאחר חמישה ניסיונות שגויים מופעלת השהיה מדורגת של 30 שניות עד 15 דקות.
+
 ### תיקון עריכת חיובים ומשך הוראה — גרסה 2.8.7
 - עריכת סכום, קטגוריה או תיאור של חיוב שתאריך התצוגה שלו הוזז בנפרד שומרת על מועד החיוב המקורי, כדי למנוע דילוג על החיוב החודשי הבא.
 - שינוי משך ההוראה בחודשים מחשב את התקופה הכוללת מתאריך תחילת ההוראה. שינוי מ־2 ל־6 חודשים פירושו שישה חודשים בסך הכול מתחילתה, ולא שישה חודשים נוספים מהחיוב הבא.
@@ -90,6 +100,16 @@
 ---
 
 ## English
+
+### Version 2.8.8 — reliability, backup and security
+- JSON restore uses a continuous UTF-8 decoder and validates the backup before replacing the database. Failed inserts roll back, preserving existing data.
+- The data-start date can be changed in Settings after a warning and second confirmation. This changes calculations only; it does not delete historical transactions.
+- Deleting a category removes it from the category list while retaining its saved name and icon in historical transactions; renaming still updates historical names.
+- Fixed double dp conversion and added Android 15 system-bar insets.
+- Forecast duplicate checks share the same recurring-charge occupancy logic as actual recurring processing.
+- Recurring duration remains measured from the original instruction start date even when the due-date anchor changes. Database schema version 7 migrates existing rules.
+- CSV exports neutralize text cells that could be interpreted as spreadsheet formulas.
+- PIN hashing and verification run off the UI thread. Five failed attempts trigger a 30-second lockout, escalating to 15 minutes.
 
 ### Version 2.8.7 — recurring transaction and duration fixes
 - Editing the amount, category or note of a charge whose displayed date was moved separately preserves its original scheduled slot, preventing the next monthly charge from being skipped.
