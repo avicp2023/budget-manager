@@ -13,7 +13,9 @@ public class CsvSafetyTest {
         assertEquals("\"דוח, \"\"שנתי\"\"\"",CsvSafety.escape("דוח, \"שנתי\""));
         assertEquals("\"תיאור רגיל\"",CsvSafety.escape("תיאור רגיל"));
     }
-    @Test public void neutralizesAfterLeadingWhitespace() {
-        assertEquals("\"  '=2+2\"",CsvSafety.escape("  =2+2"));
+    @Test public void neutralizesFormulaAfterLeadingWhitespace() {
+        // The neutralizing apostrophe is intentionally placed before leading spaces,
+        // so spreadsheet applications cannot trim the spaces and expose a formula.
+        assertEquals("\"'  =2+2\"",CsvSafety.escape("  =2+2"));
     }
 }
