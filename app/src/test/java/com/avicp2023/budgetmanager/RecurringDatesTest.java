@@ -191,4 +191,22 @@ public class RecurringDatesTest {
         assertEquals(false,RecurringDates.shouldReactivateAfterEndExtension(true,
                 nextDue,oldEnd,LocalDate.of(2026,8,9),nextDue));
     }
+
+    @Test public void editingDetailsAfterOneOffDateShiftPreservesOriginalRecurringSlot() {
+        assertEquals("2026-11-30",RecurringDates.recurringDueAfterEdit(
+                "2026-11-30","2026-12-01",false));
+    }
+
+    @Test public void intentionallyChangingTransactionDateMovesRecurringSlot() {
+        assertEquals("2026-12-01",RecurringDates.recurringDueAfterEdit(
+                "2026-11-30","2026-12-01",true));
+    }
+
+    @Test public void changingDurationMonthsChangesTotalFromOriginalStartDate() {
+        LocalDate originalStart=LocalDate.of(2026,1,10);
+        assertEquals(LocalDate.of(2026,3,9),
+                RecurringDates.endDateForTotalDuration(originalStart,2));
+        assertEquals(LocalDate.of(2026,7,9),
+                RecurringDates.endDateForTotalDuration(originalStart,6));
+    }
 }

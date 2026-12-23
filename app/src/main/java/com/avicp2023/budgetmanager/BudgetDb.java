@@ -711,7 +711,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         LocalDate requestedNext=LocalDate.parse(nextDue);
         LocalDate effectiveNext=nextUnoccupiedRecurringDue(
                 database,id,requestedNext,frequency,anchor);
-        String resolved=resolvedEndDate(effectiveNext,endDate,normalizedEndMode,durationMonths);
+        String resolved="DURATION".equals(normalizedEndMode)
+                ?RecurringDates.endDateForTotalDuration(anchor,durationMonths).toString()
+                :resolvedEndDate(effectiveNext,endDate,normalizedEndMode,durationMonths);
         if(existing!=null&&"DURATION".equals(normalizedEndMode)&&
                 "DURATION".equals(existing.endMode)&&durationMonths==existing.durationMonths) {
             resolved=!existing.frequency.equals(frequency)
@@ -751,7 +753,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         next=nextUnoccupiedRecurringDue(getReadableDatabase(),id,next,frequency,anchor);
         if(existing==null||!"DURATION".equals(existing.endMode)||
                 durationMonths!=existing.durationMonths)
-            return RecurringDates.durationEndDate(next,durationMonths).toString();
+            return RecurringDates.endDateForTotalDuration(anchor,durationMonths).toString();
         if(!existing.frequency.equals(frequency))
             return preservedCalendarDurationEndDate(existing);
         return durationEndDateKeepingRemaining(getReadableDatabase(),id,existing,frequency,
@@ -800,7 +802,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             transaction.put("category_id",category.id);transaction.put("category_name",category.name);
             transaction.put("category_icon",category.icon);transaction.put("note",note);
             transaction.put("date",date);transaction.put("payment",payment);
-            transaction.put("recurring_due",date);
+            transaction.put("recurring_due",RecurringDates.recurringDueAfterEdit(
+                    previousDue,date,occurrenceDateChanged));
             database.update("transactions",transaction,"_id=?",new String[]{String.valueOf(transactionId)});
 
             LocalDate next;

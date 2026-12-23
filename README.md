@@ -20,6 +20,13 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקון עריכת חיובים ומשך הוראה — גרסה 2.8.7
+- עריכת סכום, קטגוריה או תיאור של חיוב שתאריך התצוגה שלו הוזז בנפרד שומרת על מועד החיוב המקורי, כדי למנוע דילוג על החיוב החודשי הבא.
+- שינוי משך ההוראה בחודשים מחשב את התקופה הכוללת מתאריך תחילת ההוראה. שינוי מ־2 ל־6 חודשים פירושו שישה חודשים בסך הכול מתחילתה, ולא שישה חודשים נוספים מהחיוב הבא.
+- תצוגת תאריך הסיום מבהירה שמדובר במשך כולל מתחילת ההוראה.
+- התנהגות ההקפאה וההפעלה מחדש נשארה ללא שינוי: מועדים שהוחמצו אינם נוצרים אוטומטית, ותאריך הסיום נשאר כפי שהוגדר אלא אם עורכים אותו.
+- לא בוצע שינוי במבנה מסד הנתונים.
+
 ### תיקוני הוראות מחזוריות — גרסה 2.8.6
 - שינוי תדירות בהוראה לפי משך שומר על תאריך הסיום הקלנדרי המקורי במקום על מספר החיובים שנותרו.
 - הארכת הוראה שהסתיימה אוטומטית מפעילה אותה מחדש כאשר מועד החיוב הבא נכלל בטווח החדש, ומאפשרת להשלים חיובים שהוחמצו.
@@ -83,6 +90,13 @@
 ---
 
 ## English
+
+### Version 2.8.7 — recurring transaction and duration fixes
+- Editing the amount, category or note of a charge whose displayed date was moved separately preserves its original scheduled slot, preventing the next monthly charge from being skipped.
+- Changing a duration in months now sets the total duration from the instruction's original start date. Changing 2 to 6 months means 6 months total, not 6 additional months from the next due date.
+- The end-date preview now describes the total duration.
+- Pause/resume behavior is unchanged: missed dates are not backfilled automatically and the configured end date is not shifted unless edited manually.
+- No database schema change.
 
 Budget Manager is an Android personal-finance app for tracking income, expenses and budgets. The interface is in Hebrew and uses right-to-left (RTL) layout.
 

@@ -1164,10 +1164,10 @@ public class MainActivity extends Activity {
         controls.mode=spinner(new String[]{"ללא תאריך סיום","בחירת תאריך סיום","משך בחודשים"});
         controls.endDate=edit("תאריך סיום DD/MM/YY או DD/MM",InputType.TYPE_CLASS_TEXT);
         controls.endDate.setTextDirection(View.TEXT_DIRECTION_LTR);
-        controls.months=edit("מספר חודשים (למשל 2)",InputType.TYPE_CLASS_NUMBER);
+        controls.months=edit("משך כולל מתחילת ההוראה (למשל 6)",InputType.TYPE_CLASS_NUMBER);
         controls.months.setTextDirection(View.TEXT_DIRECTION_LTR);
         controls.endDateLabel=fieldLabel("תאריך סיום");
-        controls.monthsLabel=fieldLabel("משך בחודשים");
+        controls.monthsLabel=fieldLabel("משך כולל בחודשים");
         controls.preview=text("",11,Color.rgb(31,103,210),true);
         form.addView(fieldLabel("אופן סיום ההוראה"));
         form.addView(controls.mode);
@@ -1226,8 +1226,7 @@ public class MainActivity extends Activity {
             if(startIso==null)throw new IllegalArgumentException("invalid anchor date");
             LocalDate start=LocalDate.parse(startIso);
             LocalDate calculated;
-            if(existing!=null&&"DURATION".equals(existing.endMode)&&
-                    months==existing.durationMonths) {
+            if(existing!=null) {
                 String frequency=existing.frequency;
                 if(frequencySpinner!=null) {
                     int selected=frequencySpinner.getSelectedItemPosition();
@@ -1236,12 +1235,12 @@ public class MainActivity extends Activity {
                 calculated=LocalDate.parse(db.previewRecurringDurationEndDate(
                         existing.id,frequency,startIso,months));
             } else {
-                calculated=RecurringDates.durationEndDate(start,months);
+                calculated=RecurringDates.endDateForTotalDuration(start,months);
             }
             if(calculated.isBefore(start))
                 controls.preview.setText("לא נותרו חיובים מתוכננים לפי ההוראה הנוכחית");
             else
-                controls.preview.setText("תאריך הסיום המחושב: "+DateFormats.display(calculated.toString()));
+                controls.preview.setText("תאריך הסיום המחושב למשך הכולל: "+DateFormats.display(calculated.toString()));
         } catch(Exception e) {
             controls.preview.setText("הזן תאריך ראשון ומספר חודשים כדי לחשב תאריך סיום");
         }

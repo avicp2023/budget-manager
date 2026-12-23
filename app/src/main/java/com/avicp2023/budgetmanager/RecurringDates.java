@@ -147,6 +147,21 @@ public final class RecurringDates {
         return newEndDate==null||!newEndDate.isBefore(firstUnoccupiedDue);
     }
 
+    /** Calculates a total duration measured from the instruction's original start date. */
+    public static LocalDate endDateForTotalDuration(LocalDate originalStart,int totalMonths) {
+        return durationEndDate(originalStart,totalMonths);
+    }
+
+    /**
+     * Keeps the originally scheduled slot when only amount/category/note is edited.
+     * If the transaction date itself changes, its recurring slot follows the new date.
+     */
+    public static String recurringDueAfterEdit(String previousDue,String transactionDate,
+                                                boolean occurrenceDateChanged) {
+        if(occurrenceDateChanged)return transactionDate;
+        return previousDue;
+    }
+
     public static LocalDate durationEndDate(LocalDate anchor,int months) {
         if(anchor==null)throw new IllegalArgumentException("anchor date is required");
         if(months<1||months>600)throw new IllegalArgumentException("duration must be 1..600 months");
