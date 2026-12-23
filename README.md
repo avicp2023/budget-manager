@@ -20,6 +20,11 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### התאמת הוראות חודשיות למחזור התקציב — גרסה 2.8.10
+- חיוב מחזורי חודשי נבדק לפי מחזור התקציב שהוגדר, ולא לפי החודש הקלנדרי. במחזור שמתחיל ב־15, תנועה ב־2 בדצמבר אינה חוסמת חיוב ב־24 בדצמבר, משום שהם שייכים למחזורי תקציב שונים.
+- אותו כלל משמש את התחזית, הרישום האוטומטי, עריכת הוראות ומניעת חיובים כפולים. הוראות יומיות, שבועיות, דו־חודשיות ושנתיות שומרות על כללי התקופה הקודמים.
+- לא נדרש שינוי במבנה מסד הנתונים; ההוראות, התנועות וההגדרות הקיימות נשמרות.
+
 ### תיקוני נתונים ויציבות — גרסה 2.8.9
 - עריכת תאריך של תנועה מחזורית משאירה מועדי חיוב חסרים בתור להשלמה, במקום לדלג עליהם עד התאריך הנוכחי. שינוי תאריך שמכניס את התנועה לתקופה שכבר כוללת חיוב מאותה הוראה נחסם.
 - שינוי פרטים בהוראה מחזורית מעדכן גם את אמצעי התשלום בתנועות העתידיות שכבר נוצרו.
@@ -109,6 +114,11 @@
 ---
 
 ## English
+
+### Monthly recurring charges follow the configured budget cycle — version 2.8.10
+- A monthly recurring charge is checked against the configured budget cycle, not the calendar month. With a cycle starting on the 15th, a December 2 transaction no longer suppresses a December 24 charge because they belong to different budget cycles.
+- The same rule is used by forecasts, automatic posting, recurring-instruction edits and duplicate prevention. Daily, weekly, bimonthly and yearly schedules retain their previous period rules.
+- No database schema change is required; existing instructions, transactions and settings are preserved.
 
 ### Version 2.8.9 — data integrity and stability
 - Editing a recurring transaction date keeps missing due dates queued for backfill instead of skipping them up to today. Moving an occurrence into a period already occupied by the same instruction is blocked.
