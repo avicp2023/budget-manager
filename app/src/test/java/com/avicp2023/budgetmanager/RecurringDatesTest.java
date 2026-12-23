@@ -215,6 +215,42 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2026,5,1),RecurringDates.recurringPeriodStart(due,"MONTHLY"));
         assertEquals(LocalDate.of(2026,6,1),RecurringDates.recurringPeriodEnd(due,"MONTHLY"));
     }
+    @Test public void monthlyOccupiedRangesFollowConfiguredBudgetCycle() {
+        LocalDate decemberSecond=LocalDate.of(2026,12,2);
+        LocalDate decemberTwentyFourth=LocalDate.of(2026,12,24);
+
+        LocalDate firstCycleStart=RecurringDates.recurringPeriodStart(
+                decemberSecond,"MONTHLY",15);
+        LocalDate firstCycleEnd=RecurringDates.recurringPeriodEnd(
+                decemberSecond,"MONTHLY",15);
+        LocalDate secondCycleStart=RecurringDates.recurringPeriodStart(
+                decemberTwentyFourth,"MONTHLY",15);
+        LocalDate secondCycleEnd=RecurringDates.recurringPeriodEnd(
+                decemberTwentyFourth,"MONTHLY",15);
+
+        assertEquals(LocalDate.of(2026,11,15),firstCycleStart);
+        assertEquals(LocalDate.of(2026,12,15),firstCycleEnd);
+        assertEquals(LocalDate.of(2026,12,15),secondCycleStart);
+        assertEquals(LocalDate.of(2027,1,15),secondCycleEnd);
+        assertEquals(firstCycleEnd,secondCycleStart);
+    }
+
+    @Test public void monthlyOccupancyWithFirstDayStillMatchesCalendarMonth() {
+        LocalDate due=LocalDate.of(2026,12,24);
+        assertEquals(LocalDate.of(2026,12,1),
+                RecurringDates.recurringPeriodStart(due,"MONTHLY",1));
+        assertEquals(LocalDate.of(2027,1,1),
+                RecurringDates.recurringPeriodEnd(due,"MONTHLY",1));
+    }
+
+    @Test public void nonMonthlyOccupancyKeepsItsPreviousIntervals() {
+        LocalDate due=LocalDate.of(2026,12,24);
+        assertEquals(RecurringDates.recurringPeriodStart(due,"BIMONTHLY"),
+                RecurringDates.recurringPeriodStart(due,"BIMONTHLY",15));
+        assertEquals(RecurringDates.recurringPeriodEnd(due,"WEEKLY"),
+                RecurringDates.recurringPeriodEnd(due,"WEEKLY",15));
+    }
+
     @Test public void bimonthlyOccupiedRangeIncludesMovedPreviousMonth() {
         LocalDate due=LocalDate.of(2026,3,15);
         assertEquals(LocalDate.of(2026,2,1),RecurringDates.recurringPeriodStart(due,"BIMONTHLY"));
