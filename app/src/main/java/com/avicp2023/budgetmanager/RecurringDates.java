@@ -49,6 +49,36 @@ public final class RecurringDates {
         return due.plusDays(1);
     }
 
+    /**
+     * Monthly recurrence occupancy follows the user's configured budget cycle.
+     * Other frequencies retain their established calendar/interval boundaries.
+     */
+    public static LocalDate recurringPeriodStart(LocalDate due,String frequency,
+                                                  int budgetCycleStartDay) {
+        if(isMonthly(frequency))
+            return BudgetCycle.startFor(due,validBudgetCycleStartDay(budgetCycleStartDay));
+        return recurringPeriodStart(due,frequency);
+    }
+
+    /** End boundary is exclusive, matching the database range query. */
+    public static LocalDate recurringPeriodEnd(LocalDate due,String frequency,
+                                                int budgetCycleStartDay) {
+        if(isMonthly(frequency)) {
+            int startDay=validBudgetCycleStartDay(budgetCycleStartDay);
+            LocalDate cycleStart=BudgetCycle.startFor(due,startDay);
+            return BudgetCycle.endFor(cycleStart,startDay).plusDays(1);
+        }
+        return recurringPeriodEnd(due,frequency);
+    }
+
+    private static boolean isMonthly(String frequency) {
+        return frequency==null||"MONTHLY".equals(frequency);
+    }
+
+    private static int validBudgetCycleStartDay(int day) {
+        return day>=1&&day<=31?day:1;
+    }
+
     public static LocalDate next(LocalDate current,String frequency,LocalDate anchor) {
         if(current==null)throw new IllegalArgumentException("current date is required");
         anchor=alignAnchorToCurrentDue(current,frequency,anchor);
