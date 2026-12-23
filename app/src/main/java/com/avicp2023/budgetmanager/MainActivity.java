@@ -916,7 +916,7 @@ public class MainActivity extends Activity {
             }
             LinearLayout totals=card();
             totals.addView(text("נמצאו "+items.size()+" תנועות",13,Color.rgb(20,48,91),true));
-            totals.addView(text("סכום כולל של התוצאות: "+money(incomeTotal+expenseTotal),
+            totals.addView(text("סך התנועות (הכנסות + הוצאות): "+money(incomeTotal+expenseTotal),
                     19,Color.rgb(37,99,235),true));
             totals.addView(text("הכנסות: "+money(incomeTotal)+"  ·  הוצאות: "+
                     money(expenseTotal)+"  ·  מאזן: "+money(incomeTotal-expenseTotal),
@@ -1110,8 +1110,17 @@ public class MainActivity extends Activity {
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
-                db.updateRecurringFromTransaction(existing.recurringId,existing.id,type,value,selected,
-                        description,dt,pay,rule.frequency,rule.endDate);
+                if(db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
+                    date.setError("כבר קיים חיוב של ההוראה בתאריך הזה");
+                    return false;
+                }
+                try {
+                    db.updateRecurringFromTransaction(existing.recurringId,existing.id,type,value,selected,
+                            description,dt,pay,rule.frequency,rule.endDate);
+                } catch(android.database.sqlite.SQLiteConstraintException duplicate) {
+                    date.setError("כבר קיים חיוב של ההוראה בתאריך הזה");
+                    return false;
+                }
                 db.processRecurring();
             } else if(makeRecurring) {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
@@ -1146,6 +1155,11 @@ public class MainActivity extends Activity {
     }
 
     private RecurrenceEndControls addRecurringEndControls(LinearLayout form,EditText anchorDate) {
+        return addRecurringEndControls(form,anchorDate,null,null);
+    }
+
+    private RecurrenceEndControls addRecurringEndControls(LinearLayout form,EditText anchorDate,
+            BudgetDb.RecurringRule existing,Spinner frequencySpinner) {
         RecurrenceEndControls controls=new RecurrenceEndControls();
         controls.mode=spinner(new String[]{"ללא תאריך סיום","בחירת תאריך סיום","משך בחודשים"});
         controls.endDate=edit("תאריך סיום DD/MM/YY או DD/MM",InputType.TYPE_CLASS_TEXT);
@@ -1174,29 +1188,60 @@ public class MainActivity extends Activity {
                 controls.monthsLabel.setVisibility(position==2?View.VISIBLE:View.GONE);
                 controls.months.setVisibility(position==2?View.VISIBLE:View.GONE);
                 controls.preview.setVisibility(position==2?View.VISIBLE:View.GONE);
-                refreshDurationPreview(controls,anchorDate);
+                refreshDurationPreview(controls,anchorDate,existing,frequencySpinner);
             }
             public void onNothingSelected(android.widget.AdapterView<?> p){}
         });
         android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){refreshDurationPreview(controls,anchorDate);}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                refreshDurationPreview(controls,anchorDate,existing,frequencySpinner);
+            }
             public void afterTextChanged(android.text.Editable e){}
         };
         controls.months.addTextChangedListener(previewWatcher);
         anchorDate.addTextChangedListener(previewWatcher);
+        if(frequencySpinner!=null) {
+            frequencySpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                public void onItemSelected(android.widget.AdapterView<?> p,View v,int position,long id){
+                    refreshDurationPreview(controls,anchorDate,existing,frequencySpinner);
+                }
+                public void onNothingSelected(android.widget.AdapterView<?> p){}
+            });
+        }
         return controls;
     }
 
     private void refreshDurationPreview(RecurrenceEndControls controls,EditText anchorDate) {
+        refreshDurationPreview(controls,anchorDate,null,null);
+    }
+
+    private void refreshDurationPreview(RecurrenceEndControls controls,EditText anchorDate,
+            BudgetDb.RecurringRule existing,Spinner frequencySpinner) {
         if(controls==null||controls.mode.getSelectedItemPosition()!=2)return;
         try {
             int months=Integer.parseInt(controls.months.getText().toString().trim());
             if(months<1||months>600){controls.preview.setText("יש להזין משך בין חודש אחד ל־600 חודשים");return;}
             String startIso=DateFormats.toIso(anchorDate.getText().toString().trim());
             if(startIso==null)throw new IllegalArgumentException("invalid anchor date");
-            LocalDate calculated=RecurringDates.durationEndDate(LocalDate.parse(startIso),months);
-            controls.preview.setText("תאריך הסיום המחושב: "+DateFormats.display(calculated.toString()));
+            LocalDate start=LocalDate.parse(startIso);
+            LocalDate calculated;
+            if(existing!=null&&"DURATION".equals(existing.endMode)&&
+                    months==existing.durationMonths) {
+                String frequency=existing.frequency;
+                if(frequencySpinner!=null) {
+                    int selected=frequencySpinner.getSelectedItemPosition();
+                    if(selected>=0&&selected<frequencyCodes.length)frequency=frequencyCodes[selected];
+                }
+                calculated=LocalDate.parse(db.previewRecurringDurationEndDate(
+                        existing.id,frequency,startIso,months));
+            } else {
+                calculated=RecurringDates.durationEndDate(start,months);
+            }
+            if(calculated.isBefore(start))
+                controls.preview.setText("לא נותרו חיובים מתוכננים לפי ההוראה הנוכחית");
+            else
+                controls.preview.setText("תאריך הסיום המחושב: "+DateFormats.display(calculated.toString()));
         } catch(Exception e) {
             controls.preview.setText("הזן תאריך ראשון ומספר חודשים כדי לחשב תאריך סיום");
         }
@@ -1924,13 +1969,23 @@ public class MainActivity extends Activity {
         moneySettings.addView(fieldLabel("סכום שנחסך עד היום"));
         moneySettings.addView(savingsSaved);
         moneySettings.addView(actionButton("שמירת הגדרות תקציב ויעד חיסכון",Color.rgb(31,103,210),()->{
-            db.setSetting("opening_balance",String.valueOf(parseMoney(opening.getText().toString())));
-            db.setSetting("monthly_budget",String.valueOf(parseMoney(monthly.getText().toString())));
-            db.setSetting("yearly_budget",String.valueOf(parseMoney(yearly.getText().toString())));
+            Long openingValue=MoneyParser.parseCents(opening.getText().toString());
+            Long monthlyValue=MoneyParser.parseCents(monthly.getText().toString());
+            Long yearlyValue=MoneyParser.parseCents(yearly.getText().toString());
+            Long savingsTargetValue=MoneyParser.parseCents(savingsTarget.getText().toString());
+            Long savingsSavedValue=MoneyParser.parseCents(savingsSaved.getText().toString());
+            if(openingValue==null){opening.setError("הזן יתרת פתיחה תקינה");return;}
+            if(monthlyValue==null||monthlyValue<0){monthly.setError("התקציב חייב להיות מספר תקין שאינו שלילי");return;}
+            if(yearlyValue==null||yearlyValue<0){yearly.setError("התקציב חייב להיות מספר תקין שאינו שלילי");return;}
+            if(savingsTargetValue==null||savingsTargetValue<0){savingsTarget.setError("הסכום חייב להיות מספר תקין שאינו שלילי");return;}
+            if(savingsSavedValue==null||savingsSavedValue<0){savingsSaved.setError("הסכום חייב להיות מספר תקין שאינו שלילי");return;}
+            db.setSetting("opening_balance",String.valueOf(openingValue));
+            db.setSetting("monthly_budget",String.valueOf(monthlyValue));
+            db.setSetting("yearly_budget",String.valueOf(yearlyValue));
             db.setSetting("budget_cycle_start_day",String.valueOf(cycleDay.getSelectedItemPosition()+1));
             db.setSetting("savings_goal_name",savingsName.getText().toString().trim());
-            db.setSetting("savings_goal_amount",String.valueOf(parseMoney(savingsTarget.getText().toString())));
-            db.setSetting("savings_goal_saved",String.valueOf(parseMoney(savingsSaved.getText().toString())));
+            db.setSetting("savings_goal_amount",String.valueOf(savingsTargetValue));
+            db.setSetting("savings_goal_saved",String.valueOf(savingsSavedValue));
             toast("ההגדרות נשמרו");render();
         }),params(-1,dp(46),0,dp(10),0,0));
         b.addView(moneySettings,params(-1,-2,0,0,0,12));
@@ -2277,7 +2332,7 @@ public class MainActivity extends Activity {
         form.addView(fieldLabel("תיאור"));form.addView(note);
         form.addView(fieldLabel("תדירות"));form.addView(freq);
         form.addView(fieldLabel(existing==null?"תאריך חיוב ראשון":"תאריך החיוב הבא"));form.addView(next);
-        RecurrenceEndControls endControls=addRecurringEndControls(form,next);
+        RecurrenceEndControls endControls=addRecurringEndControls(form,next,existing,freq);
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
@@ -2294,6 +2349,7 @@ public class MainActivity extends Activity {
                 endControls.mode.setSelection(0);
             }
         }
+        refreshDurationPreview(endControls,next,existing,freq);
         showFormDialog(existing==null?"הוספת הוראה מחזורית":"עריכת הוראה מחזורית",
                 form,existing==null?"שמירה":"שמירת שינויים",()->{
             long value=parseMoney(amount.getText().toString());
@@ -2486,7 +2542,8 @@ public class MainActivity extends Activity {
         }
     }
     private long parseMoney(String value){
-        try{String s=value.replace("₪","").replace(",","").replace(" ","").trim();if(s.isEmpty())return 0;java.math.BigDecimal d=new java.math.BigDecimal(s).setScale(2,java.math.RoundingMode.HALF_UP);return d.movePointRight(2).longValueExact();}catch(Exception e){return -1;}
+        Long parsed=MoneyParser.parseCents(value);
+        return parsed==null?-1:parsed;
     }
     private String money(long cents){return "₪"+String.format(Locale.US,"%,.2f",cents/100.0);}
     private String formatInput(long cents){return String.format(Locale.US,"%.2f",cents/100.0);}

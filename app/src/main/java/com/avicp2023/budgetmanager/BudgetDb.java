@@ -707,15 +707,48 @@ public class BudgetDb extends SQLiteOpenHelper {
                         :LocalDate.parse(nextDue));
         anchor=RecurringDates.alignAnchorToCurrentDue(LocalDate.parse(nextDue),frequency,anchor);
         String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
+        SQLiteDatabase database=getWritableDatabase();
+        String resolved=resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths);
+        if(existing!=null&&"DURATION".equals(normalizedEndMode)&&
+                "DURATION".equals(existing.endMode)&&durationMonths==existing.durationMonths) {
+            resolved=durationEndDateKeepingRemaining(existing,frequency,LocalDate.parse(nextDue),
+                    anchor,latestRecurringDue(database,id));
+        }
         ContentValues v=new ContentValues();
         v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
         v.put("category_name",category.name);v.put("category_icon",category.icon);
         v.put("note",note);v.put("frequency",frequency);v.put("next_due",nextDue);
         v.put("anchor_date",anchor.toString());
-        v.put("end_date",resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths));
+        v.put("end_date",resolved);
         v.put("end_mode",normalizedEndMode);
         v.put("duration_months",normalizedEndMode.equals("DURATION")?durationMonths:0);
-        getWritableDatabase().update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
+        database.update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
+    }
+
+    /** Preview the end date using the number of charges still outstanding in an existing rule. */
+    public String previewRecurringDurationEndDate(long id,String frequency,String nextDue,
+                                                   int durationMonths) {
+        RecurringRule existing=recurringRule(id);
+        LocalDate next=LocalDate.parse(nextDue);
+        LocalDate anchor=existing!=null&&nextDue.equals(existing.nextDue)
+                ?parseAnchor(existing.anchorDate,existing.nextDue):next;
+        anchor=RecurringDates.alignAnchorToCurrentDue(next,frequency,anchor);
+        if(existing==null||!"DURATION".equals(existing.endMode)||
+                durationMonths!=existing.durationMonths)
+            return RecurringDates.durationEndDate(anchor,durationMonths).toString();
+        return durationEndDateKeepingRemaining(existing,frequency,next,anchor,
+                latestRecurringDue(getReadableDatabase(),id));
+    }
+
+    /** True when another transaction from this instruction already occupies this due date. */
+    public boolean hasRecurringOccurrence(long recurringId,String dueDate,long excludedTransactionId) {
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT 1 FROM transactions WHERE recurring_id=? AND " +
+                "COALESCE(NULLIF(recurring_due,''),date)=? AND _id<>? LIMIT 1",
+                new String[]{String.valueOf(recurringId),dueDate,
+                        String.valueOf(excludedTransactionId)})) {
+            return c.moveToFirst();
+        }
     }
 
     /** Edit the selected occurrence and apply the updated terms to future occurrences. */
@@ -762,7 +795,9 @@ public class BudgetDb extends SQLiteOpenHelper {
                     :normalizeEndMode(previousRule.endMode,previousRule.endDate,previousRule.durationMonths);
             int months=previousRule==null?0:previousRule.durationMonths;
             String updatedEndDate=previousRule==null?endDate
-                    :resolvedEndDate(anchor,previousRule.endDate,mode,months);
+                    :"DURATION".equals(mode)
+                            ?durationEndDateKeepingRemaining(previousRule,frequency,next,anchor,latestRecorded)
+                            :resolvedEndDate(anchor,previousRule.endDate,mode,months);
 
             ContentValues rule=new ContentValues();
             rule.put("type",type);rule.put("amount",amount);rule.put("category_id",category.id);
@@ -857,6 +892,32 @@ public class BudgetDb extends SQLiteOpenHelper {
             return RecurringDates.durationEndDate(anchor,durationMonths).toString();
         if("NONE".equals(mode)||endDate==null||endDate.trim().isEmpty())return "";
         return endDate;
+    }
+
+    /**
+     * Keeps the count of unrecorded installments when a duration-based rule is moved.
+     * Any schedule period that already contains a recorded charge is excluded first.
+     */
+    private String durationEndDateKeepingRemaining(RecurringRule existing,String newFrequency,
+            LocalDate newNext,LocalDate newAnchor,LocalDate latestRecorded) {
+        if(existing==null||existing.endDate==null||existing.endDate.trim().isEmpty()) {
+            int months=existing==null?0:existing.durationMonths;
+            return months>=1&&months<=600
+                    ?RecurringDates.durationEndDate(newAnchor,months).toString()
+                    :RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,0).toString();
+        }
+        LocalDate oldEnd=LocalDate.parse(existing.endDate);
+        LocalDate oldNext=LocalDate.parse(existing.nextDue);
+        if(latestRecorded!=null&&latestRecorded.isAfter(oldEnd))
+            return RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,0).toString();
+        LocalDate oldAnchor=RecurringDates.alignAnchorToCurrentDue(oldNext,existing.frequency,
+                parseAnchor(existing.anchorDate,existing.nextDue));
+        LocalDate firstRemaining=RecurringDates.nextAfterLatestRecorded(
+                oldNext,existing.frequency,oldAnchor,latestRecorded);
+        int remaining=firstRemaining.isAfter(oldEnd)?0:
+                RecurringDates.countOccurrencesThrough(firstRemaining,oldEnd,
+                        existing.frequency,oldAnchor);
+        return RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,remaining).toString();
     }
 
     private LocalDate latestRecurringDue(SQLiteDatabase database,long recurringId) {

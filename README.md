@@ -20,6 +20,13 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקוני הוראות מחזוריות ואימות סכומים — גרסה 2.8.4
+- שינוי תאריך בהוראה שמוגדרת לפי משך בחודשים שומר על מספר החיובים שנותרו, ואינו מתחיל מחדש תקופה מלאה.
+- חישוב החיובים שנותרו מדלג על תקופות שכבר כוללות חיוב שנרשם; תאריך הסיום בתצוגה תואם לתוצאה שתישמר.
+- מניעת קריסה בעת הזזת חיוב לתאריך שכבר תפוס על ידי אותה הוראה; המשתמש מקבל הודעה ואין עדכון חלקי.
+- שדות התקציב, יתרת הפתיחה ויעדי החיסכון נבדקים לפני שמירה, כדי למנוע שמירת סכומים מקלט לא תקין.
+- כותרת הסכום הכולל בחיפוש מבהירה שמדובר בסך הכנסות והוצאות יחד, לצד המאזן נטו.
+
 ### תיקוני אמינות בהוראות מחזוריות ובשמירת נתונים — גרסה 2.8.3
 - תאריך תחילת הנתונים אינו יכול להיקבע לתאריך עתידי, כך שניתן להזין תנועות עד היום גם לאחר שהרשומה הראשונה הוזנה לתאריך עתידי.
 - עריכת הוראה מחזורית מדלגת על חודש שכבר כולל חיוב שנרשם, כדי למנוע חיוב כפול באותו חודש.
@@ -82,6 +89,13 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - PIN lock with PBKDF2-based protection and options to lock immediately or after 5 or 10 minutes in the background.
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
+
+### Recurring schedules and amount validation — version 2.8.4
+- Moving a duration-based recurring rule preserves the number of installments still outstanding instead of restarting a full duration.
+- Remaining installments exclude periods that already contain a recorded charge, and the edit preview matches the saved end date.
+- Moving an occurrence onto a date already used by the same instruction now shows a validation message instead of crashing; the transaction is rolled back.
+- Budget, opening-balance and savings amount fields are validated before any setting is saved, preventing malformed input from changing stored values.
+- The search total label now clarifies that it combines income and expenses, separately from the net balance.
 
 ### Recurring and data-integrity fixes — version 2.8.3
 - The data-start date can no longer be set in the future, so transactions through today remain enterable even when the first record was future-dated.

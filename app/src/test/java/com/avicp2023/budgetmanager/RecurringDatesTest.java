@@ -106,4 +106,32 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2027,2,27),
                 RecurringDates.durationEndDate(LocalDate.of(2027,1,31),1));
     }
+
+    @Test public void movingScheduleKeepsTheSixRemainingMonthlyCharges() {
+        LocalDate oldAnchor=LocalDate.of(2026,1,10);
+        LocalDate oldEnd=RecurringDates.durationEndDate(oldAnchor,12);
+        int remaining=RecurringDates.countOccurrencesThrough(
+                LocalDate.of(2026,7,10),oldEnd,"MONTHLY",oldAnchor);
+        assertEquals(6,remaining);
+        assertEquals(LocalDate.of(2026,12,15),
+                RecurringDates.endDateAfterOccurrences(LocalDate.of(2026,7,15),
+                        "MONTHLY",LocalDate.of(2026,7,15),remaining));
+    }
+
+    @Test public void durationRemainingCountKeepsMonthEndAnchor() {
+        LocalDate oldAnchor=LocalDate.of(2027,1,31);
+        LocalDate oldEnd=RecurringDates.durationEndDate(oldAnchor,6);
+        int remaining=RecurringDates.countOccurrencesThrough(
+                LocalDate.of(2027,4,30),oldEnd,"MONTHLY",oldAnchor);
+        assertEquals(3,remaining);
+        assertEquals(LocalDate.of(2027,8,30),
+                RecurringDates.endDateAfterOccurrences(LocalDate.of(2027,6,30),
+                        "MONTHLY",LocalDate.of(2027,6,30),remaining));
+    }
+
+    @Test public void durationWithNoRemainingChargesDoesNotCreateAnotherDueDate() {
+        LocalDate next=LocalDate.of(2027,4,10);
+        assertEquals(LocalDate.of(2027,4,9),
+                RecurringDates.endDateAfterOccurrences(next,"MONTHLY",next,0));
+    }
 }

@@ -80,6 +80,38 @@ public final class RecurringDates {
         return next;
     }
 
+    /** Counts scheduled occurrences from firstDue through inclusiveEnd. */
+    public static int countOccurrencesThrough(LocalDate firstDue,LocalDate inclusiveEnd,
+                                              String frequency,LocalDate anchor) {
+        if(firstDue==null||inclusiveEnd==null)
+            throw new IllegalArgumentException("dates are required");
+        if(anchor==null)anchor=firstDue;
+        if(firstDue.isAfter(inclusiveEnd))return 0;
+        int count=0;
+        LocalDate due=firstDue;
+        while(!due.isAfter(inclusiveEnd)) {
+            if(++count>100000)
+                throw new IllegalArgumentException("recurring schedule is unexpectedly long");
+            LocalDate following=next(due,frequency,anchor);
+            if(!following.isAfter(due))
+                throw new IllegalArgumentException("recurring schedule did not advance");
+            due=following;
+        }
+        return count;
+    }
+
+    /** Returns the last date when exactly count occurrences remain from firstDue. */
+    public static LocalDate endDateAfterOccurrences(LocalDate firstDue,String frequency,
+                                                     LocalDate anchor,int count) {
+        if(firstDue==null)throw new IllegalArgumentException("first due date is required");
+        if(count<0)throw new IllegalArgumentException("occurrence count cannot be negative");
+        if(anchor==null)anchor=firstDue;
+        if(count==0)return firstDue.minusDays(1);
+        LocalDate due=firstDue;
+        for(int i=1;i<count;i++)due=next(due,frequency,anchor);
+        return due;
+    }
+
     public static LocalDate durationEndDate(LocalDate anchor,int months) {
         if(anchor==null)throw new IllegalArgumentException("anchor date is required");
         if(months<1||months>600)throw new IllegalArgumentException("duration must be 1..600 months");
