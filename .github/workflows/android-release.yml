@@ -117,7 +117,7 @@ jobs:
             - שיפור כותרת הסכום הכולל בתוצאות החיפוש כדי להבהיר שמדובר בחיבור הכנסות והוצאות ולא במאזן נטו.
             - לא בוצע שינוי במבנה מסד הנתונים; נתונים והוראות קיימות נשמרים.
 
-          files: dist/nihul-taktziv-v2.8.3.apk
+          files: dist/nihul-taktziv-v2.8.4.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

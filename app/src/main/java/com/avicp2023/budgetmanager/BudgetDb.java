@@ -900,18 +900,21 @@ public class BudgetDb extends SQLiteOpenHelper {
      */
     private String durationEndDateKeepingRemaining(RecurringRule existing,String newFrequency,
             LocalDate newNext,LocalDate newAnchor,LocalDate latestRecorded) {
-        if(existing==null||existing.endDate==null||existing.endDate.trim().isEmpty()) {
-            int months=existing==null?0:existing.durationMonths;
-            return months>=1&&months<=600
-                    ?RecurringDates.durationEndDate(newAnchor,months).toString()
-                    :RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,0).toString();
-        }
-        LocalDate oldEnd=LocalDate.parse(existing.endDate);
-        LocalDate oldNext=LocalDate.parse(existing.nextDue);
-        if(latestRecorded!=null&&latestRecorded.isAfter(oldEnd))
+        if(existing==null)
             return RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,0).toString();
+        LocalDate oldNext=LocalDate.parse(existing.nextDue);
         LocalDate oldAnchor=RecurringDates.alignAnchorToCurrentDue(oldNext,existing.frequency,
                 parseAnchor(existing.anchorDate,existing.nextDue));
+        LocalDate oldEnd;
+        if(existing.endDate==null||existing.endDate.trim().isEmpty()) {
+            if(existing.durationMonths<1||existing.durationMonths>600)
+                return RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,0).toString();
+            oldEnd=RecurringDates.durationEndDate(oldAnchor,existing.durationMonths);
+        } else {
+            oldEnd=LocalDate.parse(existing.endDate);
+        }
+        if(latestRecorded!=null&&latestRecorded.isAfter(oldEnd))
+            return RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,0).toString();
         LocalDate firstRemaining=RecurringDates.nextAfterLatestRecorded(
                 oldNext,existing.frequency,oldAnchor,latestRecorded);
         int remaining=firstRemaining.isAfter(oldEnd)?0:
