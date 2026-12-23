@@ -1063,8 +1063,9 @@ public class BudgetDb extends SQLiteOpenHelper {
      */
     private boolean hasRecurringChargeInPeriod(SQLiteDatabase database,long recurringId,
             LocalDate due,String frequency,long excludedTransactionId) {
-        LocalDate start=RecurringDates.recurringPeriodStart(due,frequency);
-        LocalDate end=RecurringDates.recurringPeriodEnd(due,frequency);
+        int cycleStartDay=budgetCycleStartDay(database);
+        LocalDate start=RecurringDates.recurringPeriodStart(due,frequency,cycleStartDay);
+        LocalDate end=RecurringDates.recurringPeriodEnd(due,frequency,cycleStartDay);
         String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
         try(Cursor c=database.rawQuery(
                 "SELECT 1 FROM transactions WHERE recurring_id=? AND "+dueExpression+">=? AND "+
@@ -1073,6 +1074,20 @@ public class BudgetDb extends SQLiteOpenHelper {
                         String.valueOf(excludedTransactionId)})) {
             return c.moveToFirst();
         }
+    }
+
+    /** Reads the same cycle boundary used by budgets and statistics; invalid values fall back to day 1. */
+    private int budgetCycleStartDay(SQLiteDatabase database) {
+        try(Cursor c=database.rawQuery(
+                "SELECT value FROM settings WHERE key='budget_cycle_start_day'",null)) {
+            if(c.moveToFirst()) {
+                int day=Integer.parseInt(c.getString(0));
+                if(day>=1&&day<=31)return day;
+            }
+        } catch(Exception error) {
+            Log.w("BudgetDb","Invalid budget cycle start day; using calendar months",error);
+        }
+        return 1;
     }
 
     private LocalDate parseAnchor(String anchorDate,String fallbackDate) {
