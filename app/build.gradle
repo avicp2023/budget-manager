@@ -3,6 +3,10 @@ plugins {
 }
 
 android {
+    buildFeatures {
+        buildConfig true
+    }
+
     signingConfigs {
         debug {
             storeFile file(System.getProperty("user.home") + "/.android/debug.keystore")
@@ -19,8 +23,8 @@ android {
         applicationId 'com.avicp2023.budgetmanager'
         minSdk 26
         targetSdk 35
-        versionCode 37
-        versionName '2.8.5'
+        versionCode 38
+        versionName '2.8.6'
     }
 
     compileOptions {

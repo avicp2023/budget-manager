@@ -714,8 +714,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         String resolved=resolvedEndDate(effectiveNext,endDate,normalizedEndMode,durationMonths);
         if(existing!=null&&"DURATION".equals(normalizedEndMode)&&
                 "DURATION".equals(existing.endMode)&&durationMonths==existing.durationMonths) {
-            resolved=durationEndDateKeepingRemaining(database,id,existing,frequency,
-                    effectiveNext,anchor,-1);
+            resolved=!existing.frequency.equals(frequency)
+                    ?preservedCalendarDurationEndDate(existing)
+                    :durationEndDateKeepingRemaining(database,id,existing,frequency,
+                            effectiveNext,anchor,-1);
         }
         ContentValues v=new ContentValues();
         v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
@@ -725,6 +727,16 @@ public class BudgetDb extends SQLiteOpenHelper {
         v.put("end_date",resolved);
         v.put("end_mode",normalizedEndMode);
         v.put("duration_months",normalizedEndMode.equals("DURATION")?durationMonths:0);
+        if(existing!=null&&!existing.active) {
+            LocalDate previousEnd=existing.endDate==null||existing.endDate.trim().isEmpty()
+                    ?null:LocalDate.parse(existing.endDate);
+            LocalDate newEnd=resolved==null||resolved.trim().isEmpty()
+                    ?null:LocalDate.parse(resolved);
+            if(RecurringDates.shouldReactivateAfterEndExtension(false,
+                    LocalDate.parse(existing.nextDue),previousEnd,newEnd,effectiveNext)) {
+                v.put("active",1);
+            }
+        }
         database.update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
     }
 
@@ -740,6 +752,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(existing==null||!"DURATION".equals(existing.endMode)||
                 durationMonths!=existing.durationMonths)
             return RecurringDates.durationEndDate(next,durationMonths).toString();
+        if(!existing.frequency.equals(frequency))
+            return preservedCalendarDurationEndDate(existing);
         return durationEndDateKeepingRemaining(getReadableDatabase(),id,existing,frequency,
                 next,anchor,-1);
     }
@@ -773,11 +787,12 @@ public class BudgetDb extends SQLiteOpenHelper {
                 }
             }
             RecurringRule previousRule=recurringRule(recurringId);
-            LocalDate anchor=(date.equals(previousTransactionDate)&&previousRule!=null)
-                    ?parseAnchor(previousRule.anchorDate,previousRule.nextDue)
-                    :LocalDate.parse(date);
             LocalDate occurrenceDate=LocalDate.parse(date);
-            anchor=RecurringDates.alignAnchorToCurrentDue(occurrenceDate,frequency,anchor);
+            boolean occurrenceDateChanged=!date.equals(previousTransactionDate);
+            LocalDate storedAnchor=previousRule==null?null:
+                    parseAnchor(previousRule.anchorDate,previousRule.nextDue);
+            LocalDate anchor=RecurringDates.anchorAfterTransactionEdit(
+                    occurrenceDate,storedAnchor,occurrenceDateChanged);
 
             // Store the moved occurrence's new key before reconciling the next due date.
             ContentValues transaction=new ContentValues();
@@ -788,12 +803,21 @@ public class BudgetDb extends SQLiteOpenHelper {
             transaction.put("recurring_due",date);
             database.update("transactions",transaction,"_id=?",new String[]{String.valueOf(transactionId)});
 
-            LocalDate next=nextDate(occurrenceDate,frequency,anchor);
-            LocalDate today=LocalDate.now();
-            while(true) {
-                next=nextUnoccupiedRecurringDue(database,recurringId,next,frequency,anchor);
-                if(next.isAfter(today))break;
-                next=nextDate(next,frequency,anchor);
+            LocalDate next;
+            if(previousRule!=null&&!occurrenceDateChanged) {
+                // Editing amount/category/note on an old charge must leave today's
+                // recurrence cursor where it is; processRecurring() will backfill
+                // any due dates that are genuinely still outstanding.
+                next=nextUnoccupiedRecurringDue(database,recurringId,
+                        LocalDate.parse(previousRule.nextDue),frequency,anchor);
+            } else {
+                next=nextDate(occurrenceDate,frequency,anchor);
+                LocalDate today=LocalDate.now();
+                while(true) {
+                    next=nextUnoccupiedRecurringDue(database,recurringId,next,frequency,anchor);
+                    if(next.isAfter(today))break;
+                    next=nextDate(next,frequency,anchor);
+                }
             }
 
             String mode=previousRule==null
@@ -907,6 +931,16 @@ public class BudgetDb extends SQLiteOpenHelper {
      * Excluding the edited row avoids treating a moved transaction as payment of a
      * different old schedule slot.
      */
+    private String preservedCalendarDurationEndDate(RecurringRule existing) {
+        LocalDate oldNext=LocalDate.parse(existing.nextDue);
+        LocalDate oldAnchor=RecurringDates.alignAnchorToCurrentDue(oldNext,existing.frequency,
+                parseAnchor(existing.anchorDate,existing.nextDue));
+        LocalDate storedEnd=existing.endDate==null||existing.endDate.trim().isEmpty()
+                ?null:LocalDate.parse(existing.endDate);
+        return RecurringDates.preservedDurationEndDate(
+                storedEnd,oldAnchor,existing.durationMonths).toString();
+    }
+
     private String durationEndDateKeepingRemaining(SQLiteDatabase database,long recurringId,
             RecurringRule existing,String newFrequency,LocalDate newNext,LocalDate newAnchor,
             long excludedTransactionId) {

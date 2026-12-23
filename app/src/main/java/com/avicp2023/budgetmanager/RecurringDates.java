@@ -112,6 +112,41 @@ public final class RecurringDates {
         return due;
     }
 
+    /**
+     * A frequency change changes how often an instruction is charged, not the
+     * calendar period that was originally selected. Prefer the stored boundary;
+     * older backups without one can reconstruct it from the original anchor.
+     */
+    public static LocalDate preservedDurationEndDate(LocalDate storedEndDate,
+                                                       LocalDate originalAnchor,int months) {
+        return storedEndDate!=null?storedEndDate:durationEndDate(originalAnchor,months);
+    }
+
+    /**
+     * Editing an old transaction without changing its date must not move the
+     * instruction's current anchor backwards to that historical occurrence.
+     */
+    public static LocalDate anchorAfterTransactionEdit(LocalDate occurrenceDate,
+                                                        LocalDate storedAnchor,
+                                                        boolean dateChanged) {
+        if(occurrenceDate==null)throw new IllegalArgumentException("occurrence date is required");
+        return !dateChanged&&storedAnchor!=null?storedAnchor:occurrenceDate;
+    }
+
+    /**
+     * A rule is automatically ended when its next due date is beyond its previous
+     * end date. Reactivate only when the new boundary includes an unoccupied due.
+     * A null newEndDate means the rule has no end date.
+     */
+    public static boolean shouldReactivateAfterEndExtension(boolean currentlyActive,
+            LocalDate previousNextDue,LocalDate previousEndDate,LocalDate newEndDate,
+            LocalDate firstUnoccupiedDue) {
+        if(currentlyActive||previousNextDue==null||previousEndDate==null||
+                firstUnoccupiedDue==null)return false;
+        if(!previousNextDue.isAfter(previousEndDate))return false;
+        return newEndDate==null||!newEndDate.isBefore(firstUnoccupiedDue);
+    }
+
     public static LocalDate durationEndDate(LocalDate anchor,int months) {
         if(anchor==null)throw new IllegalArgumentException("anchor date is required");
         if(months<1||months>600)throw new IllegalArgumentException("duration must be 1..600 months");

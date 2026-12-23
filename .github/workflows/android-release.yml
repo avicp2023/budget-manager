@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.5.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.6.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,10 +103,19 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.5
+          tag_name: v2.8.6
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.5
+          name: ניהול תקציב v2.8.6
           body: |
+            גרסה 2.8.6 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+
+            - שינוי תדירות בהוראה לפי משך שומר על תאריך הסיום הקלנדרי המקורי במקום לשמר בטעות את מספר החיובים.
+            - הארכת הוראה שהסתיימה אוטומטית מפעילה אותה מחדש כאשר מועד החיוב הבא נכלל בטווח החדש; החיובים שהוחמצו יושלמו לפי מנגנון ההוראות הקיים.
+            - עריכת סכום, קטגוריה או תיאור של חיוב היסטורי אינה מחזירה את יום העוגן הישן ואינה מזיזה את סמן החיוב הבא.
+            - שינוי תאריך של חיוב עצמו עדיין מאפשר לקבוע עוגן חדש להוראה.
+            - מסך ההגדרות מציג את מספר הגרסה בפועל מתוך BuildConfig.
+            - לא בוצע שינוי במבנה מסד הנתונים; נתונים והוראות קיימות נשמרים.
+
             גרסה 2.8.5 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
 
             - תיקון הוראות שמוגדרות לפי משך בחודשים: לאחר שינוי תאריך נשמר מספר החיובים שנותרו, במקום להתחיל מחדש תקופה מלאה.
@@ -118,7 +127,7 @@ jobs:
             - שיפור כותרת הסכום הכולל בתוצאות החיפוש כדי להבהיר שמדובר בחיבור הכנסות והוצאות ולא במאזן נטו.
             - לא בוצע שינוי במבנה מסד הנתונים; נתונים והוראות קיימות נשמרים.
 
-          files: dist/nihul-taktziv-v2.8.5.apk
+          files: dist/nihul-taktziv-v2.8.6.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

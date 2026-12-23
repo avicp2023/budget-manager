@@ -145,4 +145,50 @@ public class RecurringDatesTest {
                 RecurringDates.endDateAfterOccurrences(LocalDate.of(2027,1,10),
                         "MONTHLY",LocalDate.of(2027,1,10),remaining));
     }
+
+    @Test public void changingFrequencyKeepsTheOriginalCalendarEndDate() {
+        LocalDate originalAnchor=LocalDate.of(2026,1,10);
+        LocalDate originalEnd=RecurringDates.durationEndDate(originalAnchor,6);
+        assertEquals(LocalDate.of(2026,7,9),originalEnd);
+        assertEquals(originalEnd,RecurringDates.preservedDurationEndDate(
+                originalEnd,originalAnchor,6));
+    }
+
+    @Test public void frequencyChangeCanReconstructEndDateForOlderRuleWithoutStoredBoundary() {
+        LocalDate originalAnchor=LocalDate.of(2026,1,31);
+        assertEquals(LocalDate.of(2026,7,30),
+                RecurringDates.preservedDurationEndDate(null,originalAnchor,6));
+    }
+
+    @Test public void editingHistoricalChargeWithoutMovingItsDatePreservesCurrentAnchor() {
+        LocalDate historicalCharge=LocalDate.of(2026,12,10);
+        LocalDate currentAnchor=LocalDate.of(2026,12,20);
+        assertEquals(currentAnchor,RecurringDates.anchorAfterTransactionEdit(
+                historicalCharge,currentAnchor,false));
+    }
+
+    @Test public void movingHistoricalChargeIntentionallyCreatesANewAnchor() {
+        LocalDate movedCharge=LocalDate.of(2026,12,20);
+        LocalDate oldAnchor=LocalDate.of(2026,12,10);
+        assertEquals(movedCharge,RecurringDates.anchorAfterTransactionEdit(
+                movedCharge,oldAnchor,true));
+    }
+
+    @Test public void automaticallyEndedRuleReactivatesOnlyWhenExtensionIncludesNextDue() {
+        LocalDate nextDue=LocalDate.of(2026,7,10);
+        LocalDate oldEnd=LocalDate.of(2026,7,9);
+        assertEquals(true,RecurringDates.shouldReactivateAfterEndExtension(false,
+                nextDue,oldEnd,LocalDate.of(2026,8,9),nextDue));
+        assertEquals(false,RecurringDates.shouldReactivateAfterEndExtension(false,
+                nextDue,oldEnd,LocalDate.of(2026,7,9),nextDue));
+    }
+
+    @Test public void manuallyPausedRuleIsNotAutomaticallyReactivated() {
+        LocalDate nextDue=LocalDate.of(2026,6,10);
+        LocalDate oldEnd=LocalDate.of(2026,7,9);
+        assertEquals(false,RecurringDates.shouldReactivateAfterEndExtension(false,
+                nextDue,oldEnd,LocalDate.of(2026,8,9),nextDue));
+        assertEquals(false,RecurringDates.shouldReactivateAfterEndExtension(true,
+                nextDue,oldEnd,LocalDate.of(2026,8,9),nextDue));
+    }
 }
