@@ -897,9 +897,10 @@ public class BudgetDb extends SQLiteOpenHelper {
             later.put("category_name",category.name);later.put("category_icon",category.icon);
             later.put("note",note);
             later.put("payment",payment);
+            String futureCutoff=occurrenceDateChanged?date:previousDue;
             database.update("transactions",later,
-                    "recurring_id=? AND COALESCE(NULLIF(recurring_due,''),date)>?",
-                    new String[]{String.valueOf(recurringId),previousDue});
+                    "recurring_id=? AND _id<>? AND COALESCE(NULLIF(recurring_due,''),date)>?",
+                    new String[]{String.valueOf(recurringId),String.valueOf(transactionId),futureCutoff});
             database.setTransactionSuccessful();
         } finally {
             database.endTransaction();
