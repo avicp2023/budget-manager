@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.9'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.10'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.9.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.10.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,11 +103,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.9
+          tag_name: v2.8.10
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.9
+          name: ניהול תקציב v2.8.10
           body: |
-            גרסה 2.8.9 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.10 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+
+            - חיוב חודשי מזוהה לפי מחזור התקציב שהוגדר (למשל 15 בחודש עד 14 בחודש הבא), ולא לפי החודש הקלנדרי. לכן חיוב ב־2 בחודש אינו חוסם חיוב ב־24 כאשר התאריכים נמצאים במחזורי תקציב שונים.
 
             - שחזור JSON מפענח UTF-8 ברצף, כך ששמות בעברית ואמוג׳י אינם נפגמים כשהקובץ נקרא במקטעים.
             - לפני שחזור נבדקים מבנה הגיבוי, מזהים, תאריכים, סכומים ונתוני הוראות מחזוריות. כל הכנסת נתונים משתמשת ב-insertOrThrow בתוך עסקה אחת; כשל מחזיר את הנתונים הקודמים.
@@ -123,8 +125,8 @@ jobs:
             - כל הוראה מחזורית מעובדת בנפרד ובמנות מוגבלות; תקלה בהוראה אחת אינה מבטלת הוראות אחרות, והעיבוד מתבצע ברקע.
             - שחזור גיבוי מאמת מספרים שלמים, תאריכי סיום ומפתחות הגדרות מוכרים. סוג קטגוריה שכבר בשימוש אינו ניתן להחלפה.
             - שופרה ניגודיות כותרות Excel וסינון תווים לא חוקיים ב־XML.
-            - מספר הגרסה: 2.8.9 (versionCode 41).
-          files: dist/nihul-taktziv-v2.8.9.apk
+            - מספר הגרסה: 2.8.10 (versionCode 42).
+          files: dist/nihul-taktziv-v2.8.10.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
