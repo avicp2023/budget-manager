@@ -708,16 +708,19 @@ public class BudgetDb extends SQLiteOpenHelper {
         anchor=RecurringDates.alignAnchorToCurrentDue(LocalDate.parse(nextDue),frequency,anchor);
         String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
         SQLiteDatabase database=getWritableDatabase();
-        String resolved=resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths);
+        LocalDate requestedNext=LocalDate.parse(nextDue);
+        LocalDate effectiveNext=nextUnoccupiedRecurringDue(
+                database,id,requestedNext,frequency,anchor);
+        String resolved=resolvedEndDate(effectiveNext,endDate,normalizedEndMode,durationMonths);
         if(existing!=null&&"DURATION".equals(normalizedEndMode)&&
                 "DURATION".equals(existing.endMode)&&durationMonths==existing.durationMonths) {
             resolved=durationEndDateKeepingRemaining(database,id,existing,frequency,
-                    LocalDate.parse(nextDue),anchor,-1);
+                    effectiveNext,anchor,-1);
         }
         ContentValues v=new ContentValues();
         v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
         v.put("category_name",category.name);v.put("category_icon",category.icon);
-        v.put("note",note);v.put("frequency",frequency);v.put("next_due",nextDue);
+        v.put("note",note);v.put("frequency",frequency);v.put("next_due",effectiveNext.toString());
         v.put("anchor_date",anchor.toString());
         v.put("end_date",resolved);
         v.put("end_mode",normalizedEndMode);
@@ -733,9 +736,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         LocalDate anchor=existing!=null&&nextDue.equals(existing.nextDue)
                 ?parseAnchor(existing.anchorDate,existing.nextDue):next;
         anchor=RecurringDates.alignAnchorToCurrentDue(next,frequency,anchor);
+        next=nextUnoccupiedRecurringDue(getReadableDatabase(),id,next,frequency,anchor);
         if(existing==null||!"DURATION".equals(existing.endMode)||
                 durationMonths!=existing.durationMonths)
-            return RecurringDates.durationEndDate(anchor,durationMonths).toString();
+            return RecurringDates.durationEndDate(next,durationMonths).toString();
         return durationEndDateKeepingRemaining(getReadableDatabase(),id,existing,frequency,
                 next,anchor,-1);
     }
