@@ -134,4 +134,15 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2027,4,9),
                 RecurringDates.endDateAfterOccurrences(next,"MONTHLY",next,0));
     }
+
+    @Test public void movingFirstChargeFarAheadKeepsAllElevenRemainingCharges() {
+        LocalDate originalAnchor=LocalDate.of(2026,1,10);
+        LocalDate originalEnd=RecurringDates.durationEndDate(originalAnchor,12);
+        int remaining=RecurringDates.countOccurrencesThrough(
+                LocalDate.of(2026,2,10),originalEnd,"MONTHLY",originalAnchor);
+        assertEquals(11,remaining);
+        assertEquals(LocalDate.of(2027,11,10),
+                RecurringDates.endDateAfterOccurrences(LocalDate.of(2027,1,10),
+                        "MONTHLY",LocalDate.of(2027,1,10),remaining));
+    }
 }

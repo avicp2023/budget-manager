@@ -20,6 +20,11 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### תיקון נוסף למועדי הוראות מחזוריות — גרסה 2.8.5
+- שינוי תאריך רחוק קדימה אינו מדלג על תשלומים עתידיים שטרם נרשמו; מספר החיובים שנותרו נשמר.
+- בבחירת החיוב הבא מדלגים רק על תקופת חיוב שכבר תפוסה, ולא על חודשים שאין בהם חיוב.
+- יתר תיקוני גרסה 2.8.4 נשמרו: שמירת מספר התשלומים שנותרו, תיקון תצוגת הסיום, מניעת קריסה, אימות סכומים ותיקון הכותרת בחיפוש.
+
 ### תיקוני הוראות מחזוריות ואימות סכומים — גרסה 2.8.4
 - שינוי תאריך בהוראה שמוגדרת לפי משך בחודשים שומר על מספר החיובים שנותרו, ואינו מתחיל מחדש תקופה מלאה.
 - חישוב החיובים שנותרו מדלג על תקופות שכבר כוללות חיוב שנרשם; תאריך הסיום בתצוגה תואם לתוצאה שתישמר.
@@ -89,6 +94,11 @@ Budget Manager is an Android personal-finance app for tracking income, expenses 
 - PIN lock with PBKDF2-based protection and options to lock immediately or after 5 or 10 minutes in the background.
 - JSON backup and restore, CSV export, and monthly/yearly Excel reports with summaries and charts.
 - A light blue interface with summary cards and responsive layouts for small screens.
+
+### Additional recurring-date correction — version 2.8.5
+- Moving a recurring charge far into the future no longer skips unpaid installments in intervening months; the remaining installment count is preserved.
+- The next due date skips only a recurrence period that is actually occupied by another charge, not all periods before the latest recorded date.
+- Includes the v2.8.4 fixes for remaining-duration counts, end-date preview, duplicate-date crash prevention, amount validation and search-total wording.
 
 ### Recurring schedules and amount validation — version 2.8.4
 - Moving a duration-based recurring rule preserves the number of installments still outstanding instead of restarting a full duration.

@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.4.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.5.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,21 +103,22 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.4
+          tag_name: v2.8.5
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.4
+          name: ניהול תקציב v2.8.5
           body: |
-            גרסה 2.8.4 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.5 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
 
             - תיקון הוראות שמוגדרות לפי משך בחודשים: לאחר שינוי תאריך נשמר מספר החיובים שנותרו, במקום להתחיל מחדש תקופה מלאה.
-            - חישוב יתרת החיובים מתחשב גם במועדים שכבר כוללים תנועה שנרשמה, כדי למנוע חיובים עודפים או כפולים.
+            - שינוי תאריך רחוק קדימה אינו מדלג על תשלומים שעדיין לא נרשמו בחודשים שבינתיים; נשמר מספר התשלומים המקורי שנותר.
+            - חישוב החיוב הבא מדלג רק על תקופה שכבר תפוסה בפועל, ולא על כל החודשים שקדמו לתאריך החיוב האחרון.
             - תאריך הסיום שמוצג בחלון העריכה תואם לתאריך שיישמר בפועל.
             - עריכת תאריך של חיוב מחזורי שכבר קיים אינה מפילה את האפליקציה; מוצגת הודעה שמסבירה שכבר קיים חיוב באותו תאריך, ללא שמירה חלקית.
             - אימות כל שדות הסכומים בהגדרות לפני שמירתם; קלט לא תקין כמו נקודה בלבד אינו משנה את התקציב או את יתרת הפתיחה.
             - שיפור כותרת הסכום הכולל בתוצאות החיפוש כדי להבהיר שמדובר בחיבור הכנסות והוצאות ולא במאזן נטו.
             - לא בוצע שינוי במבנה מסד הנתונים; נתונים והוראות קיימות נשמרים.
 
-          files: dist/nihul-taktziv-v2.8.4.apk
+          files: dist/nihul-taktziv-v2.8.5.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
