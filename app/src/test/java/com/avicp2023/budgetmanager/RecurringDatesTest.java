@@ -274,5 +274,22 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2026,12,21),
                 RecurringDates.firstDueAfterEditedOccurrence(edited,"DAILY",edited));
     }
-}
 
+    @Test public void activationAdvancesOnlyToTheFirstDueDateOnOrAfterToday() {
+        assertEquals(LocalDate.of(2026,12,4),
+                RecurringDates.advanceToOnOrAfter(LocalDate.of(2026,12,1),
+                        LocalDate.of(2026,12,4),"DAILY",LocalDate.of(2026,12,1),3));
+    }
+
+    @Test public void activationStopsWhenTheConfiguredAdvanceLimitIsExceeded() {
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                ()->RecurringDates.advanceToOnOrAfter(LocalDate.of(2026,12,1),
+                        LocalDate.of(2026,12,4),"DAILY",LocalDate.of(2026,12,1),2));
+    }
+
+    @Test public void activationRejectsNegativeAdvanceLimit() {
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                ()->RecurringDates.advanceToOnOrAfter(LocalDate.of(2026,12,1),
+                        LocalDate.of(2026,12,4),"DAILY",LocalDate.of(2026,12,1),-1));
+    }
+}
