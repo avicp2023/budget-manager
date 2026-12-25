@@ -2192,7 +2192,7 @@ public class MainActivity extends Activity {
             labels.addView(text("תדירות: "+frequencyHeb(r.frequency)+" · התאריך הבא: "+
                     displayEndDate(r.nextDue)+(r.active?"":" · מושהה"),10,Color.rgb(103,122,148),false));
             labels.addView(text("תאריך סיום: "+displayEndDate(r.endDate),10,Color.rgb(45,92,158),true));
-            labels.addView(text("אמצעי תשלום בתנועה: הוראת קבע",10,Color.rgb(103,122,148),false));
+            labels.addView(text("אמצעי תשלום בתנועה: "+r.payment,10,Color.rgb(103,122,148),false));
             String ruleNote = r.note == null ? "" : r.note.trim();
             TextView noteLine = text(ruleNote.isEmpty() ? "תיאור התנועה: לא הוזן" : "תיאור התנועה: "+ruleNote,
                     10,Color.rgb(103,122,148),false);
@@ -2212,8 +2212,12 @@ public class MainActivity extends Activity {
             activeSwitch.setScaleX(0.92f);
             activeSwitch.setScaleY(0.92f);
             activeSwitch.setOnCheckedChangeListener((button,checked)->{
-                db.toggleRecurring(r.id,checked);
-                toast(checked?"ההוראה הופעלה":"ההוראה הושהתה");
+                try {
+                    db.toggleRecurring(r.id,checked);
+                    toast(checked?"ההוראה הופעלה":"ההוראה הושהתה");
+                } catch(Exception error) {
+                    toast(error.getMessage()==null?"לא ניתן לשנות את מצב ההוראה":error.getMessage());
+                }
                 render();
             });
             toggleBox.addView(status);
@@ -2245,7 +2249,11 @@ public class MainActivity extends Activity {
         showTrackedAlert(new AlertDialog.Builder(this).setTitle(categoryIconLabel(c.icon)+" "+c.name)
                 .setItems(new String[]{"עריכת קטגוריה","מחיקת קטגוריה"},(d,w)->{
                     if(w==0)showCategoryDialog(c);
-                    else showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת קטגוריה")
+                    else if(db.categoryHasRecurringUsage(c.id)) {
+                        showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן למחוק את הקטגוריה")
+                                .setMessage("הקטגוריה משמשת הוראה מחזורית. כדי למחוק אותה, יש לערוך או למחוק תחילה את ההוראה.")
+                                .setPositiveButton("אישור",null).create());
+                    } else showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת קטגוריה")
                             .setMessage("מחיקת הקטגוריה תסיר אותה מהרשימה בלבד. תנועות העבר ישמרו את השם והאייקון שהיו בהן; שינוי שם הקטגוריה מעדכן גם את התנועות הקודמות.")
                             .setNegativeButton("ביטול",null)
                             .setPositiveButton("מחיקה",(x,y)->{db.deleteCategory(c.id);render();})
@@ -2504,7 +2512,7 @@ public class MainActivity extends Activity {
             else db.updateRecurring(existing.id,type,value,selected,description,paymentMethod,
                     frequency,n,endDate,endMode,durationMonths);
             processRecurringInBackground();
-            toast(existing==null?"ההוראה נשמרה":"ההוראה המחזורית וכל החיובים הבאים עודכנו");
+            toast(existing==null?"ההוראה נשמרה":"ההוראה נשמרה. שינויים ידניים בתנועות עתידיות נשמרו.");
             render();return true;
         });
     }
