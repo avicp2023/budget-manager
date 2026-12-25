@@ -1142,6 +1142,11 @@ public class MainActivity extends Activity {
                 } catch(android.database.sqlite.SQLiteConstraintException duplicate) {
                     date.setError("כבר קיים חיוב של ההוראה בתאריך הזה");
                     return false;
+                } catch(IllegalArgumentException invalid) {
+                    String message=invalid.getMessage();
+                    date.setError(message==null||message.trim().isEmpty()
+                            ?"נתוני ההוראה אינם תקינים":message);
+                    return false;
                 }
                 processRecurringInBackground();
             } else if(makeRecurring) {
@@ -2440,18 +2445,22 @@ public class MainActivity extends Activity {
         EditText amount=edit("סכום בשקלים",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         Spinner cat=spinner(cats.toArray(new BudgetDb.Category[0]));
         EditText note=edit("תיאור",InputType.TYPE_CLASS_TEXT);
+        Spinner payment=spinner(paymentOptions);
+        if(existing==null)payment.setSelection(3);
         Spinner freq=spinner(frequencyLabels);
         EditText next=edit("תאריך החיוב הבא DD/MM/YY או DD/MM",InputType.TYPE_CLASS_TEXT);
         next.setText(DateFormats.display(LocalDate.now().toString()));next.setTextDirection(View.TEXT_DIRECTION_LTR);
         form.addView(fieldLabel("סכום"));form.addView(amount);
         form.addView(fieldLabel("קטגוריה"));form.addView(cat);
         form.addView(fieldLabel("תיאור"));form.addView(note);
+        form.addView(fieldLabel("אמצעי תשלום"));form.addView(payment);
         form.addView(fieldLabel("תדירות"));form.addView(freq);
         form.addView(fieldLabel(existing==null?"תאריך חיוב ראשון":"תאריך החיוב הבא"));form.addView(next);
         RecurrenceEndControls endControls=addRecurringEndControls(form,next,existing,freq);
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
+            for(int i=0;i<paymentOptions.length;i++)if(paymentOptions[i].equals(existing.payment)){payment.setSelection(i);break;}
             next.setText(DateFormats.display(existing.nextDue));
             for(int i=0;i<cats.size();i++)if(cats.get(i).id==existing.categoryId){cat.setSelection(i);break;}
             for(int i=0;i<frequencyCodes.length;i++)if(frequencyCodes[i].equals(existing.frequency)){freq.setSelection(i);break;}
@@ -2479,10 +2488,13 @@ public class MainActivity extends Activity {
             if(selected==null){toast("בחר קטגוריה");return false;}
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
             String description=note.getText().toString().trim();
+            String paymentMethod=String.valueOf(payment.getSelectedItem());
             String endMode=recurringEndMode(endControls);
             int durationMonths=recurringDurationMonths(endControls);
-            if(existing==null)db.addRecurring(type,value,selected,description,frequency,n,endDate,endMode,durationMonths);
-            else db.updateRecurring(existing.id,type,value,selected,description,frequency,n,endDate,endMode,durationMonths);
+            if(existing==null)db.addRecurring(type,value,selected,description,paymentMethod,
+                    frequency,n,endDate,endMode,durationMonths);
+            else db.updateRecurring(existing.id,type,value,selected,description,paymentMethod,
+                    frequency,n,endDate,endMode,durationMonths);
             processRecurringInBackground();
             toast(existing==null?"ההוראה נשמרה":"ההוראה המחזורית וכל החיובים הבאים עודכנו");
             render();return true;
