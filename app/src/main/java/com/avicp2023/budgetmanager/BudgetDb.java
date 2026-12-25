@@ -977,8 +977,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 next=nextUnoccupiedRecurringDue(database,recurringId,
                         LocalDate.parse(previousRule.nextDue),frequency,anchor);
             } else {
-                next=RecurringDates.firstDueAfterEditedOccurrence(
-                        occurrenceDate,frequency,anchor);
+                next=nextDate(occurrenceDate,frequency,anchor);
                 next=nextUnoccupiedRecurringDue(database,recurringId,next,frequency,anchor);
             }
 
@@ -1025,8 +1024,15 @@ public class BudgetDb extends SQLiteOpenHelper {
                 LocalDate due=LocalDate.parse(rule.nextDue);
                 LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,
                         parseAnchor(rule.anchorDate,rule.nextDue));
-                due=RecurringDates.advanceToOnOrAfter(due,today,rule.frequency,anchor,
-                        MAX_RECURRENCE_ADVANCES_PER_RULE);
+                int advances=0;
+                while(due.isBefore(today)) {
+                    if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                        throw new IllegalStateException("Recurring activation exceeds its safety limit");
+                    LocalDate following=nextDate(due,rule.frequency,anchor);
+                    if(!following.isAfter(due))
+                        throw new IllegalStateException("Recurring schedule did not advance");
+                    due=following;
+                }
                 if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
                     throw new IllegalStateException("לא נותר מועד חיוב לפני תאריך הסיום. יש לערוך את ההוראה.");
                 v.put("next_due",due.toString());
