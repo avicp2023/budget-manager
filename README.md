@@ -20,6 +20,12 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### שימור אמצעי תשלום, גיבוי ויציבות — גרסה 2.8.11
+- כל הוראה מחזורית שומרת את אמצעי התשלום שנבחר. חיובים אוטומטיים חדשים נוצרים עם אותו אמצעי תשלום, וניתן לשנותו בעריכת ההוראה.
+- שדרוג מסד הנתונים לגרסה 8 שומר את הנתונים הקיימים ומנסה לשחזר את אמצעי התשלום של הוראות ישנות מתוך התנועות המשויכות אליהן. אם אין נתון מתאים, נשמרת ברירת המחדל הקודמת — הוראת קבע.
+- גיבוי JSON מנרמל ערכים מספריים שלמים לפני שמירתם, לרבות ייצוגים כמו 100.00 או 1e3, כדי שלא ייקראו כאפס לאחר השחזור. גיבויים ישנים שאינם כוללים אמצעי תשלום להוראה נשארים נתמכים.
+- עריכת תנועה מחזורית מטפלת בהתנגשות בעת השמירה ומציגה הודעה במקום לקרוס. הפעלת הוראה מחזורית ותיקה מוגבלת במספר ההתקדמויות כדי למנוע חישוב שאינו מסתיים.
+
 ### התאמת הוראות חודשיות למחזור התקציב — גרסה 2.8.10
 - חיוב מחזורי חודשי נבדק לפי מחזור התקציב שהוגדר, ולא לפי החודש הקלנדרי. במחזור שמתחיל ב־15, תנועה ב־2 בדצמבר אינה חוסמת חיוב ב־24 בדצמבר, משום שהם שייכים למחזורי תקציב שונים.
 - אותו כלל משמש את התחזית, הרישום האוטומטי, עריכת הוראות ומניעת חיובים כפולים. הוראות יומיות, שבועיות, דו־חודשיות ושנתיות שומרות על כללי התקופה הקודמים.
@@ -114,6 +120,12 @@
 ---
 
 ## English
+
+### Recurring payment, backup and stability fixes — version 2.8.11
+- Each recurring instruction now stores its selected payment method. Newly generated transactions use that same method, and the method can be changed when editing the instruction.
+- Database schema version 8 preserves existing data and attempts to recover each older rule's payment method from its associated transactions. If no suitable value exists, the previous default, standing order, is retained.
+- JSON restore canonicalizes whole-number settings before storing them, including valid forms such as 100.00 or 1e3. Older backups without a recurring payment field remain supported.
+- Recurring transaction edits now handle save-time conflicts with a validation message instead of crashing. Re-enabling a very old recurring rule has a bounded date-advance limit.
 
 ### Monthly recurring charges follow the configured budget cycle — version 2.8.10
 - A monthly recurring charge is checked against the configured budget cycle, not the calendar month. With a cycle starting on the 15th, a December 2 transaction no longer suppresses a December 24 charge because they belong to different budget cycles.

@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.10'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.11'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.10.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.11.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,11 +103,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.10
+          tag_name: v2.8.11
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.10
+          name: ניהול תקציב v2.8.11
           body: |
-            גרסה 2.8.10 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.11 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
 
             - חיוב חודשי מזוהה לפי מחזור התקציב שהוגדר (למשל 15 בחודש עד 14 בחודש הבא), ולא לפי החודש הקלנדרי. לכן חיוב ב־2 בחודש אינו חוסם חיוב ב־24 כאשר התאריכים נמצאים במחזורי תקציב שונים.
 
@@ -125,8 +125,11 @@ jobs:
             - כל הוראה מחזורית מעובדת בנפרד ובמנות מוגבלות; תקלה בהוראה אחת אינה מבטלת הוראות אחרות, והעיבוד מתבצע ברקע.
             - שחזור גיבוי מאמת מספרים שלמים, תאריכי סיום ומפתחות הגדרות מוכרים. סוג קטגוריה שכבר בשימוש אינו ניתן להחלפה.
             - שופרה ניגודיות כותרות Excel וסינון תווים לא חוקיים ב־XML.
-            - מספר הגרסה: 2.8.10 (versionCode 42).
-          files: dist/nihul-taktziv-v2.8.10.apk
+            - הוראות מחזוריות שומרות כעת את אמצעי התשלום שנבחר, וחיובים אוטומטיים חדשים נוצרים עם אותו אמצעי תשלום. בשדרוג למסד נתונים גרסה 8 נשמר אמצעי התשלום הקיים לפי נתוני התנועות; גיבויים ישנים ללא השדה ממשיכים להיתמך.
+            - ערכים מספריים בגיבוי מנורמלים למספר שלם לפני השמירה, כך שערכים תקינים כגון 100.00 או 1e3 לא יאבדו בעת שחזור.
+            - עריכת תנועה מחזורית מטפלת בהתנגשות בזמן שמירה ומציגה הודעה במקום לסגור את האפליקציה. הפעלת הוראה ישנה מוגבלת במספר קפיצות התאריך כדי למנוע לולאה בלתי מוגבלת.
+            - מספר הגרסה: 2.8.11 (versionCode 43).
+          files: dist/nihul-taktziv-v2.8.11.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
