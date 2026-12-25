@@ -79,6 +79,25 @@ public final class RecurringDates {
         return day>=1&&day<=31?day:1;
     }
 
+    /**
+     * Advances a monthly instruction without placing two consecutive charges in the
+     * same budget cycle when a short month clamps the cycle boundary (days 29-31).
+     * The selected due day is retained unless it lands exactly on the clamped cycle
+     * start and would otherwise collide with the next monthly occurrence.
+     */
+    public static LocalDate nextInBudgetCycle(LocalDate current,String frequency,
+                                               LocalDate anchor,int budgetCycleStartDay) {
+        if(current==null)throw new IllegalArgumentException("current date is required");
+        if(!isMonthly(frequency))return next(current,frequency,anchor);
+        int startDay=validBudgetCycleStartDay(budgetCycleStartDay);
+        LocalDate aligned=alignAnchorToCurrentDue(current,frequency,anchor);
+        LocalDate normal=next(current,frequency,aligned);
+        LocalDate cycleStart=BudgetCycle.startFor(current,startDay);
+        if(current.equals(cycleStart)&&aligned.getDayOfMonth()<startDay)
+            return BudgetCycle.endFor(cycleStart,startDay).plusDays(1);
+        return normal;
+    }
+
     public static LocalDate next(LocalDate current,String frequency,LocalDate anchor) {
         if(current==null)throw new IllegalArgumentException("current date is required");
         anchor=alignAnchorToCurrentDue(current,frequency,anchor);

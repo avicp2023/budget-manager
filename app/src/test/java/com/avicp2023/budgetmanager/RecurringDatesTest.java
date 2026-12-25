@@ -269,6 +269,42 @@ public class RecurringDatesTest {
         org.junit.Assert.assertTrue(firstDue.isBefore(today));
     }
 
+    @Test public void shortMonthsDoNotPlaceTwoMonthlyChargesInTheSameDay29Cycle() {
+        LocalDate anchor=LocalDate.of(2026,1,28);
+        LocalDate february=RecurringDates.nextInBudgetCycle(
+                anchor,"MONTHLY",anchor,29);
+        assertEquals(LocalDate.of(2026,2,28),february);
+        assertEquals(LocalDate.of(2026,3,29),
+                RecurringDates.nextInBudgetCycle(february,"MONTHLY",anchor,29));
+    }
+
+    @Test public void shortMonthsDoNotPlaceTwoMonthlyChargesInTheSameDay30Cycle() {
+        LocalDate anchor=LocalDate.of(2026,1,29);
+        LocalDate february=RecurringDates.nextInBudgetCycle(
+                anchor,"MONTHLY",anchor,30);
+        assertEquals(LocalDate.of(2026,2,28),february);
+        assertEquals(LocalDate.of(2026,3,30),
+                RecurringDates.nextInBudgetCycle(february,"MONTHLY",anchor,30));
+    }
+
+    @Test public void shortMonthsDoNotPlaceTwoMonthlyChargesInTheSameDay31Cycle() {
+        LocalDate anchor=LocalDate.of(2026,1,30);
+        LocalDate february=RecurringDates.nextInBudgetCycle(
+                anchor,"MONTHLY",anchor,31);
+        assertEquals(LocalDate.of(2026,2,28),february);
+        assertEquals(LocalDate.of(2026,3,31),
+                RecurringDates.nextInBudgetCycle(february,"MONTHLY",anchor,31));
+    }
+
+    @Test public void fifteenthDayCycleKeepsTheSelectedDueDay() {
+        LocalDate second=LocalDate.of(2026,1,2);
+        LocalDate twentyFourth=LocalDate.of(2026,1,24);
+        assertEquals(LocalDate.of(2026,2,2),
+                RecurringDates.nextInBudgetCycle(second,"MONTHLY",second,15));
+        assertEquals(LocalDate.of(2026,2,24),
+                RecurringDates.nextInBudgetCycle(twentyFourth,"MONTHLY",twentyFourth,15));
+    }
+
     @Test public void dailyNextDueAdvancesByOneDay() {
         LocalDate edited=LocalDate.of(2026,12,20);
         assertEquals(LocalDate.of(2026,12,21),

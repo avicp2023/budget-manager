@@ -1,0 +1,72 @@
+name: Securely export existing APK signing key
+
+on:
+  workflow_dispatch:
+    inputs:
+      age_recipient:
+        description: "Your age public recipient (starts with age1). Never enter a private key here."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  export-encrypted-key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: budget-manager
+
+      - name: Install and verify official age encryption utility
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/age-v1.4.0-linux-amd64.tar.gz"
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz" -o "$ARCHIVE"
+          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $ARCHIVE" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/age"
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/age"
+          sudo install -m 0755 "$RUNNER_TEMP/age/age/age" /usr/local/bin/age
+          age --version
+
+      - name: Restore the existing signing key from cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: budget-manager-debug-keystore-v1
+          fail-on-cache-miss: true
+
+      - name: Verify the cached keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE="$HOME/.android/debug.keystore"
+          test -s "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey >/dev/null
+          echo "The existing signing keystore was found and its alias was verified."
+
+      - name: Encrypt the keystore for the supplied public key
+        env:
+          AGE_RECIPIENT: ${{ inputs.age_recipient }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$AGE_RECIPIENT" != age1* ]]; then
+            echo "::error::The recipient must be an age public key beginning with age1."
+            exit 1
+          fi
+          age --encrypt --recipient "$AGE_RECIPIENT" \
+            --output "$RUNNER_TEMP/budget-signing-key.age" \
+            "$HOME/.android/debug.keystore"
+          test -s "$RUNNER_TEMP/budget-signing-key.age"
+
+      - name: Upload encrypted keystore for one day
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-budget-signing-key
+          path: ${{ runner.temp }}/budget-signing-key.age
+          if-no-files-found: error
+          retention-days: 1
