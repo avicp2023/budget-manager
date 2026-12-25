@@ -2,6 +2,7 @@ package com.avicp2023.budgetmanager;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.util.Base64;
 
 import java.security.SecureRandom;
@@ -16,15 +17,21 @@ public final class PinSecurity {
     private static final String KEY_BACKGROUND_AT = "pin_backgrounded_at";
     private static final String KEY_FAILED_ATTEMPTS = "pin_failed_attempts";
     private static final String KEY_LOCKED_UNTIL = "pin_locked_until";
+    private static final String KEY_LOCKED_UNTIL_ELAPSED = "pin_locked_until_elapsed";
+    private static final String KEY_LOCKOUT_DURATION = "pin_lockout_duration";
+    private static final String KEY_LOCKED_BOOT_COUNT = "pin_locked_boot_count";
     private static final int SALT_LENGTH_BYTES = 16;
     private static final int HASH_LENGTH_BYTES = 32;
 
     private final SharedPreferences preferences;
+    private final Context appContext;
     private final SecureRandom random = new SecureRandom();
     private volatile String lastVerificationIssue = "";
 
     public PinSecurity(Context context) {
-        preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Context application=context.getApplicationContext();
+        appContext=application==null?context:application;
+        preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public boolean isEnabled() {
@@ -86,7 +93,9 @@ public final class PinSecurity {
             boolean saved=preferences.edit()
                     .putString(KEY_SALT,Base64.encodeToString(salt,Base64.NO_WRAP))
                     .putString(KEY_HASH,Base64.encodeToString(hash,Base64.NO_WRAP))
-                    .remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKED_UNTIL).commit();
+                    .remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKED_UNTIL)
+                    .remove(KEY_LOCKED_UNTIL_ELAPSED).remove(KEY_LOCKOUT_DURATION)
+                    .remove(KEY_LOCKED_BOOT_COUNT).commit();
             if(!saved)throw new IllegalStateException("לא ניתן לכתוב את קוד ה-PIN לאחסון");
             lastVerificationIssue="";
         } finally {
@@ -97,12 +106,11 @@ public final class PinSecurity {
     public synchronized boolean verifyPin(String pin) {
         lastVerificationIssue="";
         if(!isEnabled()){lastVerificationIssue="נעילת PIN אינה מוגדרת במכשיר";return false;}
-        long now=System.currentTimeMillis();
-        long lockedUntil=preferences.getLong(KEY_LOCKED_UNTIL,0L);
-        if(lockedUntil>now){setLockoutIssue(lockedUntil-now);return false;}
-        if(lockedUntil!=0L)preferences.edit().remove(KEY_LOCKED_UNTIL).commit();
+        long nowElapsed=SystemClock.elapsedRealtime();
+        long lockoutRemaining=lockoutRemainingMillis(nowElapsed);
+        if(lockoutRemaining>0){setLockoutIssue(lockoutRemaining);return false;}
         String normalized=normalizeDigits(pin);
-        if(!isValidPin(normalized)){recordFailedAttempt(now,"יש להזין 4 עד 8 ספרות");return false;}
+        if(!isValidPin(normalized)){recordFailedAttempt(nowElapsed,"יש להזין 4 עד 8 ספרות");return false;}
         byte[] salt=null,expected=null;
         try {
             salt=Base64.decode(preferences.getString(KEY_SALT,""),Base64.NO_WRAP);
@@ -112,10 +120,11 @@ public final class PinSecurity {
             }
             boolean verified=PinHashing.matches(normalized,salt,expected);
             if(verified){
-                preferences.edit().remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKED_UNTIL).commit();
+                preferences.edit().remove(KEY_FAILED_ATTEMPTS).commit();
+                clearLockoutState();
                 lastVerificationIssue="";return true;
             }
-            recordFailedAttempt(now,"הקוד שהוזן אינו תואם לקוד השמור");return false;
+            recordFailedAttempt(nowElapsed,"הקוד שהוזן אינו תואם לקוד השמור");return false;
         } catch(Exception e){
             lastVerificationIssue="לא ניתן לקרוא את נתוני ה-PIN השמורים";return false;
         } finally {
@@ -124,13 +133,62 @@ public final class PinSecurity {
         }
     }
 
-    private void recordFailedAttempt(long now,String ordinaryMessage) {
+    private void recordFailedAttempt(long nowElapsed,String ordinaryMessage) {
         int attempts=preferences.getInt(KEY_FAILED_ATTEMPTS,0)+1;
         long delay=PinLockoutPolicy.lockoutDurationMillis(attempts);
-        SharedPreferences.Editor editor=preferences.edit().putInt(KEY_FAILED_ATTEMPTS,attempts);
-        if(delay>0)editor.putLong(KEY_LOCKED_UNTIL,now+delay);
-        editor.commit();
-        if(delay>0)setLockoutIssue(delay);else lastVerificationIssue=ordinaryMessage;
+        preferences.edit().putInt(KEY_FAILED_ATTEMPTS,attempts).commit();
+        if(delay>0) {
+            saveLockout(nowElapsed,delay,currentBootCount());
+            setLockoutIssue(delay);
+        } else lastVerificationIssue=ordinaryMessage;
+    }
+
+    /** Uses monotonic time; a detected reboot restarts the saved delay conservatively. */
+    private long lockoutRemainingMillis(long nowElapsed) {
+        long untilElapsed=preferences.getLong(KEY_LOCKED_UNTIL_ELAPSED,0L);
+        if(untilElapsed>0L) {
+            long duration=preferences.getLong(KEY_LOCKOUT_DURATION,0L);
+            int savedBoot=preferences.getInt(KEY_LOCKED_BOOT_COUNT,-1);
+            int currentBoot=currentBootCount();
+            long remaining=PinLockoutPolicy.remainingMillis(nowElapsed,untilElapsed,
+                    savedBoot,currentBoot,duration);
+            if(remaining>0L&&savedBoot>=0&&currentBoot>=0&&savedBoot!=currentBoot)
+                saveLockout(nowElapsed,remaining,currentBoot);
+            else if(remaining<=0L)
+                clearLockoutState();
+            return remaining;
+        }
+        // Migrate an active lockout created by an older app version.
+        long legacyUntil=preferences.getLong(KEY_LOCKED_UNTIL,0L);
+        long wallNow=System.currentTimeMillis();
+        if(legacyUntil>wallNow) {
+            long remaining=Math.min(legacyUntil-wallNow,PinLockoutPolicy.MAX_LOCKOUT_DURATION_MILLIS);
+            saveLockout(nowElapsed,remaining,currentBootCount());
+            return remaining;
+        }
+        if(legacyUntil!=0L)preferences.edit().remove(KEY_LOCKED_UNTIL).commit();
+        return 0L;
+    }
+
+    private void saveLockout(long nowElapsed,long duration,int bootCount) {
+        long safeDuration=Math.max(0L,Math.min(duration,PinLockoutPolicy.MAX_LOCKOUT_DURATION_MILLIS));
+        if(safeDuration==0L){clearLockoutState();return;}
+        preferences.edit().putLong(KEY_LOCKED_UNTIL_ELAPSED,nowElapsed+safeDuration)
+                .putLong(KEY_LOCKOUT_DURATION,safeDuration)
+                .putInt(KEY_LOCKED_BOOT_COUNT,bootCount)
+                .remove(KEY_LOCKED_UNTIL).commit();
+    }
+
+    private int currentBootCount() {
+        try {
+            return android.provider.Settings.Global.getInt(
+                    appContext.getContentResolver(),"boot_count",-1);
+        } catch(Exception unavailable) { return -1; }
+    }
+
+    private void clearLockoutState() {
+        preferences.edit().remove(KEY_LOCKED_UNTIL).remove(KEY_LOCKED_UNTIL_ELAPSED)
+                .remove(KEY_LOCKOUT_DURATION).remove(KEY_LOCKED_BOOT_COUNT).commit();
     }
 
     private void setLockoutIssue(long remainingMillis) {
@@ -140,7 +198,8 @@ public final class PinSecurity {
 
     public void clearPin() {
         preferences.edit().remove(KEY_SALT).remove(KEY_HASH).remove(KEY_BACKGROUND_AT)
-                .remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKED_UNTIL).commit();
+                .remove(KEY_FAILED_ATTEMPTS).commit();
+        clearLockoutState();
         lastVerificationIssue = "";
     }
 }

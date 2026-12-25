@@ -2,10 +2,21 @@ package com.avicp2023.budgetmanager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 
 /** Small, deterministic calculations used by the dashboard finance insights. */
 public final class FinanceInsights {
     private FinanceInsights() { }
+
+    /** Counts elapsed days from the later of the cycle start and data baseline. */
+    public static int elapsedCycleDays(LocalDate cycleStart,LocalDate dataStartDate,LocalDate today) {
+        if(cycleStart==null||dataStartDate==null||today==null)
+            throw new IllegalArgumentException("Cycle start, data start, and today are required");
+        LocalDate effectiveStart=cycleStart.isAfter(dataStartDate)?cycleStart:dataStartDate;
+        if(effectiveStart.isAfter(today))return 0;
+        return Math.toIntExact(ChronoUnit.DAYS.between(effectiveStart,today)+1L);
+    }
 
     public static long freeToSpend(long balance,long futureCommittedExpenses,
                                    long monthlyBudget,long projectedMonthExpenses) {

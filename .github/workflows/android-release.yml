@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.11'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.12'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.11.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.12.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,11 +103,17 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.11
+          tag_name: v2.8.12
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.11
+          name: ניהול תקציב v2.8.12
           body: |
-            גרסה 2.8.11 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.12 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+
+            - חיפוש ערך כמו 10.05 מחפש גם תאריך וגם סכום במקום לבחור פירוש אחד. אפשר לכתוב ₪10.05 לסכום בלבד או תאריך:10.05 לתאריך בלבד.
+            - אומדן ההוצאות המשתנות מתחיל מתאריך תחילת הנתונים בפועל, אם הוא מאוחר מתחילת מחזור התקציב.
+            - אחוז ניצול התקציב מציג גם ערכים מעל 100%; מד ההתקדמות נשאר מוגבל ל־100%.
+            - פירוט אמצעי התשלום מסומן כתנועות שנרשמו בלבד, בנפרד מסיכומי התקופה הכוללים גם הוראות מחזוריות עתידיות.
+            - נעילת ניסיונות PIN מבוססת על שעון מונוטוני שאינו מושפע משינוי השעה במכשיר. לאחר אתחול ידוע, זמן הנעילה נשמר מחדש באופן שמרני.
 
             - חיוב חודשי מזוהה לפי מחזור התקציב שהוגדר (למשל 15 בחודש עד 14 בחודש הבא), ולא לפי החודש הקלנדרי. לכן חיוב ב־2 בחודש אינו חוסם חיוב ב־24 כאשר התאריכים נמצאים במחזורי תקציב שונים.
 
@@ -129,7 +135,7 @@ jobs:
             - ערכים מספריים בגיבוי מנורמלים למספר שלם לפני השמירה, כך שערכים תקינים כגון 100.00 או 1e3 לא יאבדו בעת שחזור.
             - עריכת תנועה מחזורית מטפלת בהתנגשות בזמן שמירה ומציגה הודעה במקום לסגור את האפליקציה. הפעלת הוראה ישנה מוגבלת במספר קפיצות התאריך כדי למנוע לולאה בלתי מוגבלת.
             - מספר הגרסה: 2.8.11 (versionCode 43).
-          files: dist/nihul-taktziv-v2.8.11.apk
+          files: dist/nihul-taktziv-v2.8.12.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

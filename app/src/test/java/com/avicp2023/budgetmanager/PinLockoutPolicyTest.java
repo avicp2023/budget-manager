@@ -13,4 +13,17 @@ public class PinLockoutPolicyTest {
         assertEquals(15L*60_000L,PinLockoutPolicy.lockoutDurationMillis(10));
         assertEquals(15L*60_000L,PinLockoutPolicy.lockoutDurationMillis(20));
     }
+
+    @Test public void remainingLockoutUsesMonotonicTime() {
+        assertEquals(20_000L,PinLockoutPolicy.remainingMillis(10_000L,30_000L,7,7,30_000L));
+        assertEquals(0L,PinLockoutPolicy.remainingMillis(30_000L,30_000L,7,7,30_000L));
+    }
+
+    @Test public void rebootRestartsSavedLockoutDuration() {
+        assertEquals(60_000L,PinLockoutPolicy.remainingMillis(5_000L,45_000L,7,8,60_000L));
+    }
+
+    @Test public void missingBootCounterStillUsesMonotonicDeadline() {
+        assertEquals(25_000L,PinLockoutPolicy.remainingMillis(5_000L,30_000L,-1,-1,30_000L));
+    }
 }
