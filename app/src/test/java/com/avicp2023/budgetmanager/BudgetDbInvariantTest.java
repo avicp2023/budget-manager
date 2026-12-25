@@ -42,6 +42,7 @@ public class BudgetDbInvariantTest {
         BudgetDb.Category oldCategory=findCategory(oldCategoryId);
         String yesterday=LocalDate.now().minusDays(1).toString();
         db.addTransaction("EXPENSE",10000,oldCategory,"היסטוריה",yesterday,"מזומן");
+        db.deleteCategory(oldCategoryId);
 
         long recurringTransactionId=db.addTransactionWithRecurring(
                 "EXPENSE",25000,base,"חיוב קודם",yesterday,"כרטיס אשראי",
