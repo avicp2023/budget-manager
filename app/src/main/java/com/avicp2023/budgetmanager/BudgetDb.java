@@ -94,7 +94,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         if (oldVersion < 8) {
             db.execSQL("ALTER TABLE recurring ADD COLUMN payment TEXT NOT NULL DEFAULT 'הוראת קבע'");
-            db.execSQL("UPDATE recurring SET payment=COALESCE((SELECT CASE WHEN payment='הוראה קבועה' THEN 'הוראת קבע' ELSE NULLIF(TRIM(payment),'') END FROM transactions WHERE recurring_id=recurring._id AND payment IS NOT NULL AND TRIM(payment)<>'' ORDER BY date DESC,_id DESC LIMIT 1),'הוראת קבע')");
+            // Prefer the most recent user-selected method. Older auto-created rows
+            // were always tagged as a standing order, so they must not hide a later
+            // explicit choice such as credit card, cash or bank transfer.
+            db.execSQL("UPDATE recurring SET payment=COALESCE((SELECT CASE WHEN transactions.payment='הוראה קבועה' THEN 'הוראת קבע' ELSE NULLIF(TRIM(transactions.payment),'') END FROM transactions WHERE transactions.recurring_id=recurring._id AND transactions.payment IS NOT NULL AND TRIM(transactions.payment)<>'' ORDER BY CASE WHEN transactions.payment='הוראת קבע' OR transactions.payment='הוראה קבועה' THEN 1 ELSE 0 END, transactions.date DESC, transactions._id DESC LIMIT 1),'הוראת קבע')");
         }
     }
 
