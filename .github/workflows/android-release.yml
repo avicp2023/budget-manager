@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.12'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.13'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -80,7 +80,7 @@ jobs:
         run: |
           gradle --no-daemon clean :app:assembleRelease
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.12.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.13.apk
 
       - name: Verify signature against current release
         shell: bash
@@ -103,11 +103,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.12
+          tag_name: v2.8.13
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.12
+          name: ניהול תקציב v2.8.13
           body: |
-            גרסה 2.8.12 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.13 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
 
             - חיפוש ערך כמו 10.05 מחפש גם תאריך וגם סכום במקום לבחור פירוש אחד. אפשר לכתוב ₪10.05 לסכום בלבד או תאריך:10.05 לתאריך בלבד.
             - אומדן ההוצאות המשתנות מתחיל מתאריך תחילת הנתונים בפועל, אם הוא מאוחר מתחילת מחזור התקציב.
@@ -134,8 +134,15 @@ jobs:
             - הוראות מחזוריות שומרות כעת את אמצעי התשלום שנבחר, וחיובים אוטומטיים חדשים נוצרים עם אותו אמצעי תשלום. בשדרוג למסד נתונים גרסה 8 נשמר אמצעי התשלום הקיים לפי נתוני התנועות; גיבויים ישנים ללא השדה ממשיכים להיתמך.
             - ערכים מספריים בגיבוי מנורמלים למספר שלם לפני השמירה, כך שערכים תקינים כגון 100.00 או 1e3 לא יאבדו בעת שחזור.
             - עריכת תנועה מחזורית מטפלת בהתנגשות בזמן שמירה ומציגה הודעה במקום לסגור את האפליקציה. הפעלת הוראה ישנה מוגבלת במספר קפיצות התאריך כדי למנוע לולאה בלתי מוגבלת.
-            - מספר הגרסה: 2.8.11 (versionCode 43).
-          files: dist/nihul-taktziv-v2.8.12.apk
+            - תיקוני יציבות להוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, תוך שמירה על תאריכי חיוב רגילים במחזורי 15–14.
+            - שחזור גיבוי שומר על רציפות מזהי קטגוריות והוראות גם כאשר תנועות היסטוריות עדיין מפנות לפריטים שנמחקו.
+            - הוראה ראשונה שמועדה עבר נרשמת גם כאשר עדיין לא הוזנו תנועות אחרות.
+            - עריכת הוראה מעדכנת רק שדות בתנועות עתידיות שעדיין תואמים לערכי ההוראה הקודמים; ערכים שתוקנו ידנית נשמרים.
+            - לא ניתן למחוק קטגוריה שמשמשת הוראה מחזורית; תאריך סיום שעבר מוצג במקום הפעלה מטעה.
+            - גיבוי ששוחזר מנרמל תאריך תחילת הוראה כאשר מועד החיוב הבא הוזז מוקדם יותר, ומונע יצירת גיבוי שלא ניתן לשחזר.
+            - נוספו בדיקות אינטגרציה למסד הנתונים באמצעות Robolectric.
+            - מספר הגרסה: 2.8.13 (versionCode 45).
+          files: dist/nihul-taktziv-v2.8.13.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
