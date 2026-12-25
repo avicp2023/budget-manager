@@ -542,12 +542,15 @@ public class MainActivity extends Activity {
         freeCard.setOnClickListener(v->showAggregateDetailsForPeriod("EXPENSE",StatisticsPeriods.MONTH));
         parent.addView(freeCard,params(-1,-2,0,0,0,9));
 
-        int elapsedDays=(int)Math.max(1,ChronoUnit.DAYS.between(cycleStart,today)+1);
+        LocalDate dataStart=LocalDate.parse(db.dataStartDate());
+        LocalDate effectiveCycleStart=cycleStart.isAfter(dataStart)?cycleStart:dataStart;
+        int elapsedDays=FinanceInsights.elapsedCycleDays(cycleStart,dataStart,today);
         int remainingDays=(int)Math.max(0,ChronoUnit.DAYS.between(today,cycleEnd));
         long actualCycleIncome=db.sum("INCOME",cycleStart.toString(),today.toString());
         long actualCycleExpenses=db.sum("EXPENSE",cycleStart.toString(),today.toString());
         long cycleOpeningBalance=balance-actualCycleIncome+actualCycleExpenses;
-        long nonRecurringExpensesToDate=db.sumNonRecurring("EXPENSE",cycleStart.toString(),today.toString());
+        long nonRecurringExpensesToDate=effectiveCycleStart.isAfter(today)?0:
+                db.sumNonRecurring("EXPENSE",effectiveCycleStart.toString(),today.toString());
         long futureRecurringIncome=tomorrow.isAfter(cycleEnd)?0:
                 db.sumFutureRecurring("INCOME",tomorrow.toString(),cycleEnd.toString());
         long remainingVariableExpenses=FinanceInsights.projectedVariableExpenses(
@@ -887,14 +890,15 @@ public class MainActivity extends Activity {
         line.addView(text(budget<=0?"לא הוגדר":money(budget),13,Color.rgb(45,92,158),true));
         c.addView(line);
         if(budget<=0){c.addView(text("אפשר להגדיר תקציב במסך ההגדרות",11,Color.rgb(103,122,148),false));return c;}
-        int pct=(int)Math.min(100,Math.round(used*100.0/budget));
+        int displayPercent=FinanceInsights.budgetUsagePercent(used,budget);
+        int progressPercent=Math.min(100,displayPercent);
         ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(100);bar.setProgress(pct);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(pct>=100?Color.rgb(177,91,103):Color.rgb(53,130,111)));
+        bar.setMax(100);bar.setProgress(progressPercent);bar.setProgressTintList(android.content.res.ColorStateList.valueOf(displayPercent>=100?Color.rgb(177,91,103):Color.rgb(53,130,111)));
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
         c.addView(bar,params(-1,8,0,8,0,3));
         LinearLayout bottom=row();
         bottom.addView(text("נוצלו "+money(used),11,Color.rgb(103,122,148),false),new LinearLayout.LayoutParams(0,-2,1));
-        bottom.addView(text(pct+"%",11,pct>=100?Color.rgb(177,91,103):Color.rgb(53,130,111),true));
+        bottom.addView(text(displayPercent+"%",11,displayPercent>=100?Color.rgb(177,91,103):Color.rgb(53,130,111),true));
         c.addView(bottom);
         long remain=budget-used;
         c.addView(text(remain>=0?"נותרו "+money(remain):"חריגה של "+money(-remain),12,remain>=0?Color.rgb(53,130,111):Color.rgb(177,91,103),true));
@@ -910,7 +914,9 @@ public class MainActivity extends Activity {
         actions.addView(actionButton("＋ הכנסה",Color.rgb(31,103,210),()->showTransactionDialog("INCOME",null)),new LinearLayout.LayoutParams(0,dp(46),1));
         b.addView(actions,params(-1,-2,0,0,0,12));
         EditText search=edit("חיפוש לפי תיאור, קטגוריה, תאריך או סכום",InputType.TYPE_CLASS_TEXT);
-        b.addView(search,params(-1,48,0,0,0,8));
+        b.addView(search,params(-1,48,0,0,0,4));
+        addText(b,"מספר כמו 10.05 מחפש גם תאריך וגם סכום. לסכום בלבד כתוב ₪10.05; לתאריך בלבד כתוב תאריך:10.05.",
+                10,Color.rgb(103,122,148),false,0,8);
         Spinner filter=spinner(new String[]{"הכל","הכנסות בלבד","הוצאות בלבד"});
         b.addView(filter,params(-1,46,0,0,0,7));
         Spinner period=spinner(new String[]{"כל התקופות","שבועי","חודשי","שנתי"});
@@ -1515,8 +1521,10 @@ public class MainActivity extends Activity {
                 16,Color.rgb(20,48,91),true,0,6);
         addDonutSection(b,expenseCategories,StatisticsPeriods.periodCaption(statisticsPeriod));
 
-        addText(b,"הוצאות לפי אמצעי תשלום",15,Color.rgb(20,48,91),true,0,4);
+        addText(b,"הוצאות שנרשמו לפי אמצעי תשלום",15,Color.rgb(20,48,91),true,0,4);
         addPaymentBreakdown(b,db.paymentTotals(periodStart.toString(),periodEnd.toString(),"EXPENSE"));
+        addText(b,"הפירוט מציג תנועות שנרשמו בלבד. הוראות מחזוריות שטרם נרשמו נכללות בסיכום ההוצאות של התקופה, אך לא בפירוט הזה.",
+                10,Color.rgb(103,122,148),false,0,2);
 
         addText(b,"פירוט הוצאות לפי קטגוריה",16,Color.rgb(20,48,91),true,0,7);
         addBreakdown(b,expenseCategories,"EXPENSE");
@@ -1844,7 +1852,7 @@ public class MainActivity extends Activity {
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         b.addView(heading,params(-1,-2,0,0,0,7));
-        String detailSubtitle=detailPaymentMethod!=null?"פירוט התנועות לפי אמצעי תשלום":
+        String detailSubtitle=detailPaymentMethod!=null?"פירוט התנועות שנרשמו לפי אמצעי תשלום":
                 detailAggregateTypeMode?"פירוט כל התנועות בסוג שנבחר":"פירוט התנועות בקטגוריה";
         addText(b,detailSubtitle,11,Color.rgb(103,122,148),false,0,10);
 

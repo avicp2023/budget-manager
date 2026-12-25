@@ -360,21 +360,27 @@ public class BudgetDb extends SQLiteOpenHelper {
         List<String> args = new ArrayList<>();
         if (!"ALL".equals(filter)) { sql.append(" AND type=?"); args.add(filter); }
         if (query != null && !query.trim().isEmpty()) {
-            String value=query.trim();
+            TransactionSearchQuery parsed=TransactionSearchQuery.parse(query);
+            String value=parsed.value;
             String q="%"+value+"%";
-            String exactDate=DateFormats.toIso(value);
-            Long cents=parseAmountSearch(value);
-            if(exactDate!=null){
-                // Date parsing comes first: dotted dates such as DD.MM must not be read as amounts.
-                // DateFormats accepts slash, dot, hyphen, mixed separators and an omitted year.
-                sql.append(" AND (date=? OR note LIKE ? OR category_name LIKE ?)");
-                args.add(exactDate);args.add(q);args.add(q);
-            }else if(cents!=null){
-                sql.append(" AND (note LIKE ? OR category_name LIKE ? OR date LIKE ? OR amount=?)");
-                args.add(q);args.add(q);args.add(q);args.add(String.valueOf(cents));
-            }else{
-                sql.append(" AND (note LIKE ? OR category_name LIKE ? OR date LIKE ?)");
-                args.add(q);args.add(q);args.add(q);
+            switch(parsed.mode) {
+                case DATE_OR_AMOUNT:
+                    sql.append(" AND (date=? OR amount=? OR note LIKE ? OR category_name LIKE ?)");
+                    args.add(parsed.exactDate);args.add(String.valueOf(parsed.amountCents));
+                    args.add(q);args.add(q);
+                    break;
+                case DATE:
+                    sql.append(" AND (date=? OR note LIKE ? OR category_name LIKE ?)");
+                    args.add(parsed.exactDate);args.add(q);args.add(q);
+                    break;
+                case AMOUNT:
+                    sql.append(" AND (amount=? OR note LIKE ? OR category_name LIKE ?)");
+                    args.add(String.valueOf(parsed.amountCents));args.add(q);args.add(q);
+                    break;
+                default:
+                    sql.append(" AND (note LIKE ? OR category_name LIKE ? OR date LIKE ?)");
+                    args.add(q);args.add(q);args.add(q);
+                    break;
             }
         }
         if(start!=null&&!start.trim().isEmpty()){
@@ -402,15 +408,6 @@ public class BudgetDb extends SQLiteOpenHelper {
             while(c.moveToNext())out.add(readTransaction(c));
         }
         return out;
-    }
-
-    private Long parseAmountSearch(String input) {
-        String value=input.replace("₪","").replace(",","").replace(" ","");
-        if(!value.matches("[0-9]+(\\.[0-9]{1,2})?")) return null;
-        try{
-            return new java.math.BigDecimal(value).setScale(2,java.math.RoundingMode.HALF_UP)
-                    .movePointRight(2).longValueExact();
-        }catch(Exception ignored){return null;}
     }
 
     public List<TransactionRecord> potentialDuplicateExpenses(String since,int limit) {

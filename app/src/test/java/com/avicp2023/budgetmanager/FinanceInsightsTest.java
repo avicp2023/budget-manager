@@ -1,6 +1,7 @@
 package com.avicp2023.budgetmanager;
 
 import org.junit.Test;
+import java.time.LocalDate;
 import static org.junit.Assert.assertEquals;
 
 public class FinanceInsightsTest {
@@ -27,6 +28,12 @@ public class FinanceInsightsTest {
 
     @Test public void projectedBalanceAddsIncomeAndSubtractsExpenses() {
         assertEquals(118000,FinanceInsights.projectedEndBalance(100000,25000,5000,200,10));
+    }
+
+    @Test public void elapsedCycleDaysStartAtLaterOfCycleAndDataBaseline() {
+        assertEquals(6,FinanceInsights.elapsedCycleDays(LocalDate.of(2026,12,15),LocalDate.of(2026,12,20),LocalDate.of(2026,12,25)));
+        assertEquals(11,FinanceInsights.elapsedCycleDays(LocalDate.of(2026,12,15),LocalDate.of(2026,12,10),LocalDate.of(2026,12,25)));
+        assertEquals(0,FinanceInsights.elapsedCycleDays(LocalDate.of(2026,12,15),LocalDate.of(2026,12,26),LocalDate.of(2026,12,25)));
     }
 
     @Test public void variableExpenseForecastUsesExactAverageAndRemainingDays() {
