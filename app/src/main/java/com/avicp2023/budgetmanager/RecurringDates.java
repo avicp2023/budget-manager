@@ -220,4 +220,29 @@ public final class RecurringDates {
         if(months<1||months>600)throw new IllegalArgumentException("duration must be 1..600 months");
         return anchor.plusMonths(months).minusDays(1);
     }
+
+    /**
+     * Moves an overdue schedule to its first due date on or after target.
+     * Both the number of advances and forward progress are checked so malformed
+     * or extremely old schedules cannot keep an activation operation looping forever.
+     */
+    public static LocalDate advanceToOnOrAfter(LocalDate due,LocalDate target,
+            String frequency,LocalDate anchor,int maxAdvances) {
+        if(due==null||target==null)
+            throw new IllegalArgumentException("due and target dates are required");
+        if(maxAdvances<0)
+            throw new IllegalArgumentException("maximum advances cannot be negative");
+        if(anchor==null)anchor=due;
+        int advances=0;
+        while(due.isBefore(target)) {
+            if(advances>=maxAdvances)
+                throw new IllegalStateException("Recurring schedule exceeds its activation safety limit");
+            LocalDate following=next(due,frequency,anchor);
+            if(!following.isAfter(due))
+                throw new IllegalStateException("Recurring schedule did not advance");
+            due=following;
+            advances++;
+        }
+        return due;
+    }
 }
