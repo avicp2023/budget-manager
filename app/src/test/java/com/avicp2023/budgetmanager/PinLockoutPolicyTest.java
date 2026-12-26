@@ -26,4 +26,18 @@ public class PinLockoutPolicyTest {
     @Test public void missingBootCounterStillUsesMonotonicDeadline() {
         assertEquals(25_000L,PinLockoutPolicy.remainingMillis(5_000L,30_000L,-1,-1,30_000L));
     }
+    @Test public void missingBootCounterDetectsElapsedRealtimeReset() {
+        assertEquals(60_000L,PinLockoutPolicy.remainingMillis(
+                5_000L,86_405_000L,-1,-1,60_000L));
+        assertEquals(true,PinLockoutPolicy.rebootDetected(
+                5_000L,86_405_000L,-1,-1));
+    }
+
+    @Test public void missingBootCounterDoesNotRestartNormalActiveLockout() {
+        assertEquals(25_000L,PinLockoutPolicy.remainingMillis(
+                5_000L,30_000L,-1,-1,30_000L));
+        assertEquals(false,PinLockoutPolicy.rebootDetected(
+                5_000L,30_000L,-1,-1));
+    }
+
 }
