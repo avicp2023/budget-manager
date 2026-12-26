@@ -19,6 +19,7 @@ public final class PinSecurity {
     private static final String KEY_FAILED_ATTEMPTS = "pin_failed_attempts";
     private static final String KEY_LOCKED_UNTIL = "pin_locked_until";
     private static final String KEY_LOCKED_UNTIL_ELAPSED = "pin_locked_until_elapsed";
+    private static final String KEY_LOCKOUT_STARTED_ELAPSED = "pin_lockout_started_elapsed";
     private static final String KEY_LOCKOUT_DURATION = "pin_lockout_duration";
     private static final String KEY_LOCKED_BOOT_COUNT = "pin_locked_boot_count";
     private static final int SALT_LENGTH_BYTES = 16;
@@ -103,8 +104,8 @@ public final class PinSecurity {
                     .putString(KEY_SALT,Base64.encodeToString(salt,Base64.NO_WRAP))
                     .putString(KEY_HASH,Base64.encodeToString(hash,Base64.NO_WRAP))
                     .remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKED_UNTIL)
-                    .remove(KEY_LOCKED_UNTIL_ELAPSED).remove(KEY_LOCKOUT_DURATION)
-                    .remove(KEY_LOCKED_BOOT_COUNT).commit();
+                    .remove(KEY_LOCKED_UNTIL_ELAPSED).remove(KEY_LOCKOUT_STARTED_ELAPSED)
+                    .remove(KEY_LOCKOUT_DURATION).remove(KEY_LOCKED_BOOT_COUNT).commit();
             if(!saved)throw new IllegalStateException("לא ניתן לכתוב את קוד ה-PIN לאחסון");
             lastVerificationIssue="";
         } finally {
@@ -161,12 +162,13 @@ public final class PinSecurity {
         long untilElapsed=preferences.getLong(KEY_LOCKED_UNTIL_ELAPSED,0L);
         if(untilElapsed>0L) {
             long duration=preferences.getLong(KEY_LOCKOUT_DURATION,0L);
+            long startedElapsed=preferences.getLong(KEY_LOCKOUT_STARTED_ELAPSED,0L);
             int savedBoot=preferences.getInt(KEY_LOCKED_BOOT_COUNT,-1);
             int currentBoot=currentBootCount();
             long remaining=PinLockoutPolicy.remainingMillis(nowElapsed,untilElapsed,
-                    savedBoot,currentBoot,duration);
+                    startedElapsed,savedBoot,currentBoot,duration);
             if(remaining>0L&&PinLockoutPolicy.rebootDetected(
-                    nowElapsed,untilElapsed,savedBoot,currentBoot))
+                    nowElapsed,untilElapsed,startedElapsed,savedBoot,currentBoot))
                 saveLockout(nowElapsed,remaining,currentBoot);
             else if(remaining<=0L)
                 clearLockoutState();
@@ -188,6 +190,7 @@ public final class PinSecurity {
         long safeDuration=Math.max(0L,Math.min(duration,PinLockoutPolicy.MAX_LOCKOUT_DURATION_MILLIS));
         if(safeDuration==0L){clearLockoutState();return;}
         preferences.edit().putLong(KEY_LOCKED_UNTIL_ELAPSED,nowElapsed+safeDuration)
+                .putLong(KEY_LOCKOUT_STARTED_ELAPSED,nowElapsed)
                 .putLong(KEY_LOCKOUT_DURATION,safeDuration)
                 .putInt(KEY_LOCKED_BOOT_COUNT,bootCount)
                 .remove(KEY_LOCKED_UNTIL).commit();
@@ -202,7 +205,8 @@ public final class PinSecurity {
 
     private void clearLockoutState() {
         preferences.edit().remove(KEY_LOCKED_UNTIL).remove(KEY_LOCKED_UNTIL_ELAPSED)
-                .remove(KEY_LOCKOUT_DURATION).remove(KEY_LOCKED_BOOT_COUNT).commit();
+                .remove(KEY_LOCKOUT_STARTED_ELAPSED).remove(KEY_LOCKOUT_DURATION)
+                .remove(KEY_LOCKED_BOOT_COUNT).commit();
     }
 
     private void setLockoutIssue(long remainingMillis) {
