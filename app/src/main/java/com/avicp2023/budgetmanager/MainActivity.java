@@ -506,8 +506,10 @@ public class MainActivity extends Activity {
         b.addView(monthlyBudgetCard,params(-1,-2,0,0,0,4));
         addText(b,"מחזור התקציב מתאפס בכל יום "+budgetCycleStartDay()+" בחודש. החישוב כולל תנועות שנרשמו והוראות מחזוריות הצפויות במחזור הנוכחי.",10,Color.rgb(103,122,148),false,0,10);
         addText(b,"היתרה הכוללת כוללת תנועות מתאריך תחילת השימוש ("+DateFormats.display(db.dataStartDate())+"); התקציב החודשי מתייחס למחזור התאריכים שמופיע למעלה.",10,Color.rgb(103,122,148),false,0,2);
-        long yearlyExpense=db.sum("EXPENSE",yearStart,today.toString());
-        View yearlyBudgetCard=budgetCard("תקציב שנתי",yBudget,yearlyExpense);
+        FinanceInsights.PeriodBreakdown annualBreakdown=db.periodBreakdown(
+                "EXPENSE",yearStart,yearEnd);
+        View yearlyBudgetCard=annualBudgetCard(
+                "תקציב שנתי · "+today.getYear()+" (ינואר–דצמבר)",yBudget,annualBreakdown);
         yearlyBudgetCard.setOnClickListener(v->showAggregateDetailsForPeriod("EXPENSE",StatisticsPeriods.YEAR));
         b.addView(yearlyBudgetCard,params(-1,-2,0,0,0,15));
         renderCategoryBudgetTracking(b,today);
@@ -687,6 +689,21 @@ public class MainActivity extends Activity {
             else if(FinanceInsights.hasReachedBudgetPercent(used,category.monthlyBudget,80))
                 alerts.add(new String[]{"budget_"+cycleKey+"_category_"+category.id+"_80",categoryIconLabel(category.icon)+" "+category.name+": נוצלו "+pct+"% מהתקציב."});
         }
+        LocalDate yearStart=today.withDayOfYear(1);
+        LocalDate yearEnd=today.withDayOfYear(today.lengthOfYear());
+        String yearKey="budget_year_"+today.getYear();
+        FinanceInsights.PeriodBreakdown annual=db.periodBreakdown(
+                "EXPENSE",yearStart.toString(),yearEnd.toString());
+        addAnnualBudgetAlerts(alerts,yearKey+"_overall","התקציב הכללי",
+                settingLong("yearly_budget"),annual.recordedThroughToday,annual.total);
+        for(BudgetDb.Category category:db.categories("EXPENSE")) {
+            if(category.yearlyBudget<=0)continue;
+            FinanceInsights.PeriodBreakdown categoryAnnual=db.categoryPeriodBreakdown(
+                    category.id,"EXPENSE",yearStart.toString(),yearEnd.toString());
+            addAnnualBudgetAlerts(alerts,yearKey+"_category_"+category.id,
+                    categoryIconLabel(category.icon)+" "+category.name,
+                    category.yearlyBudget,categoryAnnual.recordedThroughToday,categoryAnnual.total);
+        }
         boolean hasUnread=false;
         for(String[] alert:alerts)if(!isAlertRead(alert[0])){hasUnread=true;break;}
         if(!hasUnread)return;
@@ -802,14 +819,14 @@ public class MainActivity extends Activity {
         List<BudgetDb.Category> categories=db.categories("EXPENSE");
         boolean hasBudgets=false;
         for(BudgetDb.Category category:categories) {
-            if(category.weeklyBudget>0||category.monthlyBudget>0){hasBudgets=true;break;}
+            if(category.weeklyBudget>0||category.monthlyBudget>0||category.yearlyBudget>0){hasBudgets=true;break;}
         }
 
         addText(parent,"מעקב תקציבי קטגוריות",16,Color.rgb(18,45,86),true,0,8);
-        addText(parent,"כאן רואים כמה נרשם בכל קטגוריה, אילו חיובים מחזוריים עוד צפויים, והאם התקציב השבועי או החודשי עלול להיחרג.",
+        addText(parent,"כאן רואים ניצול בפועל ותחזית לפי תקציב שבועי, מחזור חודשי או שנה קלנדרית.",
                 10,Color.rgb(103,122,148),false,0,7);
         if(!hasBudgets) {
-            parent.addView(emptyMessage("עדיין לא הוגדרו תקציבים לקטגוריות. היכנס להגדרות ← קטגוריות, בחר קטגוריה והגדר לה תקציב שבועי או חודשי."));
+            parent.addView(emptyMessage("עדיין לא הוגדרו תקציבים לקטגוריות. היכנס להגדרות ← קטגוריות והגדר תקציב שבועי, חודשי או שנתי."));
             return;
         }
 
@@ -819,7 +836,7 @@ public class MainActivity extends Activity {
         LocalDate cycleStart=month[0],cycleEnd=month[1];
 
         for(BudgetDb.Category category:categories) {
-            if(category.weeklyBudget<=0&&category.monthlyBudget<=0)continue;
+            if(category.weeklyBudget<=0&&category.monthlyBudget<=0&&category.yearlyBudget<=0)continue;
             LinearLayout categoryCard=card();
             categoryCard.addView(text(categoryIconLabel(category.icon)+" "+category.name,
                     14,Color.rgb(20,48,91),true));
@@ -833,8 +850,53 @@ public class MainActivity extends Activity {
                 addCategoryBudgetMeter(categoryCard,category,label,category.monthlyBudget,
                         cycleStart,cycleEnd,StatisticsPeriods.MONTH);
             }
+            if(category.yearlyBudget>0) {
+                LocalDate yearStart=today.withDayOfYear(1);
+                LocalDate yearEnd=today.withDayOfYear(today.lengthOfYear());
+                addAnnualCategoryBudgetMeter(categoryCard,category,category.yearlyBudget,
+                        yearStart,yearEnd);
+            }
             parent.addView(categoryCard,params(-1,-2,0,0,0,7));
         }
+    }
+
+    private void addAnnualCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,
+                                               long budget,LocalDate start,LocalDate end) {
+        FinanceInsights.PeriodBreakdown breakdown=db.categoryPeriodBreakdown(
+                category.id,"EXPENSE",start.toString(),end.toString());
+        long actual=breakdown.recordedThroughToday;
+        long projected=breakdown.total;
+        int pct=FinanceInsights.budgetUsagePercent(projected,budget);
+        LinearLayout meter=new LinearLayout(this);
+        meter.setOrientation(LinearLayout.VERTICAL);
+        meter.setPadding(dp(9),dp(8),dp(9),dp(8));
+        meter.setBackground(rounded(Color.rgb(246,249,253),12));
+        LinearLayout heading=row();
+        heading.addView(text("תקציב שנתי · "+start.getYear(),11,Color.rgb(45,92,158),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(text("תקציב: "+money(budget),11,Color.rgb(20,48,91),true));
+        meter.addView(heading);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);bar.setProgress(Math.min(100,pct));
+        int status=pct>=100?Color.rgb(177,91,103):
+                pct>=80?Color.rgb(202,137,45):Color.rgb(53,130,111);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(status));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
+        meter.addView(bar,params(-1,7,0,6,0,5));
+        meter.addView(text("נוצל בפועל: "+money(actual)+" · תחזית שנתית: "+money(projected),
+                10,Color.rgb(103,122,148),false));
+        meter.addView(text("בתוך התחזית: "+money(breakdown.enteredForFutureDates)+
+                " תנועות עתידיות שכבר הוזנו ו־"+money(breakdown.unpostedRecurring)+
+                " הוראות מחזוריות שטרם נרשמו.",
+                10,Color.rgb(103,122,148),false));
+        String message=actual>budget?"חריגה בפועל של "+money(actual-budget):
+                projected>budget?"צפויה חריגה של "+money(projected-budget):
+                "נותרו לפי התחזית "+money(budget-projected);
+        meter.addView(text(pct+"% · "+message,10,status,true),params(-1,-2,0,4,0,0));
+        meter.setOnClickListener(v->showCategoryDetailsForPeriod(
+                new BudgetDb.CategoryTotal(category.id,category.name,category.icon,actual),
+                "EXPENSE",StatisticsPeriods.YEAR));
+        parent.addView(meter,params(-1,-2,0,7,0,0));
     }
 
     private void addCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,String periodLabel,
@@ -881,6 +943,70 @@ public class MainActivity extends Activity {
                 new BudgetDb.CategoryTotal(category.id,category.name,category.icon,recorded),
                 "EXPENSE",statisticsPeriod));
         parent.addView(meter,params(-1,-2,0,7,0,0));
+    }
+
+    private View annualBudgetCard(String label,long budget,
+                                  FinanceInsights.PeriodBreakdown breakdown) {
+        LinearLayout c=card();
+        c.addView(text(label,14,Color.rgb(18,45,86),true));
+        if(budget<=0) {
+            c.addView(text("לא הוגדר תקציב שנתי. ניתן להגדיר אותו במסך ההגדרות.",
+                    11,Color.rgb(103,122,148),false));
+        }
+        addAnnualBudgetUsageLine(c,"נוצל בפועל עד היום",
+                breakdown.recordedThroughToday,budget);
+        addAnnualBudgetUsageLine(c,"תחזית עד סוף השנה",
+                breakdown.total,budget);
+        c.addView(text("התחזית כוללת "+money(breakdown.enteredForFutureDates)+
+                " בתנועות עתידיות שכבר הוזנו ו־"+money(breakdown.unpostedRecurring)+
+                " בהוראות מחזוריות שטרם נרשמו. אלה אינם נחשבים להוצאות שבוצעו.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,6,0,0));
+        return c;
+    }
+
+    private void addAnnualBudgetUsageLine(LinearLayout parent,String label,long used,long budget) {
+        LinearLayout line=row();
+        line.addView(text(label,11,Color.rgb(45,92,158),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        String amount=money(used)+(budget>0?" מתוך "+money(budget):"");
+        line.addView(text(amount,11,Color.rgb(20,48,91),true));
+        parent.addView(line,params(-1,-2,0,8,0,2));
+        if(budget<=0)return;
+        int pct=FinanceInsights.budgetUsagePercent(used,budget);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);bar.setProgress(Math.min(100,pct));
+        int status=pct>=100?Color.rgb(177,91,103):
+                pct>=80?Color.rgb(202,137,45):Color.rgb(53,130,111);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(status));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
+        parent.addView(bar,params(-1,7,0,3,0,2));
+        String statusText=used>budget?"חריגה של "+money(used-budget):
+                "נותרו "+money(budget-used);
+        parent.addView(text(pct+"% · "+statusText,10,status,true));
+    }
+
+    private void addAnnualBudgetAlerts(List<String[]> alerts,String key,String label,
+                                       long budget,long actual,long projected) {
+        if(budget<=0)return;
+        int actualPct=FinanceInsights.budgetUsagePercent(actual,budget);
+        if(actual>budget)
+            alerts.add(new String[]{key+"_actual_over",label+": חריגה בפועל מהתקציב השנתי של "+
+                    money(actual-budget)+" ("+actualPct+"%)."});
+        else if(actual==budget)
+            alerts.add(new String[]{key+"_actual_at",label+": התקציב השנתי נוצל בפועל במלואו."});
+        else if(FinanceInsights.hasReachedBudgetPercent(actual,budget,80))
+            alerts.add(new String[]{key+"_actual_80",label+": נוצלו בפועל "+actualPct+
+                    "% מהתקציב השנתי."});
+
+        int projectedPct=FinanceInsights.budgetUsagePercent(projected,budget);
+        if(projected>budget)
+            alerts.add(new String[]{key+"_forecast_over",label+": צפויה חריגה שנתית של "+
+                    money(projected-budget)+" לפי התנועות העתידיות וההוראות המחזוריות."});
+        else if(projected>=budget&&actual<budget)
+            alerts.add(new String[]{key+"_forecast_at",label+": התחזית מצביעה על ניצול מלא של התקציב השנתי."});
+        else if(FinanceInsights.hasReachedBudgetPercent(projected,budget,80)&&actual<budget)
+            alerts.add(new String[]{key+"_forecast_80",label+": צפוי ניצול של "+projectedPct+
+                    "% מהתקציב השנתי."});
     }
 
     private View budgetCard(String label,long budget,long used) {
