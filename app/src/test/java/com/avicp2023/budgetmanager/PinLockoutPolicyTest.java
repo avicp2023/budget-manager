@@ -33,6 +33,20 @@ public class PinLockoutPolicyTest {
                 5_000L,86_405_000L,-1,-1));
     }
 
+    @Test public void missingBootCounterDetectsQuickRebootFromStartTimestamp() {
+        assertEquals(true,PinLockoutPolicy.rebootDetected(
+                5_000L,45_000L,120_000L,-1,-1));
+        assertEquals(60_000L,PinLockoutPolicy.remainingMillis(
+                5_000L,45_000L,120_000L,-1,-1,60_000L));
+    }
+
+    @Test public void startTimestampDoesNotCauseFalseRebootDetection() {
+        assertEquals(false,PinLockoutPolicy.rebootDetected(
+                130_000L,160_000L,120_000L,-1,-1));
+        assertEquals(30_000L,PinLockoutPolicy.remainingMillis(
+                130_000L,160_000L,120_000L,-1,-1,30_000L));
+    }
+
     @Test public void missingBootCounterDoesNotRestartNormalActiveLockout() {
         assertEquals(25_000L,PinLockoutPolicy.remainingMillis(
                 5_000L,30_000L,-1,-1,30_000L));
