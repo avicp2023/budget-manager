@@ -110,12 +110,17 @@ public class MainActivity extends Activity {
     }
 
     private void restoreTrackedDialogsAfterUnlock() {
-        if(!restoreTrackedDialogsAfterUnlock)return;
+        if(isFinishing()||isDestroyed()||!restoreTrackedDialogsAfterUnlock)return;
         restoreTrackedDialogsAfterUnlock=false;
         // Dialog.isShowing() may remain true after hide() on Android 8–9.
         // Calling show() restores the hidden decor view on these versions.
         for(Dialog dialog:new ArrayList<>(trackedDialogs)) {
-            dialog.show();
+            if(isFinishing()||isDestroyed())return;
+            if(dialog.getWindow()!=null) {
+                try { dialog.show(); } catch(RuntimeException invalidWindow) {
+                    trackedDialogs.remove(dialog);
+                }
+            }
         }
     }
 
@@ -151,7 +156,7 @@ public class MainActivity extends Activity {
         if(activityReady && db!=null)processRecurringInBackground();
         if (activityReady && lockOnResume && pinSecurity != null && pinSecurity.isEnabled()) {
             lockOnResume = false;
-            if (pinSecurity.shouldLockNow(System.currentTimeMillis())) {
+            if (pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
                 showPinLockScreen();
             } else {
                 pinSecurity.clearBackgroundedAt();
@@ -275,6 +280,7 @@ public class MainActivity extends Activity {
             boolean verified=pinSecurity.verifyPin(supplied);
             String issue=pinSecurity.getLastVerificationIssue();
             runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
                 if(verified)openMainApp();
                 else {
                     field.setEnabled(true);
@@ -317,16 +323,22 @@ public class MainActivity extends Activity {
                 try {
                     if(alreadyEnabled&&!pinSecurity.verifyPin(old)) {
                         String issue=pinSecurity.getLastVerificationIssue();
-                        runOnUiThread(()->{currentField.setError(issue==null||issue.isEmpty()?"קוד PIN נוכחי אינו תואם":issue);completion.complete(false);});
+                        runOnUiThread(()->{
+                            if(isFinishing()||isDestroyed())return;
+                            currentField.setError(issue==null||issue.isEmpty()?"קוד PIN נוכחי אינו תואם":issue);
+                            completion.complete(false);
+                        });
                         return;
                     }
                     pinSecurity.savePin(one);
                     runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
                         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE);
                         toast("נעילת PIN נשמרה");render();completion.complete(true);
                     });
                 } catch(Exception e) {
                     runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
                         showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור PIN")
                                 .setMessage(e.getMessage()==null?"שגיאה בשמירת קוד ה-PIN":e.getMessage())
                                 .setPositiveButton("אישור",null).create());
@@ -349,11 +361,16 @@ public class MainActivity extends Activity {
             new Thread(()->{
                 if(!pinSecurity.verifyPin(supplied)) {
                     String issue=pinSecurity.getLastVerificationIssue();
-                    runOnUiThread(()->{current.setError(issue==null||issue.isEmpty()?"קוד PIN אינו תואם":issue);completion.complete(false);});
+                    runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
+                        current.setError(issue==null||issue.isEmpty()?"קוד PIN אינו תואם":issue);
+                        completion.complete(false);
+                    });
                     return;
                 }
                 pinSecurity.clearPin();pinSecurity.clearBackgroundedAt();
                 runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
                     lockOnResume=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                     toast("נעילת PIN בוטלה");render();completion.complete(true);
                 });
@@ -1465,8 +1482,17 @@ public class MainActivity extends Activity {
         TextView save=(TextView)actionButton(saveLabel,Color.rgb(31,103,210),()->{
             TextView button=ref[0];if(button==null||!button.isEnabled())return;
             button.setEnabled(false);button.setText("בודק...");
+            dialog.setCancelable(false);
+            cancel.setEnabled(false);
             saveAction.save(success->runOnUiThread(()->{
-                if(success)dialog.dismiss();else{button.setEnabled(true);button.setText(saveLabel);}
+                if(isFinishing()||isDestroyed()||!dialog.isShowing())return;
+                if(success)dialog.dismiss();
+                else {
+                    dialog.setCancelable(true);
+                    cancel.setEnabled(true);
+                    button.setEnabled(true);
+                    button.setText(saveLabel);
+                }
             }));
         });
         ref[0]=save;
@@ -1491,7 +1517,7 @@ public class MainActivity extends Activity {
             scroll.post(()->scrollFocusedField(scroll,newFocus));
         });
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            View focused=getCurrentFocus();
+            View focused=dialog.getCurrentFocus();
             if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
         });
     }
@@ -1553,7 +1579,7 @@ public class MainActivity extends Activity {
             scroll.post(()->scrollFocusedField(scroll,newFocus));
         });
         scroll.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-            View focused=getCurrentFocus();
+            View focused=dialog.getCurrentFocus();
             if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
         });
     }
@@ -2164,7 +2190,8 @@ public class MainActivity extends Activity {
                                     }
                                 }).create());
                     },current.getYear(),current.getMonthValue()-1,current.getDayOfMonth());
-                    picker.getDatePicker().setMaxDate(System.currentTimeMillis());picker.show();
+                    picker.getDatePicker().setMaxDate(System.currentTimeMillis());
+                    trackDialog(picker);picker.show();
                 }).create());
     }
 
@@ -2718,6 +2745,13 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+        if(pinSecurity!=null&&pinSecurity.isEnabled()&&lockOnResume&&
+                pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
+            lockOnResume=false;
+            showPinLockScreen();
+            toast("האפליקציה ננעלה. פתח את הנעילה ובחר שוב את הקובץ כדי להשלים את הפעולה.");
+            return;
+        }
         Uri uri=data.getData();
         try {
             if(requestCode==REQ_CATEGORY_ICON) {
