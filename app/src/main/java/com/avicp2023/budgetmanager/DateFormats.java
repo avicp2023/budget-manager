@@ -16,7 +16,7 @@ public final class DateFormats {
     /** Parses DD/MM, DD/MM/YY, DD/MM/YYYY and ISO dates. */
     public static String toIso(String input,int defaultYear) {
         if(input==null) return null;
-        String value=input.trim();
+        String value=MoneyParser.normalizeInvisibleCharacters(input).trim();
         if(value.isEmpty()) return null;
         try {
             return LocalDate.parse(value).toString();
