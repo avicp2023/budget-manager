@@ -31,6 +31,12 @@ public class TransactionSearchQueryTest {
         assertEquals(TransactionSearchQuery.Mode.DATE,q.mode);
         assertNull(q.amountCents);
     }
+    @Test public void searchDoesNotRoundInvalidThreeDecimalAmounts() {
+        TransactionSearchQuery q=TransactionSearchQuery.parse("1.505");
+        assertEquals(TransactionSearchQuery.Mode.TEXT,q.mode);
+        assertNull(q.amountCents);
+    }
+
     @Test public void pastedDirectionMarksDoNotBreakSearchParsing() {
         TransactionSearchQuery q=TransactionSearchQuery.parse("\u200F10.05\u00A0");
         assertEquals(TransactionSearchQuery.Mode.DATE_OR_AMOUNT,q.mode);
