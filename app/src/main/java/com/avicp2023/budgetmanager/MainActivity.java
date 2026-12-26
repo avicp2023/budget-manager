@@ -1201,8 +1201,8 @@ public class MainActivity extends Activity {
                 if(preferredCategory.equals(cats.get(i).name)){cat.setSelection(i);break;}
             }
         }
-        Spinner payment=spinner(paymentOptions);
-        if(existing==null) payment.setSelection("EXPENSE".equals(type)?1:0);
+        Spinner payment=paymentSpinner(existing==null?null:existing.payment,
+                "EXPENSE".equals(type)?1:0);
         form.addView(fieldLabel("סכום"));form.addView(amount);
         form.addView(fieldLabel("קטגוריה"));form.addView(cat);
         form.addView(fieldLabel("תיאור"));form.addView(note);
@@ -1244,7 +1244,7 @@ public class MainActivity extends Activity {
             note.setText(existing.note==null?"":existing.note);
             date.setText(DateFormats.display(existing.date));
             for(int i=0;i<cats.size();i++)if(cats.get(i).id==existing.categoryId){cat.setSelection(i);break;}
-            for(int i=0;i<paymentOptions.length;i++)if(paymentOptions[i].equals(existing.payment)){payment.setSelection(i);break;}
+
         }
         CheckBox recurringToggle=recurringCheck;
         Spinner frequencyChoice=repeatFrequency;
@@ -1259,7 +1259,7 @@ public class MainActivity extends Activity {
             BudgetDb.Category selected=(BudgetDb.Category)cat.getSelectedItem();
             if(selected==null){toast("בחר קטגוריה");return false;}
             String description=note.getText().toString().trim();
-            String pay=String.valueOf(payment.getSelectedItem());
+            String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
@@ -2587,8 +2587,7 @@ public class MainActivity extends Activity {
         EditText amount=edit("סכום בשקלים",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         Spinner cat=spinner(cats.toArray(new BudgetDb.Category[0]));
         EditText note=edit("תיאור",InputType.TYPE_CLASS_TEXT);
-        Spinner payment=spinner(paymentOptions);
-        if(existing==null)payment.setSelection(3);
+        Spinner payment=paymentSpinner(existing==null?null:existing.payment,3);
         Spinner freq=spinner(frequencyLabels);
         EditText next=edit("תאריך החיוב הבא DD/MM/YY או DD/MM",InputType.TYPE_CLASS_TEXT);
         next.setText(DateFormats.display(LocalDate.now().toString()));next.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -2602,7 +2601,7 @@ public class MainActivity extends Activity {
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
-            for(int i=0;i<paymentOptions.length;i++)if(paymentOptions[i].equals(existing.payment)){payment.setSelection(i);break;}
+
             next.setText(DateFormats.display(existing.nextDue));
             for(int i=0;i<cats.size();i++)if(cats.get(i).id==existing.categoryId){cat.setSelection(i);break;}
             for(int i=0;i<frequencyCodes.length;i++)if(frequencyCodes[i].equals(existing.frequency)){freq.setSelection(i);break;}
@@ -2630,7 +2629,7 @@ public class MainActivity extends Activity {
             if(selected==null){toast("בחר קטגוריה");return false;}
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
             String description=note.getText().toString().trim();
-            String paymentMethod=String.valueOf(payment.getSelectedItem());
+            String paymentMethod=selectedPayment(payment,existing==null?null:existing.payment);
             String endMode=recurringEndMode(endControls);
             int durationMonths=recurringDurationMonths(endControls);
             if(existing==null)db.addRecurring(type,value,selected,description,paymentMethod,
@@ -2796,6 +2795,36 @@ public class MainActivity extends Activity {
     }
     private Spinner spinner(String[] values){Spinner s=new Spinner(this);ArrayAdapter<String>a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
     private Spinner spinner(Object[] values){Spinner s=new Spinner(this);ArrayAdapter<Object>a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
+
+    private Spinner paymentSpinner(String savedPayment,int defaultSelection) {
+        List<String> options=new ArrayList<>();
+        for(String option:paymentOptions)options.add(option);
+        String marker="לא צוין (ערך קודם נשמר)";
+        if(savedPayment==null||savedPayment.trim().isEmpty()) {
+            options.add(marker);
+        } else if(!options.contains(savedPayment)) {
+            // Preserve older/custom payment labels instead of silently replacing them.
+            options.add(savedPayment);
+        }
+        Spinner result=spinner(options.toArray(new String[0]));
+        if(savedPayment==null||savedPayment.trim().isEmpty())result.setSelection(options.size()-1);
+        else result.setSelection(options.indexOf(savedPayment));
+        if(savedPayment==null||savedPayment.trim().isEmpty()) {
+            // New transactions still use the regular default, not the legacy placeholder.
+            if(savedPayment==null&&options.size()==paymentOptions.length) {
+                result.setSelection(Math.max(0,Math.min(defaultSelection,options.size()-1)));
+            }
+        }
+        return result;
+    }
+
+    private String selectedPayment(Spinner spinner,String savedPayment) {
+        Object selected=spinner.getSelectedItem();
+        if(selected==null)return savedPayment;
+        String value=String.valueOf(selected);
+        if("לא צוין (ערך קודם נשמר)".equals(value))return savedPayment;
+        return value;
+    }
     private View actionButton(String label,int color,Runnable action){
         TextView v=text(label,13,Color.WHITE,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(42));v.setPadding(dp(14),dp(7),dp(14),dp(7));v.setBackground(rounded(color,13));v.setElevation(dp(1));v.setOnClickListener(w->action.run());return v;
     }
