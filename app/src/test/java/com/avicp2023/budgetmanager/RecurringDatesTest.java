@@ -197,8 +197,8 @@ public class RecurringDatesTest {
                 "2026-11-30","2026-12-01",false));
     }
 
-    @Test public void intentionallyChangingTransactionDateMovesRecurringSlot() {
-        assertEquals("2026-12-01",RecurringDates.recurringDueAfterEdit(
+    @Test public void movingTransactionDateDoesNotMoveItsRecurringSlot() {
+        assertEquals("2026-11-30",RecurringDates.recurringDueAfterEdit(
                 "2026-11-30","2026-12-01",true));
     }
 
@@ -294,6 +294,21 @@ public class RecurringDatesTest {
         assertEquals(LocalDate.of(2026,2,28),february);
         assertEquals(LocalDate.of(2026,3,31),
                 RecurringDates.nextInBudgetCycle(february,"MONTHLY",anchor,31));
+    }
+
+    @Test public void day31CycleKeepsOriginalAnchorAcrossRepeatedClampedMonths() {
+        LocalDate anchor=LocalDate.of(2026,1,28);
+        LocalDate due=LocalDate.of(2026,2,28);
+        assertEquals(anchor,RecurringDates.alignAnchorToCurrentDue(due,"MONTHLY",anchor,31));
+        due=RecurringDates.nextInBudgetCycle(due,"MONTHLY",anchor,31);
+        assertEquals(LocalDate.of(2026,3,31),due);
+        assertEquals(anchor,RecurringDates.alignAnchorToCurrentDue(due,"MONTHLY",anchor,31));
+        due=RecurringDates.nextInBudgetCycle(due,"MONTHLY",anchor,31);
+        assertEquals(LocalDate.of(2026,4,30),due);
+        assertEquals(anchor,RecurringDates.alignAnchorToCurrentDue(due,"MONTHLY",anchor,31));
+        due=RecurringDates.nextInBudgetCycle(due,"MONTHLY",anchor,31);
+        assertEquals(LocalDate.of(2026,5,31),due);
+        assertEquals(anchor,RecurringDates.alignAnchorToCurrentDue(due,"MONTHLY",anchor,31));
     }
 
     @Test public void fifteenthDayCycleKeepsTheSelectedDueDay() {

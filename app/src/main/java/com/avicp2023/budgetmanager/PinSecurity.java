@@ -14,10 +14,12 @@ public final class PinSecurity {
     private static final String KEY_SALT = "pin_salt";
     private static final String KEY_HASH = "pin_hash";
     private static final String KEY_LOCK_DELAY_MINUTES = "pin_lock_delay_minutes";
-    private static final String KEY_BACKGROUND_AT = "pin_backgrounded_at";
+    private static final String KEY_BACKGROUND_AT = "pin_backgrounded_at_elapsed";
+    private static final String KEY_BACKGROUND_AT_LEGACY = "pin_backgrounded_at";
     private static final String KEY_FAILED_ATTEMPTS = "pin_failed_attempts";
     private static final String KEY_LOCKED_UNTIL = "pin_locked_until";
     private static final String KEY_LOCKED_UNTIL_ELAPSED = "pin_locked_until_elapsed";
+    private static final String KEY_LOCKOUT_STARTED_ELAPSED = "pin_lockout_started_elapsed";
     private static final String KEY_LOCKOUT_DURATION = "pin_lockout_duration";
     private static final String KEY_LOCKED_BOOT_COUNT = "pin_locked_boot_count";
     private static final int SALT_LENGTH_BYTES = 16;
@@ -63,13 +65,21 @@ public final class PinSecurity {
     }
 
     public void clearBackgroundedAt() {
-        preferences.edit().remove(KEY_BACKGROUND_AT).commit();
+        preferences.edit().remove(KEY_BACKGROUND_AT)
+                .remove(KEY_BACKGROUND_AT_LEGACY).commit();
     }
 
-    public boolean shouldLockNow(long nowMillis) {
+    public boolean shouldLockNow(long nowElapsedMillis) {
         if (!isEnabled()) return false;
+        if(!preferences.contains(KEY_BACKGROUND_AT) &&
+                preferences.contains(KEY_BACKGROUND_AT_LEGACY)) {
+            // The previous release stored wall-clock time. Do not compare it to
+            // elapsedRealtime; require one safe unlock after upgrading.
+            preferences.edit().remove(KEY_BACKGROUND_AT_LEGACY).commit();
+            return true;
+        }
         long backgroundedAt = preferences.getLong(KEY_BACKGROUND_AT, 0L);
-        return shouldLockAt(backgroundedAt, nowMillis, getLockDelayMinutes());
+        return shouldLockAt(backgroundedAt, nowElapsedMillis, getLockDelayMinutes());
     }
 
     /** Pure timing rule, also covered by JVM tests. Unknown timestamps fail closed. */
@@ -84,7 +94,7 @@ public final class PinSecurity {
         return lastVerificationIssue;
     }
 
-    public void savePin(String pin) {
+    public synchronized void savePin(String pin) {
         String normalized=normalizeDigits(pin);
         if(!isValidPin(normalized))throw new IllegalArgumentException("קוד PIN חייב להכיל 4 עד 8 ספרות");
         byte[] salt=new byte[SALT_LENGTH_BYTES];random.nextBytes(salt);
@@ -94,8 +104,8 @@ public final class PinSecurity {
                     .putString(KEY_SALT,Base64.encodeToString(salt,Base64.NO_WRAP))
                     .putString(KEY_HASH,Base64.encodeToString(hash,Base64.NO_WRAP))
                     .remove(KEY_FAILED_ATTEMPTS).remove(KEY_LOCKED_UNTIL)
-                    .remove(KEY_LOCKED_UNTIL_ELAPSED).remove(KEY_LOCKOUT_DURATION)
-                    .remove(KEY_LOCKED_BOOT_COUNT).commit();
+                    .remove(KEY_LOCKED_UNTIL_ELAPSED).remove(KEY_LOCKOUT_STARTED_ELAPSED)
+                    .remove(KEY_LOCKOUT_DURATION).remove(KEY_LOCKED_BOOT_COUNT).commit();
             if(!saved)throw new IllegalStateException("לא ניתן לכתוב את קוד ה-PIN לאחסון");
             lastVerificationIssue="";
         } finally {
@@ -110,7 +120,11 @@ public final class PinSecurity {
         long lockoutRemaining=lockoutRemainingMillis(nowElapsed);
         if(lockoutRemaining>0){setLockoutIssue(lockoutRemaining);return false;}
         String normalized=normalizeDigits(pin);
-        if(!isValidPin(normalized)){recordFailedAttempt(nowElapsed,"יש להזין 4 עד 8 ספרות");return false;}
+        if(!isValidPin(normalized)){
+            // Short or empty input is a form-validation error, not a failed PIN guess.
+            lastVerificationIssue="יש להזין 4 עד 8 ספרות";
+            return false;
+        }
         byte[] salt=null,expected=null;
         try {
             salt=Base64.decode(preferences.getString(KEY_SALT,""),Base64.NO_WRAP);
@@ -148,11 +162,13 @@ public final class PinSecurity {
         long untilElapsed=preferences.getLong(KEY_LOCKED_UNTIL_ELAPSED,0L);
         if(untilElapsed>0L) {
             long duration=preferences.getLong(KEY_LOCKOUT_DURATION,0L);
+            long startedElapsed=preferences.getLong(KEY_LOCKOUT_STARTED_ELAPSED,0L);
             int savedBoot=preferences.getInt(KEY_LOCKED_BOOT_COUNT,-1);
             int currentBoot=currentBootCount();
             long remaining=PinLockoutPolicy.remainingMillis(nowElapsed,untilElapsed,
-                    savedBoot,currentBoot,duration);
-            if(remaining>0L&&savedBoot>=0&&currentBoot>=0&&savedBoot!=currentBoot)
+                    startedElapsed,savedBoot,currentBoot,duration);
+            if(remaining>0L&&PinLockoutPolicy.rebootDetected(
+                    nowElapsed,untilElapsed,startedElapsed,savedBoot,currentBoot))
                 saveLockout(nowElapsed,remaining,currentBoot);
             else if(remaining<=0L)
                 clearLockoutState();
@@ -174,6 +190,7 @@ public final class PinSecurity {
         long safeDuration=Math.max(0L,Math.min(duration,PinLockoutPolicy.MAX_LOCKOUT_DURATION_MILLIS));
         if(safeDuration==0L){clearLockoutState();return;}
         preferences.edit().putLong(KEY_LOCKED_UNTIL_ELAPSED,nowElapsed+safeDuration)
+                .putLong(KEY_LOCKOUT_STARTED_ELAPSED,nowElapsed)
                 .putLong(KEY_LOCKOUT_DURATION,safeDuration)
                 .putInt(KEY_LOCKED_BOOT_COUNT,bootCount)
                 .remove(KEY_LOCKED_UNTIL).commit();
@@ -188,7 +205,8 @@ public final class PinSecurity {
 
     private void clearLockoutState() {
         preferences.edit().remove(KEY_LOCKED_UNTIL).remove(KEY_LOCKED_UNTIL_ELAPSED)
-                .remove(KEY_LOCKOUT_DURATION).remove(KEY_LOCKED_BOOT_COUNT).commit();
+                .remove(KEY_LOCKOUT_STARTED_ELAPSED).remove(KEY_LOCKOUT_DURATION)
+                .remove(KEY_LOCKED_BOOT_COUNT).commit();
     }
 
     private void setLockoutIssue(long remainingMillis) {
@@ -196,7 +214,7 @@ public final class PinSecurity {
         lastVerificationIssue="ניסיונות PIN שגויים רבים. נסה שוב בעוד "+seconds+" שניות.";
     }
 
-    public void clearPin() {
+    public synchronized void clearPin() {
         preferences.edit().remove(KEY_SALT).remove(KEY_HASH).remove(KEY_BACKGROUND_AT)
                 .remove(KEY_FAILED_ATTEMPTS).commit();
         clearLockoutState();

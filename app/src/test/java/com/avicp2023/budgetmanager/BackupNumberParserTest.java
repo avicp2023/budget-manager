@@ -17,6 +17,12 @@ public class BackupNumberParserTest {
                 ()->BackupNumberParser.toLongExact(12.9d));
     }
 
+    @Test public void acceptsSmallScientificNumbersAndRejectsHugeExponents() {
+        assertEquals(1000L,BackupNumberParser.toLongExact(new java.math.BigDecimal("1e3")));
+        assertThrows(IllegalArgumentException.class,
+                ()->BackupNumberParser.toLongExact(new java.math.BigDecimal("1e1000000")));
+    }
+
     @Test public void rejectsOverflowAndNonNumericValues() {
         assertThrows(IllegalArgumentException.class,()->BackupNumberParser.toLongExact("12"));
         assertThrows(IllegalArgumentException.class,

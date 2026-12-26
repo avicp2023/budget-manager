@@ -1,8 +1,5 @@
 package com.avicp2023.budgetmanager;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-
 /** Parses ambiguous transaction-search input as date, amount, or both. */
 public final class TransactionSearchQuery {
     public enum Mode { TEXT, DATE, AMOUNT, DATE_OR_AMOUNT }
@@ -14,7 +11,7 @@ public final class TransactionSearchQuery {
         this.value=value;this.mode=mode;this.exactDate=date;this.amountCents=cents;
     }
     public static TransactionSearchQuery parse(String raw) {
-        String value=raw==null?"":raw.trim();
+        String value=MoneyParser.normalizeInvisibleCharacters(raw).trim();
         boolean forceDate=value.startsWith("תאריך:");
         boolean forceAmount=value.startsWith("סכום:")||value.startsWith("₪");
         if(forceDate)value=value.substring("תאריך:".length()).trim();
@@ -31,9 +28,6 @@ public final class TransactionSearchQuery {
         return new TransactionSearchQuery(value,Mode.TEXT,null,null);
     }
     private static Long parseAmount(String input) {
-        String value=input.replace("₪","").replace(",","").replace(" ","").trim();
-        if(!value.matches("[0-9]+(\\.[0-9]{1,2})?"))return null;
-        try{return new BigDecimal(value).setScale(2,RoundingMode.HALF_UP).movePointRight(2).longValueExact();}
-        catch(Exception invalid){return null;}
+        return MoneyParser.parseCents(input);
     }
 }

@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private final List<Dialog> trackedDialogs = new ArrayList<>();
     private boolean restoreTrackedDialogsAfterUnlock = false;
     private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
+    private final Map<Long,BudgetDb.RecurringRule> recurringRuleCache = new LinkedHashMap<>();
 
     private void processRecurringInBackground() {
         if(db==null||!recurringProcessing.compareAndSet(false,true))return;
@@ -110,12 +111,17 @@ public class MainActivity extends Activity {
     }
 
     private void restoreTrackedDialogsAfterUnlock() {
-        if(!restoreTrackedDialogsAfterUnlock)return;
+        if(isFinishing()||isDestroyed()||!restoreTrackedDialogsAfterUnlock)return;
         restoreTrackedDialogsAfterUnlock=false;
         // Dialog.isShowing() may remain true after hide() on Android 8–9.
         // Calling show() restores the hidden decor view on these versions.
         for(Dialog dialog:new ArrayList<>(trackedDialogs)) {
-            dialog.show();
+            if(isFinishing()||isDestroyed())return;
+            if(dialog.getWindow()!=null) {
+                try { dialog.show(); } catch(RuntimeException invalidWindow) {
+                    trackedDialogs.remove(dialog);
+                }
+            }
         }
     }
 
@@ -130,7 +136,7 @@ public class MainActivity extends Activity {
         db = new BudgetDb(this);
         pinSecurity = new PinSecurity(this);
         activityReady = true;
-        if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(System.currentTimeMillis())) {
+        if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
             showPinLockScreen();
         } else {
             openMainApp();
@@ -141,7 +147,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         if (activityReady && pinSecurity != null && pinSecurity.isEnabled() && !locked) {
             lockOnResume = true;
-            pinSecurity.recordBackgroundedAt(System.currentTimeMillis());
+            pinSecurity.recordBackgroundedAt(android.os.SystemClock.elapsedRealtime());
         }
         super.onPause();
     }
@@ -151,7 +157,7 @@ public class MainActivity extends Activity {
         if(activityReady && db!=null)processRecurringInBackground();
         if (activityReady && lockOnResume && pinSecurity != null && pinSecurity.isEnabled()) {
             lockOnResume = false;
-            if (pinSecurity.shouldLockNow(System.currentTimeMillis())) {
+            if (pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
                 showPinLockScreen();
             } else {
                 pinSecurity.clearBackgroundedAt();
@@ -275,6 +281,7 @@ public class MainActivity extends Activity {
             boolean verified=pinSecurity.verifyPin(supplied);
             String issue=pinSecurity.getLastVerificationIssue();
             runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
                 if(verified)openMainApp();
                 else {
                     field.setEnabled(true);
@@ -317,16 +324,22 @@ public class MainActivity extends Activity {
                 try {
                     if(alreadyEnabled&&!pinSecurity.verifyPin(old)) {
                         String issue=pinSecurity.getLastVerificationIssue();
-                        runOnUiThread(()->{currentField.setError(issue==null||issue.isEmpty()?"קוד PIN נוכחי אינו תואם":issue);completion.complete(false);});
+                        runOnUiThread(()->{
+                            if(isFinishing()||isDestroyed())return;
+                            currentField.setError(issue==null||issue.isEmpty()?"קוד PIN נוכחי אינו תואם":issue);
+                            completion.complete(false);
+                        });
                         return;
                     }
                     pinSecurity.savePin(one);
                     runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
                         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,WindowManager.LayoutParams.FLAG_SECURE);
                         toast("נעילת PIN נשמרה");render();completion.complete(true);
                     });
                 } catch(Exception e) {
                     runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
                         showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור PIN")
                                 .setMessage(e.getMessage()==null?"שגיאה בשמירת קוד ה-PIN":e.getMessage())
                                 .setPositiveButton("אישור",null).create());
@@ -349,11 +362,16 @@ public class MainActivity extends Activity {
             new Thread(()->{
                 if(!pinSecurity.verifyPin(supplied)) {
                     String issue=pinSecurity.getLastVerificationIssue();
-                    runOnUiThread(()->{current.setError(issue==null||issue.isEmpty()?"קוד PIN אינו תואם":issue);completion.complete(false);});
+                    runOnUiThread(()->{
+                        if(isFinishing()||isDestroyed())return;
+                        current.setError(issue==null||issue.isEmpty()?"קוד PIN אינו תואם":issue);
+                        completion.complete(false);
+                    });
                     return;
                 }
                 pinSecurity.clearPin();pinSecurity.clearBackgroundedAt();
                 runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
                     lockOnResume=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                     toast("נעילת PIN בוטלה");render();completion.complete(true);
                 });
@@ -435,6 +453,9 @@ public class MainActivity extends Activity {
 
     private void render() {
         pageHost.removeAllViews();
+        recurringRuleCache.clear();
+        if(db!=null)for(BudgetDb.RecurringRule rule:db.recurringRules())
+            recurringRuleCache.put(rule.id,rule);
         if (categoryTransactionsOpen) renderCategoryTransactionsPage();
         else if (currentTab == 0) renderHome();
         else if (currentTab == 1) renderTransactions();
@@ -506,8 +527,10 @@ public class MainActivity extends Activity {
         b.addView(monthlyBudgetCard,params(-1,-2,0,0,0,4));
         addText(b,"מחזור התקציב מתאפס בכל יום "+budgetCycleStartDay()+" בחודש. החישוב כולל תנועות שנרשמו והוראות מחזוריות הצפויות במחזור הנוכחי.",10,Color.rgb(103,122,148),false,0,10);
         addText(b,"היתרה הכוללת כוללת תנועות מתאריך תחילת השימוש ("+DateFormats.display(db.dataStartDate())+"); התקציב החודשי מתייחס למחזור התאריכים שמופיע למעלה.",10,Color.rgb(103,122,148),false,0,2);
-        long yearlyExpense=db.sum("EXPENSE",yearStart,today.toString());
-        View yearlyBudgetCard=budgetCard("תקציב שנתי",yBudget,yearlyExpense);
+        FinanceInsights.PeriodBreakdown annualBreakdown=db.periodBreakdown(
+                "EXPENSE",yearStart,yearEnd);
+        View yearlyBudgetCard=annualBudgetCard(
+                "תקציב שנתי · "+today.getYear()+" (ינואר–דצמבר)",yBudget,annualBreakdown);
         yearlyBudgetCard.setOnClickListener(v->showAggregateDetailsForPeriod("EXPENSE",StatisticsPeriods.YEAR));
         b.addView(yearlyBudgetCard,params(-1,-2,0,0,0,15));
         renderCategoryBudgetTracking(b,today);
@@ -687,6 +710,21 @@ public class MainActivity extends Activity {
             else if(FinanceInsights.hasReachedBudgetPercent(used,category.monthlyBudget,80))
                 alerts.add(new String[]{"budget_"+cycleKey+"_category_"+category.id+"_80",categoryIconLabel(category.icon)+" "+category.name+": נוצלו "+pct+"% מהתקציב."});
         }
+        LocalDate yearStart=today.withDayOfYear(1);
+        LocalDate yearEnd=today.withDayOfYear(today.lengthOfYear());
+        String yearKey="budget_year_"+today.getYear();
+        FinanceInsights.PeriodBreakdown annual=db.periodBreakdown(
+                "EXPENSE",yearStart.toString(),yearEnd.toString());
+        addAnnualBudgetAlerts(alerts,yearKey+"_overall","התקציב הכללי",
+                settingLong("yearly_budget"),annual.recordedThroughToday,annual.total);
+        for(BudgetDb.Category category:db.categories("EXPENSE")) {
+            if(category.yearlyBudget<=0)continue;
+            FinanceInsights.PeriodBreakdown categoryAnnual=db.categoryPeriodBreakdown(
+                    category.id,"EXPENSE",yearStart.toString(),yearEnd.toString());
+            addAnnualBudgetAlerts(alerts,yearKey+"_category_"+category.id,
+                    categoryIconLabel(category.icon)+" "+category.name,
+                    category.yearlyBudget,categoryAnnual.recordedThroughToday,categoryAnnual.total);
+        }
         boolean hasUnread=false;
         for(String[] alert:alerts)if(!isAlertRead(alert[0])){hasUnread=true;break;}
         if(!hasUnread)return;
@@ -802,14 +840,14 @@ public class MainActivity extends Activity {
         List<BudgetDb.Category> categories=db.categories("EXPENSE");
         boolean hasBudgets=false;
         for(BudgetDb.Category category:categories) {
-            if(category.weeklyBudget>0||category.monthlyBudget>0){hasBudgets=true;break;}
+            if(category.weeklyBudget>0||category.monthlyBudget>0||category.yearlyBudget>0){hasBudgets=true;break;}
         }
 
         addText(parent,"מעקב תקציבי קטגוריות",16,Color.rgb(18,45,86),true,0,8);
-        addText(parent,"כאן רואים כמה נרשם בכל קטגוריה, אילו חיובים מחזוריים עוד צפויים, והאם התקציב השבועי או החודשי עלול להיחרג.",
+        addText(parent,"כאן רואים ניצול בפועל ותחזית לפי תקציב שבועי, מחזור חודשי או שנה קלנדרית.",
                 10,Color.rgb(103,122,148),false,0,7);
         if(!hasBudgets) {
-            parent.addView(emptyMessage("עדיין לא הוגדרו תקציבים לקטגוריות. היכנס להגדרות ← קטגוריות, בחר קטגוריה והגדר לה תקציב שבועי או חודשי."));
+            parent.addView(emptyMessage("עדיין לא הוגדרו תקציבים לקטגוריות. היכנס להגדרות ← קטגוריות והגדר תקציב שבועי, חודשי או שנתי."));
             return;
         }
 
@@ -819,7 +857,7 @@ public class MainActivity extends Activity {
         LocalDate cycleStart=month[0],cycleEnd=month[1];
 
         for(BudgetDb.Category category:categories) {
-            if(category.weeklyBudget<=0&&category.monthlyBudget<=0)continue;
+            if(category.weeklyBudget<=0&&category.monthlyBudget<=0&&category.yearlyBudget<=0)continue;
             LinearLayout categoryCard=card();
             categoryCard.addView(text(categoryIconLabel(category.icon)+" "+category.name,
                     14,Color.rgb(20,48,91),true));
@@ -833,8 +871,53 @@ public class MainActivity extends Activity {
                 addCategoryBudgetMeter(categoryCard,category,label,category.monthlyBudget,
                         cycleStart,cycleEnd,StatisticsPeriods.MONTH);
             }
+            if(category.yearlyBudget>0) {
+                LocalDate yearStart=today.withDayOfYear(1);
+                LocalDate yearEnd=today.withDayOfYear(today.lengthOfYear());
+                addAnnualCategoryBudgetMeter(categoryCard,category,category.yearlyBudget,
+                        yearStart,yearEnd);
+            }
             parent.addView(categoryCard,params(-1,-2,0,0,0,7));
         }
+    }
+
+    private void addAnnualCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,
+                                               long budget,LocalDate start,LocalDate end) {
+        FinanceInsights.PeriodBreakdown breakdown=db.categoryPeriodBreakdown(
+                category.id,"EXPENSE",start.toString(),end.toString());
+        long actual=breakdown.recordedThroughToday;
+        long projected=breakdown.total;
+        int pct=FinanceInsights.budgetUsagePercent(projected,budget);
+        LinearLayout meter=new LinearLayout(this);
+        meter.setOrientation(LinearLayout.VERTICAL);
+        meter.setPadding(dp(9),dp(8),dp(9),dp(8));
+        meter.setBackground(rounded(Color.rgb(246,249,253),12));
+        LinearLayout heading=row();
+        heading.addView(text("תקציב שנתי · "+start.getYear(),11,Color.rgb(45,92,158),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(text("תקציב: "+money(budget),11,Color.rgb(20,48,91),true));
+        meter.addView(heading);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);bar.setProgress(Math.min(100,pct));
+        int status=pct>=100?Color.rgb(177,91,103):
+                pct>=80?Color.rgb(202,137,45):Color.rgb(53,130,111);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(status));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
+        meter.addView(bar,params(-1,7,0,6,0,5));
+        meter.addView(text("נוצל בפועל: "+money(actual)+" · תחזית שנתית: "+money(projected),
+                10,Color.rgb(103,122,148),false));
+        meter.addView(text("בתוך התחזית: "+money(breakdown.enteredForFutureDates)+
+                " תנועות עתידיות שכבר הוזנו ו־"+money(breakdown.unpostedRecurring)+
+                " הוראות מחזוריות שטרם נרשמו.",
+                10,Color.rgb(103,122,148),false));
+        String message=actual>budget?"חריגה בפועל של "+money(actual-budget):
+                projected>budget?"צפויה חריגה של "+money(projected-budget):
+                "נותרו לפי התחזית "+money(budget-projected);
+        meter.addView(text(pct+"% · "+message,10,status,true),params(-1,-2,0,4,0,0));
+        meter.setOnClickListener(v->showCategoryDetailsForPeriod(
+                new BudgetDb.CategoryTotal(category.id,category.name,category.icon,actual),
+                "EXPENSE",StatisticsPeriods.YEAR));
+        parent.addView(meter,params(-1,-2,0,7,0,0));
     }
 
     private void addCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,String periodLabel,
@@ -881,6 +964,70 @@ public class MainActivity extends Activity {
                 new BudgetDb.CategoryTotal(category.id,category.name,category.icon,recorded),
                 "EXPENSE",statisticsPeriod));
         parent.addView(meter,params(-1,-2,0,7,0,0));
+    }
+
+    private View annualBudgetCard(String label,long budget,
+                                  FinanceInsights.PeriodBreakdown breakdown) {
+        LinearLayout c=card();
+        c.addView(text(label,14,Color.rgb(18,45,86),true));
+        if(budget<=0) {
+            c.addView(text("לא הוגדר תקציב שנתי. ניתן להגדיר אותו במסך ההגדרות.",
+                    11,Color.rgb(103,122,148),false));
+        }
+        addAnnualBudgetUsageLine(c,"נוצל בפועל עד היום",
+                breakdown.recordedThroughToday,budget);
+        addAnnualBudgetUsageLine(c,"תחזית עד סוף השנה",
+                breakdown.total,budget);
+        c.addView(text("התחזית כוללת "+money(breakdown.enteredForFutureDates)+
+                " בתנועות עתידיות שכבר הוזנו ו־"+money(breakdown.unpostedRecurring)+
+                " בהוראות מחזוריות שטרם נרשמו. אלה אינם נחשבים להוצאות שבוצעו.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,6,0,0));
+        return c;
+    }
+
+    private void addAnnualBudgetUsageLine(LinearLayout parent,String label,long used,long budget) {
+        LinearLayout line=row();
+        line.addView(text(label,11,Color.rgb(45,92,158),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        String amount=money(used)+(budget>0?" מתוך "+money(budget):"");
+        line.addView(text(amount,11,Color.rgb(20,48,91),true));
+        parent.addView(line,params(-1,-2,0,8,0,2));
+        if(budget<=0)return;
+        int pct=FinanceInsights.budgetUsagePercent(used,budget);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);bar.setProgress(Math.min(100,pct));
+        int status=pct>=100?Color.rgb(177,91,103):
+                pct>=80?Color.rgb(202,137,45):Color.rgb(53,130,111);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(status));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
+        parent.addView(bar,params(-1,7,0,3,0,2));
+        String statusText=used>budget?"חריגה של "+money(used-budget):
+                "נותרו "+money(budget-used);
+        parent.addView(text(pct+"% · "+statusText,10,status,true));
+    }
+
+    private void addAnnualBudgetAlerts(List<String[]> alerts,String key,String label,
+                                       long budget,long actual,long projected) {
+        if(budget<=0)return;
+        int actualPct=FinanceInsights.budgetUsagePercent(actual,budget);
+        if(actual>budget)
+            alerts.add(new String[]{key+"_actual_over",label+": חריגה בפועל מהתקציב השנתי של "+
+                    money(actual-budget)+" ("+actualPct+"%)."});
+        else if(actual==budget)
+            alerts.add(new String[]{key+"_actual_at",label+": התקציב השנתי נוצל בפועל במלואו."});
+        else if(FinanceInsights.hasReachedBudgetPercent(actual,budget,80))
+            alerts.add(new String[]{key+"_actual_80",label+": נוצלו בפועל "+actualPct+
+                    "% מהתקציב השנתי."});
+
+        int projectedPct=FinanceInsights.budgetUsagePercent(projected,budget);
+        if(projected>budget)
+            alerts.add(new String[]{key+"_forecast_over",label+": צפויה חריגה שנתית של "+
+                    money(projected-budget)+" לפי התנועות העתידיות וההוראות המחזוריות."});
+        else if(projected>=budget&&actual<budget)
+            alerts.add(new String[]{key+"_forecast_at",label+": התחזית מצביעה על ניצול מלא של התקציב השנתי."});
+        else if(FinanceInsights.hasReachedBudgetPercent(projected,budget,80)&&actual<budget)
+            alerts.add(new String[]{key+"_forecast_80",label+": צפוי ניצול של "+projectedPct+
+                    "% מהתקציב השנתי."});
     }
 
     private View budgetCard(String label,long budget,long used) {
@@ -956,9 +1103,16 @@ public class MainActivity extends Activity {
             for(BudgetDb.TransactionRecord t:items)
                 list.addView(transactionCard(t),params(-1,-2,0,0,0,8));
         };
+        android.os.Handler searchHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable debouncedRefresh=()->{
+            if(search.isAttachedToWindow())refresh.run();
+        };
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){refresh.run();}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                searchHandler.removeCallbacks(debouncedRefresh);
+                searchHandler.postDelayed(debouncedRefresh,250L);
+            }
             public void afterTextChanged(android.text.Editable e){}
         });
         android.widget.AdapterView.OnItemSelectedListener refreshListener=
@@ -1003,7 +1157,7 @@ public class MainActivity extends Activity {
         String paymentName=(t.payment==null||t.payment.trim().isEmpty())?"לא צוין":t.payment;
         details.addView(text(paymentSymbol(paymentName)+" "+paymentName,10,Color.rgb(105,120,143),false));
         if(t.recurringId>0){
-            BudgetDb.RecurringRule rule=db.recurringRule(t.recurringId);
+            BudgetDb.RecurringRule rule=recurringRuleCache.get(t.recurringId);
             String end=rule==null?"לא זמין":displayEndDate(rule.endDate);
             details.addView(text("↻ מחזורי · מסתיים: "+end,10,Color.rgb(37,99,235),true));
         }
@@ -1075,8 +1229,8 @@ public class MainActivity extends Activity {
                 if(preferredCategory.equals(cats.get(i).name)){cat.setSelection(i);break;}
             }
         }
-        Spinner payment=spinner(paymentOptions);
-        if(existing==null) payment.setSelection("EXPENSE".equals(type)?1:0);
+        Spinner payment=paymentSpinner(existing==null?null:existing.payment,
+                "EXPENSE".equals(type)?1:0);
         form.addView(fieldLabel("סכום"));form.addView(amount);
         form.addView(fieldLabel("קטגוריה"));form.addView(cat);
         form.addView(fieldLabel("תיאור"));form.addView(note);
@@ -1118,7 +1272,7 @@ public class MainActivity extends Activity {
             note.setText(existing.note==null?"":existing.note);
             date.setText(DateFormats.display(existing.date));
             for(int i=0;i<cats.size();i++)if(cats.get(i).id==existing.categoryId){cat.setSelection(i);break;}
-            for(int i=0;i<paymentOptions.length;i++)if(paymentOptions[i].equals(existing.payment)){payment.setSelection(i);break;}
+
         }
         CheckBox recurringToggle=recurringCheck;
         Spinner frequencyChoice=repeatFrequency;
@@ -1133,7 +1287,7 @@ public class MainActivity extends Activity {
             BudgetDb.Category selected=(BudgetDb.Category)cat.getSelectedItem();
             if(selected==null){toast("בחר קטגוריה");return false;}
             String description=note.getText().toString().trim();
-            String pay=String.valueOf(payment.getSelectedItem());
+            String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
@@ -1339,8 +1493,17 @@ public class MainActivity extends Activity {
         TextView save=(TextView)actionButton(saveLabel,Color.rgb(31,103,210),()->{
             TextView button=ref[0];if(button==null||!button.isEnabled())return;
             button.setEnabled(false);button.setText("בודק...");
+            dialog.setCancelable(false);
+            cancel.setEnabled(false);
             saveAction.save(success->runOnUiThread(()->{
-                if(success)dialog.dismiss();else{button.setEnabled(true);button.setText(saveLabel);}
+                if(isFinishing()||isDestroyed()||!dialog.isShowing())return;
+                if(success)dialog.dismiss();
+                else {
+                    dialog.setCancelable(true);
+                    cancel.setEnabled(true);
+                    button.setEnabled(true);
+                    button.setText(saveLabel);
+                }
             }));
         });
         ref[0]=save;
@@ -1365,7 +1528,8 @@ public class MainActivity extends Activity {
             scroll.post(()->scrollFocusedField(scroll,newFocus));
         });
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            View focused=getCurrentFocus();
+            Window dialogWindow=dialog.getWindow();
+            View focused=dialogWindow==null?null:dialogWindow.getCurrentFocus();
             if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
         });
     }
@@ -1427,7 +1591,8 @@ public class MainActivity extends Activity {
             scroll.post(()->scrollFocusedField(scroll,newFocus));
         });
         scroll.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-            View focused=getCurrentFocus();
+            Window dialogWindow=dialog.getWindow();
+            View focused=dialogWindow==null?null:dialogWindow.getCurrentFocus();
             if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
         });
     }
@@ -2038,7 +2203,8 @@ public class MainActivity extends Activity {
                                     }
                                 }).create());
                     },current.getYear(),current.getMonthValue()-1,current.getDayOfMonth());
-                    picker.getDatePicker().setMaxDate(System.currentTimeMillis());picker.show();
+                    picker.getDatePicker().setMaxDate(System.currentTimeMillis());
+                    trackDialog(picker);picker.show();
                 }).create());
     }
 
@@ -2461,8 +2627,7 @@ public class MainActivity extends Activity {
         EditText amount=edit("סכום בשקלים",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         Spinner cat=spinner(cats.toArray(new BudgetDb.Category[0]));
         EditText note=edit("תיאור",InputType.TYPE_CLASS_TEXT);
-        Spinner payment=spinner(paymentOptions);
-        if(existing==null)payment.setSelection(3);
+        Spinner payment=paymentSpinner(existing==null?null:existing.payment,3);
         Spinner freq=spinner(frequencyLabels);
         EditText next=edit("תאריך החיוב הבא DD/MM/YY או DD/MM",InputType.TYPE_CLASS_TEXT);
         next.setText(DateFormats.display(LocalDate.now().toString()));next.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -2476,7 +2641,7 @@ public class MainActivity extends Activity {
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
-            for(int i=0;i<paymentOptions.length;i++)if(paymentOptions[i].equals(existing.payment)){payment.setSelection(i);break;}
+
             next.setText(DateFormats.display(existing.nextDue));
             for(int i=0;i<cats.size();i++)if(cats.get(i).id==existing.categoryId){cat.setSelection(i);break;}
             for(int i=0;i<frequencyCodes.length;i++)if(frequencyCodes[i].equals(existing.frequency)){freq.setSelection(i);break;}
@@ -2504,7 +2669,7 @@ public class MainActivity extends Activity {
             if(selected==null){toast("בחר קטגוריה");return false;}
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
             String description=note.getText().toString().trim();
-            String paymentMethod=String.valueOf(payment.getSelectedItem());
+            String paymentMethod=selectedPayment(payment,existing==null?null:existing.payment);
             String endMode=recurringEndMode(endControls);
             int durationMonths=recurringDurationMonths(endControls);
             if(existing==null)db.addRecurring(type,value,selected,description,paymentMethod,
@@ -2593,6 +2758,13 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+        if(pinSecurity!=null&&pinSecurity.isEnabled()&&lockOnResume&&
+                pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
+            lockOnResume=false;
+            showPinLockScreen();
+            toast("האפליקציה ננעלה. פתח את הנעילה ובחר שוב את הקובץ כדי להשלים את הפעולה.");
+            return;
+        }
         Uri uri=data.getData();
         try {
             if(requestCode==REQ_CATEGORY_ICON) {
@@ -2670,6 +2842,35 @@ public class MainActivity extends Activity {
     }
     private Spinner spinner(String[] values){Spinner s=new Spinner(this);ArrayAdapter<String>a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
     private Spinner spinner(Object[] values){Spinner s=new Spinner(this);ArrayAdapter<Object>a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
+
+    private Spinner paymentSpinner(String savedPayment,int defaultSelection) {
+        List<String> options=new ArrayList<>();
+        for(String option:paymentOptions)options.add(option);
+        String marker="לא צוין (ערך קודם נשמר)";
+        if(savedPayment!=null&&savedPayment.trim().isEmpty()) {
+            options.add(marker);
+        } else if(savedPayment!=null&&!options.contains(savedPayment)) {
+            // Preserve older/custom payment labels instead of silently replacing them.
+            options.add(savedPayment);
+        }
+        Spinner result=spinner(options.toArray(new String[0]));
+        if(savedPayment==null) {
+            result.setSelection(Math.max(0,Math.min(defaultSelection,options.size()-1)));
+        } else if(savedPayment.trim().isEmpty()) {
+            result.setSelection(options.size()-1);
+        } else {
+            result.setSelection(options.indexOf(savedPayment));
+        }
+        return result;
+    }
+
+    private String selectedPayment(Spinner spinner,String savedPayment) {
+        Object selected=spinner.getSelectedItem();
+        if(selected==null)return savedPayment;
+        String value=String.valueOf(selected);
+        if("לא צוין (ערך קודם נשמר)".equals(value))return savedPayment;
+        return value;
+    }
     private View actionButton(String label,int color,Runnable action){
         TextView v=text(label,13,Color.WHITE,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(42));v.setPadding(dp(14),dp(7),dp(14),dp(7));v.setBackground(rounded(color,13));v.setElevation(dp(1));v.setOnClickListener(w->action.run());return v;
     }
