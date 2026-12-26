@@ -463,26 +463,23 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public List<TransactionRecord> unusualExpenses(String lookbackStart,int limit) {
         lookbackStart=clampToDataStart(lookbackStart);
+        if(limit<=0)return new ArrayList<>();
         List<TransactionRecord> out=new ArrayList<>();
-        String sql="SELECT * FROM transactions WHERE type='EXPENSE' AND recurring_id=0 AND date>=? " +
-                "ORDER BY date DESC,_id DESC LIMIT 60";
-        try(Cursor c=getReadableDatabase().rawQuery(sql,new String[]{lookbackStart})){
-            while(c.moveToNext()){
-                TransactionRecord tx=readTransaction(c);
-                long count=0;
-                double average=0;
-                String historySql="SELECT COUNT(*),COALESCE(AVG(amount),0) FROM transactions " +
-                        "WHERE type='EXPENSE' AND recurring_id=0 AND category_id=? AND date>=? AND date<? AND _id<>?";
-                try(Cursor history=getReadableDatabase().rawQuery(historySql,new String[]{
-                        String.valueOf(tx.categoryId),lookbackStart,tx.date,String.valueOf(tx.id)})){
-                    if(history.moveToFirst()){count=history.getLong(0);average=history.getDouble(1);}
-                }
-                long threshold=count>=2?Math.max(25000L,(long)(average*2.5)):100000L;
-                if(tx.amount>=threshold){
-                    out.add(tx);
-                    if(out.size()>=limit)break;
-                }
-            }
+        String sql="WITH candidates AS ("+
+                "SELECT * FROM transactions WHERE type='EXPENSE' AND recurring_id=0 AND date>=? "+
+                "ORDER BY date DESC,_id DESC LIMIT 60), "+
+                "history AS ("+
+                "SELECT c._id,COUNT(h._id) AS history_count,COALESCE(AVG(h.amount),0) AS history_average "+
+                "FROM candidates c LEFT JOIN transactions h ON h.type='EXPENSE' AND h.recurring_id=0 "+
+                "AND h.category_id=c.category_id AND h.date>=? AND h.date<c.date AND h._id<>c._id "+
+                "GROUP BY c._id) "+
+                "SELECT c.* FROM candidates c JOIN history h ON h._id=c._id "+
+                "WHERE c.amount>=CASE WHEN h.history_count>=2 "+
+                "THEN MAX(25000,CAST(h.history_average*2.5 AS INTEGER)) ELSE 100000 END "+
+                "ORDER BY c.date DESC,c._id DESC LIMIT ?";
+        try(Cursor c=getReadableDatabase().rawQuery(sql,new String[]{
+                lookbackStart,lookbackStart,String.valueOf(limit)})) {
+            while(c.moveToNext())out.add(readTransaction(c));
         }
         return out;
     }
