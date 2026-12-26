@@ -164,6 +164,35 @@ public class BudgetDbInvariantTest {
     }
 
 
+    @Test public void jsonBackupRoundTripsTransactionsWithNullCategoryId() throws Exception {
+        ContentValues values=new ContentValues();
+        values.put("type","EXPENSE");
+        values.put("amount",12345);
+        values.putNull("category_id");
+        values.put("category_name","קטגוריה היסטורית");
+        values.put("category_icon","📦");
+        values.put("note","בלי שיוך לקטגוריה");
+        values.put("date",LocalDate.now().toString());
+        values.put("payment","כרטיס אשראי");
+        values.put("recurring_id",0);
+        db.getWritableDatabase().insertOrThrow("transactions",null,values);
+        String backup=db.exportJson();
+
+        db.close();
+        context.deleteDatabase("budget_manager.db");
+        db=new BudgetDb(context);
+        db.getWritableDatabase();
+        db.importJson(backup);
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT category_id,category_name FROM transactions WHERE note=?",
+                new String[]{"בלי שיוך לקטגוריה"})) {
+            assertTrue(c.moveToFirst());
+            assertTrue(c.isNull(0));
+            assertEquals("קטגוריה היסטורית",c.getString(1));
+        }
+    }
+
     @Test public void annualBreakdownSeparatesActualFutureAndUnpostedRecurring() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate today=LocalDate.now();
