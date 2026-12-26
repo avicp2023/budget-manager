@@ -1246,19 +1246,19 @@ public class BudgetDb extends SQLiteOpenHelper {
         try {
         JSONObject root = new JSONObject(); root.put("format", "budget-manager-backup-v1");
         JSONArray cats = new JSONArray();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM categories", null)) {
+        try (Cursor c = database.rawQuery("SELECT * FROM categories", null)) {
             while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("name", c.getString(1)); o.put("icon", c.getString(2)); o.put("type", c.getString(3)); o.put("monthly_budget", c.getLong(4)); o.put("yearly_budget", c.getLong(5)); o.put("weekly_budget", c.getLong(6)); cats.put(o); }
         }
         JSONArray txs = new JSONArray();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM transactions", null)) {
+        try (Cursor c = database.rawQuery("SELECT * FROM transactions", null)) {
             while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", c.getString(5)); o.put("note", c.getString(6)); o.put("date", c.getString(7)); o.put("payment", c.getString(8)); o.put("recurring_id", c.getLong(9)); o.put("recurring_due", c.isNull(10) ? JSONObject.NULL : c.getString(10)); txs.put(o); }
         }
         JSONArray rules = new JSONArray();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM recurring", null)) {
+        try (Cursor c = database.rawQuery("SELECT * FROM recurring", null)) {
             while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", c.getString(5)); o.put("note", c.getString(6)); o.put("frequency", c.getString(7)); o.put("next_due", c.getString(8)); o.put("end_date", c.isNull(9) ? JSONObject.NULL : c.getString(9)); o.put("active", c.getInt(10)); o.put("anchor_date",c.getString(c.getColumnIndexOrThrow("anchor_date"))); o.put("start_date",c.getString(c.getColumnIndexOrThrow("start_date"))); o.put("end_mode",c.getString(c.getColumnIndexOrThrow("end_mode"))); o.put("duration_months",c.getInt(c.getColumnIndexOrThrow("duration_months"))); o.put("payment",c.getString(c.getColumnIndexOrThrow("payment"))); rules.put(o); }
         }
         JSONObject settings = new JSONObject();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT key,value FROM settings", null)) { while (c.moveToNext()) settings.put(c.getString(0), c.getString(1)); }
+        try (Cursor c = database.rawQuery("SELECT key,value FROM settings", null)) { while (c.moveToNext()) settings.put(c.getString(0), c.getString(1)); }
         root.put("categories", cats); root.put("transactions", txs); root.put("recurring", rules); root.put("settings", settings);
         String json=root.toString(2);
         database.setTransactionSuccessful();
@@ -1296,7 +1296,10 @@ public class BudgetDb extends SQLiteOpenHelper {
                 JSONObject o=txs.getJSONObject(i);
                 ContentValues v=new ContentValues();
                 v.put("_id",backupLong(o,"id"));v.put("type",o.getString("type"));
-                v.put("amount",backupLong(o,"amount"));v.put("category_id",backupLong(o,"category_id"));
+                v.put("amount",backupLong(o,"amount"));
+                long transactionCategoryId=backupNonNegative(o,"category_id");
+                if(transactionCategoryId<=0)v.putNull("category_id");
+                else v.put("category_id",transactionCategoryId);
                 v.put("category_name",o.getString("category_name"));v.put("category_icon",o.getString("category_icon"));
                 v.put("note",o.optString("note",""));v.put("date",o.getString("date"));
                 String payment=o.optString("payment","");
@@ -1321,7 +1324,10 @@ public class BudgetDb extends SQLiteOpenHelper {
                 int months=(int)backupNonNegative(o,"duration_months");
                 String safeMode=normalizeEndMode(mode,end,months);
                 v.put("_id",backupLong(o,"id"));v.put("type",o.getString("type"));
-                v.put("amount",backupLong(o,"amount"));v.put("category_id",backupLong(o,"category_id"));
+                v.put("amount",backupLong(o,"amount"));
+                long recurringCategoryId=backupNonNegative(o,"category_id");
+                if(recurringCategoryId<=0)v.putNull("category_id");
+                else v.put("category_id",recurringCategoryId);
                 v.put("category_name",o.getString("category_name"));v.put("category_icon",o.getString("category_icon"));
                 v.put("note",o.optString("note",""));v.put("frequency",o.getString("frequency"));
                 v.put("next_due",next);v.put("anchor_date",anchor);v.put("start_date",originalStart);
@@ -1387,7 +1393,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             backupType(backupText(o,"type"));
             long amount=backupLong(o,"amount");
             if(amount<0)throw new Exception("סכום תנועה לא יכול להיות שלילי");
-            if(backupLong(o,"category_id")<=0)throw new Exception("לתנועה חסר מזהה קטגוריה תקין");
+            if(backupNonNegative(o,"category_id")<0)throw new Exception("מזהה קטגוריה בתנועה אינו תקין");
             backupText(o,"category_name");backupText(o,"category_icon");
             backupOptionalText(o,"note");backupOptionalText(o,"payment");
             backupDate(backupText(o,"date"),"תאריך תנועה");
@@ -1408,7 +1414,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 backupType(backupText(o,"type"));
                 long amount=backupLong(o,"amount");
                 if(amount<0)throw new Exception("סכום הוראה מחזורית לא יכול להיות שלילי");
-                if(backupLong(o,"category_id")<=0)throw new Exception("להוראה מחזורית חסר מזהה קטגוריה תקין");
+                if(backupNonNegative(o,"category_id")<0)throw new Exception("מזהה קטגוריה בהוראה אינו תקין");
                 backupText(o,"category_name");backupText(o,"category_icon");backupOptionalText(o,"note");
                 backupOptionalText(o,"payment");
                 String frequency=backupText(o,"frequency");
