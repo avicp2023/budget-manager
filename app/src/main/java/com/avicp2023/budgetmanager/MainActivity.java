@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
         db = new BudgetDb(this);
         pinSecurity = new PinSecurity(this);
         activityReady = true;
-        if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(System.currentTimeMillis())) {
+        if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
             showPinLockScreen();
         } else {
             openMainApp();
@@ -141,7 +141,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         if (activityReady && pinSecurity != null && pinSecurity.isEnabled() && !locked) {
             lockOnResume = true;
-            pinSecurity.recordBackgroundedAt(System.currentTimeMillis());
+            pinSecurity.recordBackgroundedAt(android.os.SystemClock.elapsedRealtime());
         }
         super.onPause();
     }
