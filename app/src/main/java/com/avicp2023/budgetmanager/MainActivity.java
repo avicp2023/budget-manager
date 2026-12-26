@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private final List<Dialog> trackedDialogs = new ArrayList<>();
     private boolean restoreTrackedDialogsAfterUnlock = false;
     private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
+    private final Map<Long,BudgetDb.RecurringRule> recurringRuleCache = new LinkedHashMap<>();
 
     private void processRecurringInBackground() {
         if(db==null||!recurringProcessing.compareAndSet(false,true))return;
@@ -452,6 +453,9 @@ public class MainActivity extends Activity {
 
     private void render() {
         pageHost.removeAllViews();
+        recurringRuleCache.clear();
+        if(db!=null)for(BudgetDb.RecurringRule rule:db.recurringRules())
+            recurringRuleCache.put(rule.id,rule);
         if (categoryTransactionsOpen) renderCategoryTransactionsPage();
         else if (currentTab == 0) renderHome();
         else if (currentTab == 1) renderTransactions();
@@ -1099,9 +1103,16 @@ public class MainActivity extends Activity {
             for(BudgetDb.TransactionRecord t:items)
                 list.addView(transactionCard(t),params(-1,-2,0,0,0,8));
         };
+        android.os.Handler searchHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable debouncedRefresh=()->{
+            if(search.isAttachedToWindow())refresh.run();
+        };
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){refresh.run();}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                searchHandler.removeCallbacks(debouncedRefresh);
+                searchHandler.postDelayed(debouncedRefresh,250L);
+            }
             public void afterTextChanged(android.text.Editable e){}
         });
         android.widget.AdapterView.OnItemSelectedListener refreshListener=
@@ -1146,7 +1157,7 @@ public class MainActivity extends Activity {
         String paymentName=(t.payment==null||t.payment.trim().isEmpty())?"לא צוין":t.payment;
         details.addView(text(paymentSymbol(paymentName)+" "+paymentName,10,Color.rgb(105,120,143),false));
         if(t.recurringId>0){
-            BudgetDb.RecurringRule rule=db.recurringRule(t.recurringId);
+            BudgetDb.RecurringRule rule=recurringRuleCache.get(t.recurringId);
             String end=rule==null?"לא זמין":displayEndDate(rule.endDate);
             details.addView(text("↻ מחזורי · מסתיים: "+end,10,Color.rgb(37,99,235),true));
         }
