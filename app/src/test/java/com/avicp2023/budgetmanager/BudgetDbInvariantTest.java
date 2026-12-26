@@ -185,8 +185,6 @@ public class BudgetDbInvariantTest {
                 today.minusDays(10).toString(),"כרטיס אשראי");
         db.addTransaction("EXPENSE",10000,category,"ישן 2",
                 today.minusDays(9).toString(),"כרטיס אשראי");
-        db.addTransaction("EXPENSE",20000,category,"רגיל",
-                today.minusDays(2).toString(),"כרטיס אשראי");
         db.addTransaction("EXPENSE",26000,category,"חריג",
                 today.minusDays(1).toString(),"כרטיס אשראי");
 
