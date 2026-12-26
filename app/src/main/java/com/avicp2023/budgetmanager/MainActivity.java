@@ -2800,20 +2800,19 @@ public class MainActivity extends Activity {
         List<String> options=new ArrayList<>();
         for(String option:paymentOptions)options.add(option);
         String marker="לא צוין (ערך קודם נשמר)";
-        if(savedPayment==null||savedPayment.trim().isEmpty()) {
+        if(savedPayment!=null&&savedPayment.trim().isEmpty()) {
             options.add(marker);
-        } else if(!options.contains(savedPayment)) {
+        } else if(savedPayment!=null&&!options.contains(savedPayment)) {
             // Preserve older/custom payment labels instead of silently replacing them.
             options.add(savedPayment);
         }
         Spinner result=spinner(options.toArray(new String[0]));
-        if(savedPayment==null||savedPayment.trim().isEmpty())result.setSelection(options.size()-1);
-        else result.setSelection(options.indexOf(savedPayment));
-        if(savedPayment==null||savedPayment.trim().isEmpty()) {
-            // New transactions still use the regular default, not the legacy placeholder.
-            if(savedPayment==null&&options.size()==paymentOptions.length) {
-                result.setSelection(Math.max(0,Math.min(defaultSelection,options.size()-1)));
-            }
+        if(savedPayment==null) {
+            result.setSelection(Math.max(0,Math.min(defaultSelection,options.size()-1)));
+        } else if(savedPayment.trim().isEmpty()) {
+            result.setSelection(options.size()-1);
+        } else {
+            result.setSelection(options.indexOf(savedPayment));
         }
         return result;
     }
