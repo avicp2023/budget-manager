@@ -1528,7 +1528,8 @@ public class MainActivity extends Activity {
             scroll.post(()->scrollFocusedField(scroll,newFocus));
         });
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            View focused=dialog.getCurrentFocus();
+            Window dialogWindow=dialog.getWindow();
+            View focused=dialogWindow==null?null:dialogWindow.getCurrentFocus();
             if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
         });
     }
@@ -1590,7 +1591,8 @@ public class MainActivity extends Activity {
             scroll.post(()->scrollFocusedField(scroll,newFocus));
         });
         scroll.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-            View focused=dialog.getCurrentFocus();
+            Window dialogWindow=dialog.getWindow();
+            View focused=dialogWindow==null?null:dialogWindow.getCurrentFocus();
             if(focused!=null&&isDescendantOf(focused,form))scroll.post(()->scrollFocusedField(scroll,focused));
         });
     }
