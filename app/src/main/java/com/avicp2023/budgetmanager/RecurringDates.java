@@ -32,6 +32,23 @@ public final class RecurringDates {
         }
     }
 
+    /**
+     * Budget-cycle clamping can deliberately move a monthly occurrence to the
+     * first day of the next cycle. That shifted date is not a user-edited anchor.
+     */
+    public static LocalDate alignAnchorToCurrentDue(LocalDate current,String frequency,
+                                                     LocalDate anchor,int budgetCycleStartDay) {
+        if(current==null)throw new IllegalArgumentException("current date is required");
+        if(anchor==null)return current;
+        if(isMonthly(frequency)) {
+            int startDay=validBudgetCycleStartDay(budgetCycleStartDay);
+            if(current.equals(BudgetCycle.startFor(current,startDay)) &&
+                    anchor.getDayOfMonth()<startDay)
+                return anchor;
+        }
+        return alignAnchorToCurrentDue(current,frequency,anchor);
+    }
+
     /** Calendar range occupied by a recurring charge slot, including its prior interval. */
     public static LocalDate recurringPeriodStart(LocalDate due,String frequency) {
         if(due==null)throw new IllegalArgumentException("due date is required");
@@ -90,7 +107,7 @@ public final class RecurringDates {
         if(current==null)throw new IllegalArgumentException("current date is required");
         if(!isMonthly(frequency))return next(current,frequency,anchor);
         int startDay=validBudgetCycleStartDay(budgetCycleStartDay);
-        LocalDate aligned=alignAnchorToCurrentDue(current,frequency,anchor);
+        LocalDate aligned=alignAnchorToCurrentDue(current,frequency,anchor,startDay);
         LocalDate normal=next(current,frequency,aligned);
         LocalDate cycleStart=BudgetCycle.startFor(current,startDay);
         if(current.equals(cycleStart)&&aligned.getDayOfMonth()<startDay)
@@ -230,7 +247,8 @@ public final class RecurringDates {
 
     public static String recurringDueAfterEdit(String previousDue,String transactionDate,
                                                 boolean occurrenceDateChanged) {
-        if(occurrenceDateChanged)return transactionDate;
+        // The recurring slot belongs to the schedule. Moving the payment's actual
+        // date must not move a BIMONTHLY/YEARLY slot into a neighbouring period.
         return previousDue;
     }
 
