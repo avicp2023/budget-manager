@@ -369,6 +369,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
+    private static String escapeLikeLiteral(String value) {
+        return value.replace("\\","\\\\").replace("%","\\%").replace("_","\\_");
+    }
+
     public List<TransactionRecord> transactions(String query,String filter) {
         return transactions(query,filter,null,null);
     }
@@ -382,24 +386,24 @@ public class BudgetDb extends SQLiteOpenHelper {
         if (query != null && !query.trim().isEmpty()) {
             TransactionSearchQuery parsed=TransactionSearchQuery.parse(query);
             String value=parsed.value;
-            String q="%"+value+"%";
+            String q="%"+escapeLikeLiteral(value)+"%";
             switch(parsed.mode) {
                 case DATE_OR_AMOUNT:
-                    sql.append(" AND (date=? OR amount=? OR note LIKE ? OR category_name LIKE ?)");
+                    sql.append(" AND (date=? OR amount=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
                     args.add(parsed.exactDate);args.add(String.valueOf(parsed.amountCents));
-                    args.add(q);args.add(q);
+                    args.add(q);args.add(q);args.add(q);
                     break;
                 case DATE:
-                    sql.append(" AND (date=? OR note LIKE ? OR category_name LIKE ?)");
-                    args.add(parsed.exactDate);args.add(q);args.add(q);
+                    sql.append(" AND (date=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
+                    args.add(parsed.exactDate);args.add(q);args.add(q);args.add(q);
                     break;
                 case AMOUNT:
-                    sql.append(" AND (amount=? OR note LIKE ? OR category_name LIKE ?)");
-                    args.add(String.valueOf(parsed.amountCents));args.add(q);args.add(q);
+                    sql.append(" AND (amount=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
+                    args.add(String.valueOf(parsed.amountCents));args.add(q);args.add(q);args.add(q);
                     break;
                 default:
-                    sql.append(" AND (note LIKE ? OR category_name LIKE ? OR date LIKE ?)");
-                    args.add(q);args.add(q);args.add(q);
+                    sql.append(" AND (note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\' OR date LIKE ? ESCAPE '\\')");
+                    args.add(q);args.add(q);args.add(q);args.add(q);
                     break;
             }
         }
