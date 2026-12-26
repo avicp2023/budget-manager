@@ -164,6 +164,34 @@ public class BudgetDbInvariantTest {
     }
 
 
+    @Test public void recurringInstructionRejectsEndDateBeforeFirstDue() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now().plusDays(30);
+        try {
+            db.addRecurring("EXPENSE",10000,category,"תאריך סיום שגוי",
+                    "כרטיס אשראי","MONTHLY",firstDue.toString(),
+                    firstDue.minusDays(1).toString(),"DATE",0);
+        } catch(IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("תאריך הסיום"));
+            assertTrue(db.recurringRules().isEmpty());
+            return;
+        }
+        throw new AssertionError("an end date before the first due must be rejected");
+    }
+
+    @Test public void makingRecurringFromMissingTransactionDoesNotCreateOrphanRule() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        try {
+            db.updateTransactionWithRecurring(987654,"EXPENSE",10000,category,"תנועה חסרה",
+                    LocalDate.now().toString(),"כרטיס אשראי","MONTHLY","",
+                    "NONE",0);
+        } catch(IllegalArgumentException expected) {
+            assertTrue(db.recurringRules().isEmpty());
+            return;
+        }
+        throw new AssertionError("a missing transaction must not create a recurring rule");
+    }
+
     @Test public void jsonBackupRoundTripsTransactionsWithNullCategoryId() throws Exception {
         ContentValues values=new ContentValues();
         values.put("type","EXPENSE");
