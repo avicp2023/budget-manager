@@ -13,24 +13,28 @@ permissions:
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.13'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.14'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
         with:
           ref: budget-manager
+
       - name: Set up Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -51,6 +55,7 @@ jobs:
           mkdir -p "$HOME/.android"
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
           chmod 600 "$HOME/.android/debug.keystore"
+
       - name: Verify persistent APK signing key
         shell: bash
         run: |
@@ -62,14 +67,19 @@ jobs:
           fi
           keytool -list -keystore "$KEYSTORE" -storepass android -alias androiddebugkey >/dev/null
 
-      - name: Run unit tests
+      - name: Run unit and database regression tests
         run: gradle --no-daemon :app:testDebugUnitTest
 
-      - name: Build signed APK
+      - name: Build signed APK and verify version
+        shell: bash
         run: |
+          set -euo pipefail
           gradle --no-daemon clean :app:assembleRelease
+          APK="app/build/outputs/apk/release/app-release.apk"
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/nihul-taktziv-v2.8.13.apk
+          cp "$APK" dist/nihul-taktziv-v2.8.14.apk
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -F "versionCode='46' versionName='2.8.14'"
 
       - name: Verify signature against current release
         shell: bash
@@ -79,59 +89,52 @@ jobs:
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           NEW_CERT=$("$SIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}')
           test -n "$NEW_CERT"
-          curl -fsSL "https://github.com/avicp2023/budget-manager/releases/download/v2.8.12/nihul-taktziv-v2.8.12.apk" -o /tmp/current-stable.apk
+          curl -fsSL "https://github.com/avicp2023/budget-manager/releases/download/v2.8.13/nihul-taktziv-v2.8.13.apk" -o /tmp/current-stable.apk
           CURRENT_CERT=$("$SIGNER" verify --print-certs /tmp/current-stable.apk | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}')
           echo "New certificate: $NEW_CERT"
           echo "Current certificate: $CURRENT_CERT"
           if [ "$NEW_CERT" != "$CURRENT_CERT" ]; then
-            echo "::error::APK signing certificate differs from v2.8.12. Refusing to publish."
+            echo "::error::APK signing certificate differs from v2.8.13. Refusing to publish."
             exit 1
           fi
-          echo "Signature matches v2.8.12."
+          echo "Signature matches v2.8.13."
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.13
+          tag_name: v2.8.14
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.13
+          name: ניהול תקציב v2.8.14
           body: |
-            גרסה 2.8.13 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה.
+            גרסה 2.8.14 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה (versionCode 46).
 
-            - חיפוש ערך כמו 10.05 מחפש גם תאריך וגם סכום במקום לבחור פירוש אחד. אפשר לכתוב ₪10.05 לסכום בלבד או תאריך:10.05 לתאריך בלבד.
-            - אומדן ההוצאות המשתנות מתחיל מתאריך תחילת הנתונים בפועל, אם הוא מאוחר מתחילת מחזור התקציב.
-            - אחוז ניצול התקציב מציג גם ערכים מעל 100%; מד ההתקדמות נשאר מוגבל ל־100%.
-            - פירוט אמצעי התשלום מסומן כתנועות שנרשמו בלבד, בנפרד מסיכומי התקופה הכוללים גם הוראות מחזוריות עתידיות.
-            - נעילת ניסיונות PIN מבוססת על שעון מונוטוני שאינו מושפע משינוי השעה במכשיר. לאחר אתחול ידוע, זמן הנעילה נשמר מחדש באופן שמרני.
+            **הוראות מחזוריות ויציבות נתונים**
+            - תיקון שמירת יום העוגן בהוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, כדי למנוע סחיפת מועדים בין חודשים.
+            - עריכת תנועה מחזורית ישנה אינה מזיזה את לוח ההוראה המקורי; עדכון הוראה משנה רק שדות עתידיים שעדיין תואמים לערכיה הקודמים.
+            - נוספו בדיקות תקינות לתאריכי סיום, לקטגוריות ולשיוך תנועות, ונמנעת יצירת הוראות מחזוריות יתומות.
+            - עיבוד הוראות מחזוריות והפקת גיבוי מתבצעים בעסקאות לשמירה על עקביות הנתונים.
 
-            - חיוב חודשי מזוהה לפי מחזור התקציב שהוגדר (למשל 15 בחודש עד 14 בחודש הבא), ולא לפי החודש הקלנדרי. לכן חיוב ב־2 בחודש אינו חוסם חיוב ב־24 כאשר התאריכים נמצאים במחזורי תקציב שונים.
+            **נעילת PIN**
+            - תיקון חישוב זמן נעילה לאחר אתחול המכשיר, גם כאשר מונה האתחולים של Android אינו זמין.
+            - מדידת זמן הנעילה והזמן ברקע מבוססת על שעון מונוטוני, שאינו משתנה כאשר משנים את השעה במכשיר.
+            - קלט PIN קצר או לא תקין אינו נספר כניסיון שגוי.
 
-            - שחזור JSON מפענח UTF-8 ברצף, כך ששמות בעברית ואמוג׳י אינם נפגמים כשהקובץ נקרא במקטעים.
-            - לפני שחזור נבדקים מבנה הגיבוי, מזהים, תאריכים, סכומים ונתוני הוראות מחזוריות. כל הכנסת נתונים משתמשת ב-insertOrThrow בתוך עסקה אחת; כשל מחזיר את הנתונים הקודמים.
-            - תאריך תחילת הנתונים ניתן לשינוי בהגדרות עם אזהרה ואישור נוסף. השינוי משפיע על החישובים בלבד; תנועות היסטוריות אינן נמחקות.
-            - מחיקת קטגוריה מסירה אותה מהרשימה אך שומרת את פרטי הקטגוריה בתנועות העבר. שינוי שם ממשיך לעדכן את השם ההיסטורי.
-            - תיקון כפל ההמרה של dp והתאמת מרווחי מערכת ל-Android 15.
-            - התחזית משתמשת באותו זיהוי חיובים קיימים כמו עיבוד ההוראות בפועל. חלונות חודשיים, דו-חודשיים ושנתיים מתחשבים גם בחיוב שהוזז לחודש סמוך.
-            - משך הוראה בחודשים נשמר בנפרד מתאריך העוגן, ולכן שינוי מועד החיוב אינו מתחיל מחדש את התקופה המקורית. מסד הנתונים שודרג לגרסה 7 תוך שמירה על ההוראות הקיימות.
-            - ייצוא CSV מנטרל תאים שעלולים להתפרש כנוסחאות בגיליונות אלקטרוניים.
-            - אימות PIN ויצירת PIN מתבצעים ברקע. לאחר חמישה ניסיונות שגויים מופעלת השהיה של 30 שניות, והיא מוכפלת בכל נעילה נוספת עד 15 דקות.
-            - שינוי תאריך של תנועה מחזורית משאיר מועדים חסרים בתור להשלמה, מעדכן רק את התנועות שאחריה לפי התאריך החדש ומונע רישום נוסף באותה תקופת חיוב.
-            - סיכומי אמצעי תשלום ותצוגות תנועות אחרונות/חריגות מתחשבים בתאריך תחילת הנתונים.
-            - כל הוראה מחזורית מעובדת בנפרד ובמנות מוגבלות; תקלה בהוראה אחת אינה מבטלת הוראות אחרות, והעיבוד מתבצע ברקע.
-            - שחזור גיבוי מאמת מספרים שלמים, תאריכי סיום ומפתחות הגדרות מוכרים. סוג קטגוריה שכבר בשימוש אינו ניתן להחלפה.
-            - שופרה ניגודיות כותרות Excel וסינון תווים לא חוקיים ב־XML.
-            - הוראות מחזוריות שומרות כעת את אמצעי התשלום שנבחר, וחיובים אוטומטיים חדשים נוצרים עם אותו אמצעי תשלום. בשדרוג למסד נתונים גרסה 8 נשמר אמצעי התשלום הקיים לפי נתוני התנועות; גיבויים ישנים ללא השדה ממשיכים להיתמך.
-            - ערכים מספריים בגיבוי מנורמלים למספר שלם לפני השמירה, כך שערכים תקינים כגון 100.00 או 1e3 לא יאבדו בעת שחזור.
-            - עריכת תנועה מחזורית מטפלת בהתנגשות בזמן שמירה ומציגה הודעה במקום לסגור את האפליקציה. הפעלת הוראה ישנה מוגבלת במספר קפיצות התאריך כדי למנוע לולאה בלתי מוגבלת.
-            - תיקוני יציבות להוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, תוך שמירה על תאריכי חיוב רגילים במחזורי 15–14.
-            - שחזור גיבוי שומר על רציפות מזהי קטגוריות והוראות גם כאשר תנועות היסטוריות עדיין מפנות לפריטים שנמחקו.
-            - הוראה ראשונה שמועדה עבר נרשמת גם כאשר עדיין לא הוזנו תנועות אחרות.
-            - עריכת הוראה מעדכנת רק שדות בתנועות עתידיות שעדיין תואמים לערכי ההוראה הקודמים; ערכים שתוקנו ידנית נשמרים.
-            - לא ניתן למחוק קטגוריה שמשמשת הוראה מחזורית; תאריך סיום שעבר מוצג במקום הפעלה מטעה.
-            - גיבוי ששוחזר מנרמל תאריך תחילת הוראה כאשר מועד החיוב הבא הוזז מוקדם יותר, ומונע יצירת גיבוי שלא ניתן לשחזר.
-            - נוספו בדיקות אינטגרציה למסד הנתונים באמצעות Robolectric.
-            - מספר הגרסה: 2.8.13 (versionCode 45).
-          files: dist/nihul-taktziv-v2.8.13.apk
+            **תקציב שנתי**
+            - במסך הראשי מוצגים בנפרד הוצאות בפועל ותחזית עד 31 בדצמבר.
+            - התחזית מפרטת תנועות עתידיות שכבר הוזנו והוראות מחזוריות שטרם נרשמו.
+            - נוספו מעקב והתראות לתקציבים שנתיים של קטגוריות, לצד התקציב השנתי הכולל.
+            - המחזור החודשי המותאם אישית נשאר ללא שינוי.
+
+            **גיבוי, חיפוש וביצועים**
+            - שיפור עקביות ייצוא JSON ושחזור גיבויים, כולל תנועות היסטוריות ללא מזהה קטגוריה ומניעת קריסה בשדות מספריים לא תקינים.
+            - חיפוש לפי אמצעי תשלום ותמיכה בחיפוש מילולי של תווים מיוחדים כמו % ו־_.
+            - שיפור טיפול בסימני כיווניות וברווחים מיוחדים בשדות סכום ותאריך.
+            - שיפור ביצועי חיפוש, הצגת תנועות והערכת הוצאות חריגות.
+            - עריכת תנועה שומרת על אמצעי תשלום ישן, מותאם אישית או חסר במקום להחליף אותו אוטומטית.
+            - שופרה קריאות עמודות בדוחות Excel.
+
+            העדכון שומר על מפתח החתימה של הגרסאות הקודמות. הנתונים המקומיים וגיבויי JSON הקיימים נשארים נתמכים.
+          files: dist/nihul-taktziv-v2.8.14.apk
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}
