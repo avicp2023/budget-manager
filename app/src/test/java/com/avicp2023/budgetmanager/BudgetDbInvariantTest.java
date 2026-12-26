@@ -164,6 +164,37 @@ public class BudgetDbInvariantTest {
     }
 
 
+    @Test public void transactionSearchTreatsSqlWildcardsLiterallyAndSearchesPayment() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        db.addTransaction("EXPENSE",10000,category,"literal 100% value",
+                LocalDate.now().toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",10000,category,"literal 1000 value",
+                LocalDate.now().toString(),"מזומן");
+
+        assertEquals(1,db.transactions("%","ALL").size());
+        assertEquals("literal 100% value",db.transactions("%","ALL").get(0).note);
+        assertEquals(1,db.transactions("אשראי","ALL").size());
+        assertEquals("כרטיס אשראי",db.transactions("אשראי","ALL").get(0).payment);
+    }
+
+    @Test public void unusualExpensesUsesOneHistoryAggregateAndKeepsThreshold() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        db.addTransaction("EXPENSE",10000,category,"ישן 1",
+                today.minusDays(10).toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",10000,category,"ישן 2",
+                today.minusDays(9).toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",20000,category,"רגיל",
+                today.minusDays(2).toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",26000,category,"חריג",
+                today.minusDays(1).toString(),"כרטיס אשראי");
+
+        List<BudgetDb.TransactionRecord> unusual=db.unusualExpenses(
+                today.minusDays(30).toString(),10);
+        assertEquals(1,unusual.size());
+        assertEquals("חריג",unusual.get(0).note);
+    }
+
     @Test public void recurringInstructionRejectsEndDateBeforeFirstDue() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDue=LocalDate.now().plusDays(30);
