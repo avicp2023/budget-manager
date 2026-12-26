@@ -14,7 +14,7 @@ public final class TransactionSearchQuery {
         this.value=value;this.mode=mode;this.exactDate=date;this.amountCents=cents;
     }
     public static TransactionSearchQuery parse(String raw) {
-        String value=raw==null?"":raw.trim();
+        String value=MoneyParser.normalizeInvisibleCharacters(raw).trim();
         boolean forceDate=value.startsWith("תאריך:");
         boolean forceAmount=value.startsWith("סכום:")||value.startsWith("₪");
         if(forceDate)value=value.substring("תאריך:".length()).trim();
