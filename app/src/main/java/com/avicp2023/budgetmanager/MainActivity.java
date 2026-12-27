@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
     }
 
     private void trackDialog(Dialog dialog) {
+        if(pinSecurity!=null&&pinSecurity.isEnabled()&&dialog.getWindow()!=null)
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(!trackedDialogs.contains(dialog))trackedDialogs.add(dialog);
         dialog.setOnDismissListener(ignored->trackedDialogs.remove(dialog));
     }
