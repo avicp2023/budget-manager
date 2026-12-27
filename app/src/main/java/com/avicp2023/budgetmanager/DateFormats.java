@@ -25,22 +25,20 @@ public final class DateFormats {
         if(input==null)return null;
         String value=MoneyParser.normalizeInvisibleCharacters(input).trim();
         if(value.isEmpty())return null;
-        try {
-            return LocalDate.parse(value).toString();
-        } catch(Exception ignored) { }
+        try{return LocalDate.parse(value).toString();}catch(Exception ignored){}
         String[] parts=value.split("[/.-]",-1);
-        if(parts.length!=2)return toIso(value,referenceDate==null
-                ?LocalDate.now().getYear():referenceDate.getYear());
         LocalDate reference=referenceDate==null?LocalDate.now():referenceDate;
+        if(parts.length!=2)return toIso(value,reference.getYear());
         try {
-            int day=Integer.parseInt(parts[0]);
-            int month=Integer.parseInt(parts[1]);
-            LocalDate candidate=LocalDate.of(reference.getYear(),month,day);
-            if(candidate.isBefore(reference))candidate=candidate.plusYears(1);
-            return candidate.toString();
-        } catch(Exception invalid) {
+            int day=Integer.parseInt(parts[0]),month=Integer.parseInt(parts[1]);
+            for(int year=reference.getYear();year<=reference.getYear()+8;year++) {
+                try {
+                    LocalDate candidate=LocalDate.of(year,month,day);
+                    if(!candidate.isBefore(reference))return candidate.toString();
+                } catch(Exception invalidYear) { }
+            }
             return null;
-        }
+        } catch(Exception invalid) { return null; }
     }
 
     /** Parses DD/MM, DD/MM/YY, DD/MM/YYYY and ISO dates. */

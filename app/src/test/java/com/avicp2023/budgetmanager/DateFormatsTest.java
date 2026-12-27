@@ -36,6 +36,16 @@ public class DateFormatsTest {
                 LocalDate.of(2027,1,3)));
     }
 
+    @Test public void yearlessTransactionDateUsesNearestCalendarYear() {
+        assertEquals("2027-01-02",DateFormats.toIsoNearest("02/01",LocalDate.of(2026,12,27)));
+        assertEquals("2026-12-28",DateFormats.toIsoNearest("28/12",LocalDate.of(2027,1,3)));
+    }
+
+    @Test public void yearlessLeapDayFindsTheNextValidDate() {
+        assertEquals("2028-02-29",DateFormats.toIsoForward("29/02",LocalDate.of(2026,12,27)));
+        assertEquals("2028-02-29",DateFormats.toIsoNearest("29/02",LocalDate.of(2027,3,1)));
+    }
+
     @Test public void explicitRecurringDueYearIsPreserved() {
         assertEquals("2026-01-02",DateFormats.toIsoForward("02/01/26",
                 LocalDate.of(2026,12,27)));
