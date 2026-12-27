@@ -1110,7 +1110,7 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public void deleteRecurring(long id) { getWritableDatabase().delete("recurring", "_id=?", new String[]{String.valueOf(id)}); }
 
-    public void processRecurring() {
+    public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
         LocalDate today = LocalDate.now();
         String savedDataStart=getSetting("data_start_date","");
@@ -1121,8 +1121,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         try(Cursor ids=db.rawQuery("SELECT _id FROM recurring WHERE active=1 ORDER BY _id",null)) {
             while(ids.moveToNext())ruleIds.add(ids.getLong(0));
         }
+        boolean anyChanged=false;
         for(long id:ruleIds) {
             db.beginTransaction();
+            boolean changedThisRule=false;
             try {
                 try(Cursor c=db.rawQuery("SELECT * FROM recurring WHERE _id=? AND active=1",
                         new String[]{String.valueOf(id)})) {
@@ -1140,10 +1142,10 @@ public class BudgetDb extends SQLiteOpenHelper {
                     String frequency=c.getString(c.getColumnIndexOrThrow("frequency"));
                     String next=c.getString(c.getColumnIndexOrThrow("next_due"));
                     String end=c.getString(c.getColumnIndexOrThrow("end_date"));
+                    String savedAnchor=c.getString(c.getColumnIndexOrThrow("anchor_date"));
                     LocalDate due=LocalDate.parse(next);
                     LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,frequency,
-                            parseAnchor(c.getString(c.getColumnIndexOrThrow("anchor_date")),next),
-                            budgetCycleStartDay(db));
+                            parseAnchor(savedAnchor,next),budgetCycleStartDay(db));
                     int advances=0;
                     while(due.isBefore(dataStart)) {
                         if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
@@ -1158,27 +1160,40 @@ public class BudgetDb extends SQLiteOpenHelper {
                     while(!due.isAfter(today) &&
                             (end==null||end.isEmpty()||!due.isAfter(LocalDate.parse(end))) &&
                             generated<MAX_RECURRING_CATCH_UP_PER_RULE) {
-                        if(!hasRecurringChargeInPeriod(db,id,due,frequency,-1))
-                            addTransaction(type,amount,categoryId,categoryName,categoryIcon,
+                        if(!hasRecurringChargeInPeriod(db,id,due,frequency,-1)) {
+                            long inserted=addTransaction(type,amount,categoryId,categoryName,categoryIcon,
                                     note,due.toString(),payment,id,due.toString());
+                            if(inserted>0)changedThisRule=true;
+                        }
                         LocalDate following=nextDate(due,frequency,anchor);
                         if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
                         due=following;
                         generated++;
                     }
                     ContentValues v=new ContentValues();
-                    v.put("next_due",due.toString());
-                    v.put("anchor_date",anchor.toString());
-                    if(end!=null&&!end.isEmpty()&&due.isAfter(LocalDate.parse(end)))v.put("active",0);
-                    db.update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
+                    if(!due.toString().equals(next)) {
+                        v.put("next_due",due.toString());
+                        changedThisRule=true;
+                    }
+                    if(savedAnchor==null||!anchor.toString().equals(savedAnchor)) {
+                        v.put("anchor_date",anchor.toString());
+                        changedThisRule=true;
+                    }
+                    if(end!=null&&!end.isEmpty()&&due.isAfter(LocalDate.parse(end))) {
+                        v.put("active",0);
+                        changedThisRule=true;
+                    }
+                    if(v.size()>0)db.update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
                 }
                 db.setTransactionSuccessful();
+                anyChanged|=changedThisRule;
             } catch(Exception error) {
                 Log.e("BudgetDb","Failed to process recurring instruction "+id+"; other instructions will continue",error);
             } finally {
                 db.endTransaction();
             }
         }
+        return anyChanged;
     }
 
     private static String normalizeRecurringPayment(String payment) {
