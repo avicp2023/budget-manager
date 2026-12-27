@@ -474,11 +474,51 @@ public class BudgetDb extends SQLiteOpenHelper {
      * manual transaction can occupy at most one occurrence period, preventing a
      * preview from promising links that the save operation would not perform.
      */
-    private List<ContentValues> findMatchingManualOccurrences(SQLiteDatabase database,long firstTransactionId,String type,long amount,long categoryId,LocalDate firstDate,LocalDate firstNextDue,String frequency,String note,String endDate){
-        List<ContentValues> candidates=new ArrayList<>();String desc=note==null?"":note.trim();
-        try(Cursor c=database.rawQuery("SELECT _id,date FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? AND amount=? AND category_id=? AND date>? AND (? IS NULL OR TRIM(COALESCE(note,''))=?) ORDER BY date,_id LIMIT 10000",new String[]{String.valueOf(firstTransactionId),type,String.valueOf(amount),String.valueOf(categoryId),firstDate.toString(),note==null?null:desc,desc})){while(c.moveToNext()){ContentValues v=new ContentValues();v.put("_id",c.getLong(0));v.put("date",c.getString(1));candidates.add(v);}}
-        LocalDate end=endDate==null||endDate.trim().isEmpty()?null:LocalDate.parse(endDate);List<ContentValues> matches=new ArrayList<>();LocalDate due=firstNextDue;
-        for(ContentValues row:candidates){LocalDate posted=LocalDate.parse(row.getAsString("date"));for(int i=0;i<MAX_RECURRENCE_ADVANCES_PER_RULE;i++){if(end!=null&&due.isAfter(end))break;LocalDate start=RecurringDates.recurringPeriodStart(due,frequency),finish=RecurringDates.recurringPeriodEnd(due,frequency);if(posted.isBefore(start))break;if(!posted.isBefore(finish)){LocalDate next=nextDate(due,frequency,firstDate);if(!next.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");due=next;continue;}ContentValues found=new ContentValues();found.put("_id",row.getAsLong("_id"));found.put("matched_due",due.toString());matches.add(found);LocalDate next=nextDate(due,frequency,firstDate);if(!next.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");due=next;break;}}
+    private List<ContentValues> findMatchingManualOccurrences(SQLiteDatabase database,
+            long firstTransactionId,String type,long amount,long categoryId,LocalDate firstDate,
+            LocalDate firstNextDue,String frequency,String note,String endDate) {
+        List<ContentValues> candidates=new ArrayList<>();
+        String sql="SELECT _id,date FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? "+
+                "AND amount=? AND category_id=? AND date>? ";
+        List<String> args=new ArrayList<>();
+        args.add(String.valueOf(firstTransactionId));args.add(type);args.add(String.valueOf(amount));
+        args.add(String.valueOf(categoryId));args.add(firstDate.toString());
+        if(note!=null) {
+            sql+="AND TRIM(COALESCE(note,''))=? ";
+            args.add(note.trim());
+        }
+        sql+="ORDER BY date,_id LIMIT 10000";
+        try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("_id",c.getLong(0));row.put("date",c.getString(1));candidates.add(row);
+            }
+        }
+        LocalDate end=endDate==null||endDate.trim().isEmpty()?null:LocalDate.parse(endDate);
+        List<ContentValues> matches=new ArrayList<>();
+        LocalDate due=firstNextDue;
+        for(ContentValues row:candidates) {
+            LocalDate posted=LocalDate.parse(row.getAsString("date"));
+            for(int i=0;i<MAX_RECURRENCE_ADVANCES_PER_RULE;i++) {
+                if(end!=null&&due.isAfter(end))break;
+                LocalDate start=RecurringDates.recurringPeriodStart(due,frequency);
+                LocalDate finish=RecurringDates.recurringPeriodEnd(due,frequency);
+                if(posted.isBefore(start))break;
+                if(!posted.isBefore(finish)) {
+                    LocalDate next=nextDate(due,frequency,firstDate);
+                    if(!next.isAfter(due))
+                        throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
+                    due=next;continue;
+                }
+                ContentValues match=new ContentValues();
+                match.put("_id",row.getAsLong("_id"));match.put("matched_due",due.toString());
+                matches.add(match);
+                LocalDate next=nextDate(due,frequency,firstDate);
+                if(!next.isAfter(due))
+                    throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
+                due=next;break;
+            }
+        }
         return matches;
     }
 
@@ -496,11 +536,16 @@ public class BudgetDb extends SQLiteOpenHelper {
         return inserted;
     }
 
-    public void updateTransaction(long id,String type,long amount,Category category,String note,String date,String payment){
-        if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");requireValidAmount(amount);SQLiteDatabase database=getWritableDatabase();long recurringId=0;String oldDate=null,due=null;
-        try(Cursor c=database.rawQuery("SELECT recurring_id,date,COALESCE(NULLIF(recurring_due,''),date) FROM transactions WHERE _id=?",new String[]{String.valueOf(id)})){if(!c.moveToFirst())throw new IllegalArgumentException("התנועה כבר אינה קיימת");recurringId=c.getLong(0);oldDate=c.getString(1);due=c.getString(2);}
-        if(recurringId>0&&!date.equals(oldDate)&&hasRecurringOccurrence(recurringId,due,id))throw new IllegalArgumentException("כבר קיים חיוב של ההוראה במועד המחזורי הזה");
-        ContentValues v=new ContentValues();v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);v.put("category_name",category.name);v.put("category_icon",category.icon);v.put("note",note);v.put("date",date);v.put("payment",payment);if(database.update("transactions",v,"_id=?",new String[]{String.valueOf(id)})!=1)throw new IllegalStateException("לא ניתן לעדכן את התנועה");
+    public void updateTransaction(long id,String type,long amount,Category category,String note,String date,String payment) {
+        if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+        requireValidAmount(amount);
+        SQLiteDatabase database=getWritableDatabase();
+        ContentValues values=new ContentValues();
+        values.put("type",type);values.put("amount",amount);values.put("category_id",category.id);
+        values.put("category_name",category.name);values.put("category_icon",category.icon);
+        values.put("note",note);values.put("date",date);values.put("payment",payment);
+        if(database.update("transactions",values,"_id=?",new String[]{String.valueOf(id)})!=1)
+            throw new IllegalStateException("לא ניתן לעדכן את התנועה");
     }
 
     public void deleteTransaction(long id) {
@@ -1586,9 +1631,22 @@ public class BudgetDb extends SQLiteOpenHelper {
      * A month-based instruction can have one charge per calendar month.
      * Daily and weekly schedules use their own recurrence interval.
      */
-    private boolean hasRecurringChargeInPeriod(SQLiteDatabase database,long recurringId,LocalDate due,String frequency,long excludedTransactionId){
-        LocalDate start=RecurringDates.recurringPeriodStart(due,frequency),end=RecurringDates.recurringPeriodEnd(due,frequency);String expr="COALESCE(NULLIF(recurring_due,''),date)";
-        try(Cursor c=database.rawQuery("SELECT 1 FROM transactions WHERE recurring_id=? AND "+expr+">=? AND "+expr+"<? AND _id<>? LIMIT 1",new String[]{String.valueOf(recurringId),start.toString(),end.toString(),String.valueOf(excludedTransactionId)})){return c.moveToFirst();}
+    private boolean hasRecurringChargeInPeriod(SQLiteDatabase database,long recurringId,
+            LocalDate due,String frequency,long excludedTransactionId) {
+        boolean monthBased="MONTHLY".equals(frequency)||"BIMONTHLY".equals(frequency)||
+                "YEARLY".equals(frequency);
+        LocalDate start=monthBased?due.withDayOfMonth(1):
+                RecurringDates.recurringPeriodStart(due,frequency);
+        LocalDate end=monthBased?start.plusMonths(1):
+                RecurringDates.recurringPeriodEnd(due,frequency);
+        String expr="COALESCE(NULLIF(recurring_due,''),date)";
+        try(Cursor c=database.rawQuery(
+                "SELECT 1 FROM transactions WHERE recurring_id=? AND "+expr+">=? AND "+
+                        expr+"<? AND _id<>? LIMIT 1",
+                new String[]{String.valueOf(recurringId),start.toString(),end.toString(),
+                        String.valueOf(excludedTransactionId)})) {
+            return c.moveToFirst();
+        }
     }
 
     /** Reads the same cycle boundary used by budgets and statistics; invalid values fall back to day 1. */

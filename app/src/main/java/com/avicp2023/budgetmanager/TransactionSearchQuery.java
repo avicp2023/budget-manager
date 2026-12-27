@@ -18,7 +18,7 @@ public final class TransactionSearchQuery {
         else if(value.startsWith("סכום:"))value=value.substring("סכום:".length()).trim();
         else if(value.startsWith("₪"))value=value.substring(1).trim();
         if(value.isEmpty())return new TransactionSearchQuery(value,Mode.TEXT,null,null);
-        String date=forceAmount?null:DateFormats.toIso(value);
+        String date=forceAmount?null:DateFormats.toIso(value,LocalDate.now().getYear());
         Long cents=forceDate?null:parseAmount(value);
         if(forceDate)return new TransactionSearchQuery(value,date==null?Mode.TEXT:Mode.DATE,date,null);
         if(forceAmount)return new TransactionSearchQuery(value,cents==null?Mode.TEXT:Mode.AMOUNT,null,cents);

@@ -124,8 +124,8 @@ public class BudgetDbInvariantTest {
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(newRuleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("the matching existing transaction should be linked, not duplicated",
-                    2,c.getInt(0));
+            assertEquals("only the matching-description transaction should be linked",
+                    1,c.getInt(0));
         }
     }
 
@@ -651,6 +651,7 @@ public class BudgetDbInvariantTest {
         LocalDate end=firstDue.plusDays(1);
         long id=db.addRecurring("EXPENSE",10000,category,"ישן",
                 "כרטיס אשראי","DAILY",firstDue.toString(),end.toString(),"DATE",0);
+        db.setSetting("runtime_last_device_date",LocalDate.now().minusDays(1).toString());
         db.processRecurring();
 
         BudgetDb.RecurringRule ended=db.recurringRule(id);
@@ -772,7 +773,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void singleRecurringTransactionCannotMoveIntoOccupiedPeriod() {
+    @Test public void singleRecurringTransactionCanCorrectPostingDateWithoutMovingItsScheduleSlot() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         long id=db.addRecurring("EXPENSE",10000,category,"חיוב",
@@ -783,17 +784,17 @@ public class BudgetDbInvariantTest {
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT _id FROM transactions WHERE recurring_id=? AND recurring_due=?",
                 new String[]{String.valueOf(id),"2027-01-10"})) {
+            assertTrue(c.moveToFirst());firstId=c.getLong(0);
+        }
+        db.updateTransaction(firstId,"EXPENSE",10000,category,"תאריך הפקדה מתוקן",
+                "2027-02-15","כרטיס אשראי");
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT date,recurring_due FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(firstId)})) {
             assertTrue(c.moveToFirst());
-            firstId=c.getLong(0);
+            assertEquals("2027-02-15",c.getString(0));
+            assertEquals("2027-01-10",c.getString(1));
         }
-        try {
-            db.updateTransaction(firstId,"EXPENSE",10000,category,"הוזז",
-                    "2027-02-15","כרטיס אשראי");
-        } catch(IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains("כבר קיים חיוב"));
-            return;
-        }
-        throw new AssertionError("a single occurrence must not move into another occupied period");
     }
 
     @Test public void changingFrequencyDoesNotBackfillOldDueDates() {
