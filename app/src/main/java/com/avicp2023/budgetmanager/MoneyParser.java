@@ -4,6 +4,9 @@ import java.math.BigDecimal;
 
 /** Strict, reusable parsing for amounts stored as integer agorot. */
 public final class MoneyParser {
+    /** Maximum supported individual transaction or budget amount: ₪100,000,000. */
+    public static final long MAX_AMOUNT_CENTS=10_000_000_000L;
+
     private MoneyParser() { }
 
     /** Removes invisible direction marks without losing ordinary word spacing. */
@@ -53,7 +56,9 @@ public final class MoneyParser {
             if(normalized==null)return null;
             // Reject scientific notation and silent rounding beyond two decimal places.
             if(!normalized.matches("[+-]?[0-9]+(\\.[0-9]{1,2})?"))return null;
-            return new BigDecimal(normalized).movePointRight(2).longValueExact();
+            long cents=new BigDecimal(normalized).movePointRight(2).longValueExact();
+            if(cents>MAX_AMOUNT_CENTS||cents< -MAX_AMOUNT_CENTS)return null;
+            return cents;
         } catch(Exception invalid) {
             return null;
         }
