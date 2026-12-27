@@ -443,6 +443,47 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void convertingManualRecurringHistoryCanLinkExistingMatchingRows() {
+        db.setSetting("budget_cycle_start_day","1");
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDate=LocalDate.now().minusMonths(4).withDayOfMonth(1);
+        long firstId=db.addTransaction("EXPENSE",10000,category,"אוגוסט",
+                firstDate.toString(),"כרטיס אשראי");
+        List<String> dates=new java.util.ArrayList<>();
+        for(int month=1;month<=4;month++) {
+            LocalDate date=firstDate.plusMonths(month);
+            dates.add(date.toString());
+            db.addTransaction("EXPENSE",10000,category,"ידני",
+                    date.toString(),"כרטיס אשראי");
+        }
+
+        long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",10000,category,"שכירות",
+                firstDate.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,true);
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(5,c.getInt(0));
+        }
+        for(String date:dates) {
+            try(Cursor c=db.getReadableDatabase().rawQuery(
+                    "SELECT recurring_due FROM transactions WHERE recurring_id=? AND date=?",
+                    new String[]{String.valueOf(ruleId),date})) {
+                assertTrue(c.moveToFirst());
+                assertEquals(date,c.getString(0));
+            }
+        }
+
+        db.processRecurring();
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("already-entered matching months must not be duplicated",5,c.getInt(0));
+        }
+    }
+
     @Test public void singleRecurringTransactionCannotMoveIntoOccupiedPeriod() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
