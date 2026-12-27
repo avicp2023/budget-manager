@@ -831,9 +831,13 @@ public class MainActivity extends Activity {
         for(BudgetDb.TransactionRecord t:duplicates)
             alerts.add(new String[]{"duplicate_tx_"+t.id,"תנועה חשודה ככפולה: "+t.categoryName+" · "+
                     money(t.amount)+" · "+DateFormats.display(t.date)});
-        for(BudgetDb.TransactionRecord t:unusual)
-            alerts.add(new String[]{"unusual_tx_"+t.id,"הוצאה גבוהה מהרגיל: "+t.categoryName+" · "+
+        for(BudgetDb.TransactionRecord t:unusual) {
+            boolean hasHistory=db.hasComparableExpenseHistory(
+                    t.categoryId,t.date,today.minusDays(90).toString());
+            String description=hasHistory?"הוצאה גבוהה מהרגיל: ":"הוצאה בסכום גבוה (אין מספיק היסטוריה להשוואה): ";
+            alerts.add(new String[]{"unusual_tx_"+t.id,description+t.categoryName+" · "+
                     money(t.amount)+" · "+DateFormats.display(t.date)});
+        }
         boolean hasUnread=false;
         for(String[] alert:alerts)if(!isAlertRead(alert[0])){hasUnread=true;break;}
         if(!hasUnread)return;
