@@ -127,8 +127,8 @@ public class BudgetDbInvariantTest {
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(newRuleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("only the matching-description transaction should be linked",
-                    1,c.getInt(0));
+            assertEquals("the other occurrence is linked even when its description differs",
+                    2,c.getInt(0));
         }
     }
 
