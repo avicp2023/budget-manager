@@ -1306,8 +1306,9 @@ public class BudgetDb extends SQLiteOpenHelper {
                 if(c.moveToFirst())continue;
             }
 
-            LocalDate corrected=RecurringDates.advanceToOnOrAfter(anchor,LocalDate.now(),frequency,anchor,
-                    MAX_RECURRENCE_ADVANCES_PER_RULE);
+            // Keep the repaired anchor intact. The normal recurring processor will
+            // ask for clock confirmation before catching up if this date is overdue.
+            LocalDate corrected=anchor;
             ContentValues update=new ContentValues();
             update.put("anchor_date",anchor.toString());update.put("next_due",corrected.toString());
             update.put("schedule_start_date",corrected.toString());
