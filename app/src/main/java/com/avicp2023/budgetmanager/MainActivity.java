@@ -1523,10 +1523,17 @@ public class MainActivity extends Activity {
                         selectedChoices[i]=match.amount==value&&preselectedDueDates.add(match.matchedDue);
                     }
                     showTrackedAlert(new AlertDialog.Builder(this)
-                            .setTitle("בחירת תנועות לשיוך")
+                            .setTitle("בחירת תנועות לשיוך — אחת לכל מועד חיוב")
                             .setMultiChoiceItems(labels,selectedChoices,(dialog,which,isChecked)->selectedChoices[which]=isChecked)
                             .setNegativeButton("ביטול",null)
                             .setPositiveButton("אישור בחירה",(dialog,which)->{
+                                java.util.Set<String> selectedDueDates=new java.util.HashSet<>();
+                                for(int i=0;i<matches.size();i++) {
+                                    if(selectedChoices[i]&&!selectedDueDates.add(matches.get(i).matchedDue)) {
+                                        toast("בחר תנועה אחת בלבד לכל מועד חיוב. אפשר לבטל את הסימון של אחת התנועות.");
+                                        return;
+                                    }
+                                }
                                 selectedManualTransactionIds.clear();
                                 for(int i=0;i<matches.size();i++)
                                     if(selectedChoices[i])selectedManualTransactionIds.add(matches.get(i).transactionId);
