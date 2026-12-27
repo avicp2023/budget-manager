@@ -467,6 +467,32 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("renaming a category to an existing name must be rejected");
     }
 
+
+    @Test public void changingMonthlyRuleToYearlyWithoutEditingNextDateKeepsOriginalAnniversary() {
+        db.setSetting("budget_cycle_start_day","1");
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstRecorded=LocalDate.now().minusDays(1);
+        long transactionId=db.addTransactionWithRecurring("EXPENSE",20000,category,"תשלום שנתי",
+                firstRecorded.toString(),"כרטיס אשראי","MONTHLY","","NONE",0);
+        long recurringId;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(transactionId)})) {
+            assertTrue(c.moveToFirst());
+            recurringId=c.getLong(0);
+        }
+        BudgetDb.RecurringRule monthly=db.recurringRule(recurringId);
+        assertEquals(firstRecorded.plusMonths(1).toString(),monthly.nextDue);
+
+        db.updateRecurring(recurringId,"EXPENSE",20000,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",monthly.nextDue,"","NONE",0);
+
+        BudgetDb.RecurringRule yearly=db.recurringRule(recurringId);
+        assertEquals("YEARLY",yearly.frequency);
+        assertEquals("the new annual due should use the original transaction anniversary",
+                firstRecorded.plusYears(1).toString(),yearly.nextDue);
+    }
+
     @Test public void changingMonthlyRuleToYearlyIgnoresOldHistoryWhenProcessingSelectedDue() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
