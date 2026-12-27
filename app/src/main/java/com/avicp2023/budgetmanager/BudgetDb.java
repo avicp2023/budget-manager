@@ -1134,6 +1134,9 @@ public class BudgetDb extends SQLiteOpenHelper {
 
             LocalDate occurrenceDate=LocalDate.parse(date);
             boolean occurrenceDateChanged=!date.equals(previousTransactionDate);
+            if(occurrenceDateChanged&&hasRecurringChargeInPeriod(database,recurringId,
+                    occurrenceDate,frequency,transactionId))
+                throw new IllegalArgumentException("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
             if(database.update("transactions",buildRecurringOccurrenceValues(type,amount,category,
                     note,date,payment,previousDue),
                     "_id=? AND recurring_id=?",
