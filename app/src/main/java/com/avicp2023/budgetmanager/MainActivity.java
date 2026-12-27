@@ -1524,16 +1524,21 @@ public class MainActivity extends Activity {
                     }
                     showTrackedAlert(new AlertDialog.Builder(this)
                             .setTitle("בחירת תנועות לשיוך — אחת לכל מועד חיוב")
-                            .setMultiChoiceItems(labels,selectedChoices,(dialog,which,isChecked)->selectedChoices[which]=isChecked)
-                            .setNegativeButton("ביטול",null)
-                            .setPositiveButton("אישור בחירה",(dialog,which)->{
-                                java.util.Set<String> selectedDueDates=new java.util.HashSet<>();
-                                for(int i=0;i<matches.size();i++) {
-                                    if(selectedChoices[i]&&!selectedDueDates.add(matches.get(i).matchedDue)) {
-                                        toast("בחר תנועה אחת בלבד לכל מועד חיוב. אפשר לבטל את הסימון של אחת התנועות.");
-                                        return;
+                            .setMultiChoiceItems(labels,selectedChoices,(dialog,which,isChecked)->{
+                                if(isChecked) {
+                                    String selectedDue=matches.get(which).matchedDue;
+                                    AlertDialog choiceDialog=(AlertDialog)dialog;
+                                    for(int i=0;i<matches.size();i++) {
+                                        if(i!=which&&selectedDue.equals(matches.get(i).matchedDue)) {
+                                            selectedChoices[i]=false;
+                                            choiceDialog.getListView().setItemChecked(i,false);
+                                        }
                                     }
                                 }
+                                selectedChoices[which]=isChecked;
+                            })
+                            .setNegativeButton("ביטול",null)
+                            .setPositiveButton("אישור בחירה",(dialog,which)->{
                                 selectedManualTransactionIds.clear();
                                 for(int i=0;i<matches.size();i++)
                                     if(selectedChoices[i])selectedManualTransactionIds.add(matches.get(i).transactionId);
