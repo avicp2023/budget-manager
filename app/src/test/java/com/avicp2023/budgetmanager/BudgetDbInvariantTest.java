@@ -337,6 +337,135 @@ public class BudgetDbInvariantTest {
         assertEquals(firstDue.toString(),rule.startDate);
     }
 
+    @Test public void allTransactionsListHonorsConfiguredDataStartDate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        db.setSetting("data_start_date",today.toString());
+        db.addTransaction("EXPENSE",10000,category,"ישן",
+                today.minusDays(2).toString(),"מזומן");
+        db.addTransaction("EXPENSE",20000,category,"בתוך התקופה",
+                today.toString(),"מזומן");
+
+        List<BudgetDb.TransactionRecord> rows=db.transactions("","ALL");
+        assertEquals(1,rows.size());
+        assertEquals("בתוך התקופה",rows.get(0).note);
+    }
+
+    @Test public void categoryNamesMustBeUniqueWithinTheSameType() {
+        long first=db.addCategory("קטגוריה לבדיקה","📦","EXPENSE",0,0,0);
+        try {
+            db.addCategory(" קטגוריה לבדיקה ","🧾","EXPENSE",0,0,0);
+        } catch(IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("כבר קיימת"));
+            return;
+        }
+        throw new AssertionError("duplicate category name of the same type must be rejected");
+    }
+
+    @Test public void categoryRenameCannotDuplicateAnotherCategoryOfSameType() {
+        long first=db.addCategory("קטגוריה ראשונה","📦","EXPENSE",0,0,0);
+        BudgetDb.Category second=db.categories("EXPENSE").stream()
+                .filter(item->item.id!=first).filter(item->"מזון וקניות".equals(item.name))
+                .findFirst().orElseThrow(()->new AssertionError("seed category missing"));
+        try {
+            db.updateCategory(first,"מזון וקניות","📦","EXPENSE",0,0,0);
+        } catch(IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("כבר קיימת"));
+            return;
+        }
+        throw new AssertionError("renaming a category to an existing name must be rejected");
+    }
+
+    @Test public void changingMonthlyRuleToYearlyIgnoresPreviousMonthHistory() {
+        db.setSetting("budget_cycle_start_day","1");
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long id=db.addRecurring("EXPENSE",10000,category,"שכירות",
+                "כרטיס אשראי","MONTHLY","2027-01-10","","NONE",0);
+        insertRecurringTransaction(id,10000,category,"דצמבר","2026-12-10","2026-12-10");
+
+        db.updateRecurring(id,"EXPENSE",10000,category,"שכירות",
+                "כרטיס אשראי","YEARLY","2027-01-10","","NONE",0);
+
+        assertEquals("2027-01-10",db.recurringRule(id).nextDue);
+        assertEquals("YEARLY",db.recurringRule(id).frequency);
+    }
+
+    @Test public void changingMonthlyRuleToBimonthlyChecksOnlyTheSelectedMonth() {
+        db.setSetting("budget_cycle_start_day","1");
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long id=db.addRecurring("EXPENSE",10000,category,"חיוב",
+                "כרטיס אשראי","MONTHLY","2027-01-10","","NONE",0);
+        insertRecurringTransaction(id,10000,category,"דצמבר","2026-12-10","2026-12-10");
+
+        db.updateRecurring(id,"EXPENSE",10000,category,"חיוב",
+                "כרטיס אשראי","BIMONTHLY","2027-01-10","","NONE",0);
+
+        assertEquals("2027-01-10",db.recurringRule(id).nextDue);
+        assertEquals("BIMONTHLY",db.recurringRule(id).frequency);
+    }
+
+    @Test public void editingEndedRecurringRuleDetailsDoesNotRequireChangingItsEndDate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now().minusMonths(2);
+        LocalDate end=firstDue.plusDays(1);
+        long id=db.addRecurring("EXPENSE",10000,category,"ישן",
+                "כרטיס אשראי","DAILY",firstDue.toString(),end.toString(),"DATE",0);
+        db.processRecurring();
+
+        BudgetDb.RecurringRule ended=db.recurringRule(id);
+        assertFalse(ended.active);
+        assertTrue(LocalDate.parse(ended.nextDue).isAfter(end));
+
+        db.updateRecurring(id,"EXPENSE",12000,category,"תיאור מעודכן",
+                "כרטיס אשראי",ended.frequency,ended.nextDue,end.toString(),"DATE",0);
+
+        BudgetDb.RecurringRule updated=db.recurringRule(id);
+        assertFalse(updated.active);
+        assertEquals(ended.nextDue,updated.nextDue);
+        assertEquals(end.toString(),updated.endDate);
+        assertEquals("תיאור מעודכן",updated.note);
+        assertEquals(12000L,updated.amount);
+    }
+
+    @Test public void recurringTransactionMayEndOnItsInitialRecordedDate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDate=LocalDate.now().minusDays(1);
+        long transactionId=db.addTransactionWithRecurring("EXPENSE",10000,category,"חיוב יחיד",
+                firstDate.toString(),"כרטיס אשראי","MONTHLY",firstDate.toString(),"DATE",0);
+        assertTrue(transactionId>0);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT end_date,next_due FROM recurring WHERE _id=(SELECT recurring_id FROM transactions WHERE _id=?)",
+                new String[]{String.valueOf(transactionId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(firstDate.toString(),c.getString(0));
+            assertTrue(LocalDate.parse(c.getString(1)).isAfter(firstDate));
+        }
+    }
+
+    @Test public void singleRecurringTransactionCannotMoveIntoOccupiedPeriod() {
+        db.setSetting("budget_cycle_start_day","1");
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long id=db.addRecurring("EXPENSE",10000,category,"חיוב",
+                "כרטיס אשראי","MONTHLY","2027-01-10","","NONE",0);
+        insertRecurringTransaction(id,10000,category,"ראשון","2027-01-10","2027-01-10");
+        insertRecurringTransaction(id,10000,category,"שני","2027-02-10","2027-02-10");
+        long firstId;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT _id FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(id),"2027-01-10"})) {
+            assertTrue(c.moveToFirst());
+            firstId=c.getLong(0);
+        }
+        try {
+            db.updateTransaction(firstId,"EXPENSE",10000,category,"הוזז",
+                    "2027-02-15","כרטיס אשראי");
+        } catch(IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("כבר קיים חיוב"));
+            return;
+        }
+        throw new AssertionError("a single occurrence must not move into another occupied period");
+    }
+
     private BudgetDb.Category findCategory(long id) {
         for(BudgetDb.Category category:db.categories("ALL"))
             if(category.id==id)return category;
