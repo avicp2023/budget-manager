@@ -106,7 +106,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             // frequency window after a rule is edited.
             db.execSQL("UPDATE recurring SET schedule_start_date=COALESCE(NULLIF(next_due,''),NULLIF(start_date,''),NULLIF(anchor_date,'')) WHERE schedule_start_date IS NULL OR TRIM(schedule_start_date)=''");
         }
-        if (oldVersion < 10) {
+        if (oldVersion < 10 && newVersion >= 10) {
             repairLegacyMonthlyToYearlyTransitions(db);
         }
     }
@@ -1563,7 +1563,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT _id,COALESCE(NULLIF(recurring_due,''),date) AS slot " +
                         "FROM transactions WHERE recurring_id=? AND COALESCE(NULLIF(recurring_due,''),date)>? " +
                         "ORDER BY slot,_id",
-                new String[]{String.valueOf(recurringId),firstDue.toString()})) {
+                new String[]{String.valueOf(recurringId),LocalDate.now().toString()})) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();
                 row.put("_id",c.getLong(0));row.put("slot",c.getString(1));rows.add(row);
