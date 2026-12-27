@@ -1510,6 +1510,7 @@ public class MainActivity extends Activity {
                 if(!matches.isEmpty()) {
                     String[] labels=new String[matches.size()];
                     boolean[] selectedChoices=new boolean[matches.size()];
+                    java.util.Set<String> preselectedDueDates=new java.util.HashSet<>();
                     for(int i=0;i<matches.size();i++) {
                         BudgetDb.ManualOccurrenceMatch match=matches.get(i);
                         String noteText=match.note==null||match.note.trim().isEmpty()
@@ -1517,9 +1518,9 @@ public class MainActivity extends Activity {
                         labels[i]=DateFormats.display(match.date)+" · "+
                                 String.format(Locale.US,"%.2f ₪",match.amount/100.0)+
                                 " · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
-                        // Exact-amount matches remain preselected for compatibility;
-                        // changed amounts require an explicit tap to avoid false linking.
-                        selectedChoices[i]=match.amount==value;
+                        // Preselect no more than one exact-amount transaction per
+                        // due date. Other candidates remain visible for an explicit choice.
+                        selectedChoices[i]=match.amount==value&&preselectedDueDates.add(match.matchedDue);
                     }
                     showTrackedAlert(new AlertDialog.Builder(this)
                             .setTitle("בחירת תנועות לשיוך")
