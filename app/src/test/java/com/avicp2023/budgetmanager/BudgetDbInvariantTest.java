@@ -101,6 +101,28 @@ public class BudgetDbInvariantTest {
         assertFalse("a second pass with no work should not request a screen refresh",db.processRecurring());
     }
 
+    @Test public void versionNineMigrationInitializesRecurringScheduleEpoch() {
+        android.database.sqlite.SQLiteDatabase legacy=context.openOrCreateDatabase("legacy_v8.db",0,null);
+        try {
+            legacy.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY AUTOINCREMENT, next_due TEXT NOT NULL, start_date TEXT NOT NULL DEFAULT '', anchor_date TEXT NOT NULL DEFAULT '')");
+            ContentValues row=new ContentValues();
+            row.put("_id",7);row.put("next_due","2027-01-10");
+            row.put("start_date","2026-01-10");row.put("anchor_date","2026-01-10");
+            legacy.insertOrThrow("recurring",null,row);
+
+            db.onUpgrade(legacy,8,9);
+
+            try(Cursor c=legacy.rawQuery(
+                    "SELECT schedule_start_date FROM recurring WHERE _id=7",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("2027-01-10",c.getString(0));
+            }
+        } finally {
+            legacy.close();
+            context.deleteDatabase("legacy_v8.db");
+        }
+    }
+
     @Test public void movingNextDueEarlierKeepsBackupRestorable() throws Exception {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         long id=db.addRecurring("EXPENSE",20000,category,"בדיקת גיבוי",
