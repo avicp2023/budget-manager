@@ -18,13 +18,39 @@ public final class MoneyParser {
                 .replace("\u2068","").replace("\u2069","");
     }
 
+    /**
+     * Accepts decimal commas (12,50) and correctly grouped thousands
+     * (1,250.50 or 1.250,50). A lone comma followed by one or two digits
+     * is treated as a decimal separator; three-digit groups are thousands.
+     */
+    private static String normalizeSeparators(String value) {
+        boolean comma=value.indexOf(',')>=0;
+        boolean dot=value.indexOf('.')>=0;
+        if(comma&&dot) {
+            if(value.lastIndexOf('.')>value.lastIndexOf(',')) {
+                if(!value.matches("[+-]?[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]{1,2})?"))return null;
+                return value.replace(",","");
+            }
+            if(!value.matches("[+-]?[0-9]{1,3}(\\.[0-9]{3})+,[0-9]{1,2}"))return null;
+            return value.replace(".","").replace(',', '.');
+        }
+        if(comma) {
+            if(value.matches("[+-]?[0-9]{1,3}(,[0-9]{3})+"))return value.replace(",","");
+            if(value.matches("[+-]?[0-9]+,[0-9]{1,2}"))return value.replace(',', '.');
+            return null;
+        }
+        return value;
+    }
+
     /** Returns null for invalid input; an empty field is treated as zero. */
     public static Long parseCents(String value) {
         if(value==null)return null;
         try {
             String normalized=normalizeInvisibleCharacters(value)
-                    .replace("₪","").replace(",","").replaceAll("[\\s]","").trim();
+                    .replace("₪","").replaceAll("[\\s]","").trim();
             if(normalized.isEmpty())return 0L;
+            normalized=normalizeSeparators(normalized);
+            if(normalized==null)return null;
             // Reject scientific notation and silent rounding beyond two decimal places.
             if(!normalized.matches("[+-]?[0-9]+(\\.[0-9]{1,2})?"))return null;
             return new BigDecimal(normalized).movePointRight(2).longValueExact();
