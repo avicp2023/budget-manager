@@ -1023,11 +1023,40 @@ public class BudgetDbInvariantTest {
     @Test public void suspiciousDeviceDateWithoutActiveRecurringRulesDoesNotPrompt() {
         LocalDate today=LocalDate.now();
         db.setSetting("runtime_last_device_date",today.minusDays(20).toString());
+        db.setSetting("runtime_recurring_clock_review_pending","1");
         db.processRecurring();
         assertFalse(db.isRecurringClockReviewPending());
         assertEquals(today.toString(),db.getSetting("runtime_last_device_date",""));
     }
 
+
+    @Test public void versionTwelveMigrationRepairsLegacyFutureDataStartDate() {
+        LocalDate today=LocalDate.now();
+        BudgetDb.Category category=db.categories("INCOME").get(0);
+        String future=today.plusDays(20).toString();
+        db.addTransaction("INCOME",10000,category,"תנועה ראשונה עתידית",
+                future,"העברה בנקאית");
+        db.setSetting("data_start_date",future);
+
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertEquals(today.toString(),db.dataStartDate());
+    }
+
+    @Test public void restoringBackupRepairsLegacyFutureDataStartDate() throws Exception {
+        LocalDate today=LocalDate.now();
+        BudgetDb.Category category=db.categories("INCOME").get(0);
+        String future=today.plusDays(20).toString();
+        db.addTransaction("INCOME",10000,category,"תנועה ראשונה עתידית",
+                future,"העברה בנקאית");
+        db.setSetting("data_start_date",future);
+
+        String backup=db.exportJson();
+        db.setSetting("data_start_date",today.minusDays(10).toString());
+        db.importJson(backup);
+
+        assertEquals(today.toString(),db.dataStartDate());
+    }
 
     @Test public void dataStartDateReadDoesNotClampToTheDeviceClock() {
         String saved=LocalDate.now().plusDays(10).toString();
