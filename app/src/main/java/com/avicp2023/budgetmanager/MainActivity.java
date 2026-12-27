@@ -1328,6 +1328,8 @@ public class MainActivity extends Activity {
         Spinner repeatFrequency=null;
         RecurrenceEndControls endControls=null;
         CheckBox linkMatchingManual=null;
+        TextView linkMatchingPreview=null;
+        LinearLayout recurrenceOptionsPanel=null;
         if(existing==null||existing.recurringId==0) {
             recurringCheck=new CheckBox(this);
             recurringCheck.setText("הפוך את התנועה הזו למחזורית");
@@ -1336,6 +1338,7 @@ public class MainActivity extends Activity {
             recurringCheck.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
             form.addView(recurringCheck,params(-1,-2,0,8,0,0));
             LinearLayout recurrenceOptions=new LinearLayout(this);
+            recurrenceOptionsPanel=recurrenceOptions;
             recurrenceOptions.setOrientation(LinearLayout.VERTICAL);
             recurrenceOptions.setVisibility(View.GONE);
             recurrenceOptions.setPadding(dp(8),dp(4),dp(8),dp(4));
@@ -1354,6 +1357,9 @@ public class MainActivity extends Activity {
                 recurrenceOptions.addView(text(
                         "ישויכו רק תנועות מאותו סוג, קטגוריה וסכום שנמצאות בתקופת חיוב מתאימה. התאריך, התיאור ואמצעי התשלום שלהן יישמרו, כדי למנוע יצירת כפילויות.",
                         10,Color.rgb(103,122,148),false),params(-1,-2,0,1,0,0));
+                linkMatchingPreview=text("מחשב כמה תנועות קיימות ניתן לשייך...",10,
+                        Color.rgb(45,92,158),true);
+                recurrenceOptions.addView(linkMatchingPreview,params(-1,-2,0,5,0,0));
             }
             form.addView(recurrenceOptions);
             CheckBox toggle=recurringCheck;
@@ -1378,6 +1384,40 @@ public class MainActivity extends Activity {
         Spinner frequencyChoice=repeatFrequency;
         RecurrenceEndControls selectedEndControls=endControls;
         CheckBox linkMatchingManualToggle=linkMatchingManual;
+        TextView manualLinkPreview=linkMatchingPreview;
+        LinearLayout recurringOptionsView=recurrenceOptionsPanel;
+        if(manualLinkPreview!=null) {
+            Runnable refreshLinkPreview=()->refreshManualRecurringLinkPreview(manualLinkPreview,
+                    amount,cat,date,frequencyChoice,linkMatchingManualToggle,recurringToggle,existing.id,type);
+            android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){refreshLinkPreview.run();}
+                public void afterTextChanged(android.text.Editable s){}
+            };
+            amount.addTextChangedListener(previewWatcher);
+            date.addTextChangedListener(previewWatcher);
+            cat.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+                public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                    refreshLinkPreview.run();
+                }
+                public void onNothingSelected(AdapterView<?> parent){}
+            });
+            if(frequencyChoice!=null)frequencyChoice.setOnItemSelectedListener(
+                    new AdapterView.OnItemSelectedListener(){
+                        public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                            refreshLinkPreview.run();
+                        }
+                        public void onNothingSelected(AdapterView<?> parent){}
+                    });
+            if(linkMatchingManualToggle!=null)
+                linkMatchingManualToggle.setOnCheckedChangeListener((button,checked)->refreshLinkPreview.run());
+            if(recurringToggle!=null)recurringToggle.setOnCheckedChangeListener((button,checked)->{
+                if(recurringOptionsView!=null)
+                    recurringOptionsView.setVisibility(checked?View.VISIBLE:View.GONE);
+                refreshLinkPreview.run();
+            });
+            refreshLinkPreview.run();
+        }
         showFormDialog(existing==null?("הוספת "+("INCOME".equals(type)?"הכנסה":"הוצאה")):"עריכת תנועה",
                 form,existing==null?"שמירה":"עדכון",()->{
             long value=parseMoney(amount.getText().toString());
@@ -1433,6 +1473,41 @@ public class MainActivity extends Activity {
             render();
             return true;
         });
+    }
+
+    private void refreshManualRecurringLinkPreview(TextView preview,EditText amount,Spinner category,
+            EditText date,Spinner frequency,CheckBox linkMatchingManual,CheckBox recurringToggle,
+            long firstTransactionId,String transactionType) {
+        if(preview==null)return;
+        if(recurringToggle!=null&&!recurringToggle.isChecked()) {
+            preview.setText("הפעל את האפשרות המחזורית כדי לראות את מספר התנועות שיקושרו.");
+            return;
+        }
+        if(linkMatchingManual==null||!linkMatchingManual.isChecked()) {
+            preview.setText("התנועות הידניות הקיימות לא ישויכו. אם כבר הזנת חיובים לחודשים הבאים, עלולות להיווצר כפילויות.");
+            return;
+        }
+        BudgetDb.Category selected=(BudgetDb.Category)category.getSelectedItem();
+        if(selected==null||frequency==null||frequency.getSelectedItemPosition()<0) {
+            preview.setText("בחר קטגוריה ותדירות כדי לחשב את השיוך.");
+            return;
+        }
+        Long cents=MoneyParser.parseCents(amount.getText().toString());
+        String isoDate=DateFormats.toIso(date.getText().toString().trim());
+        if(cents==null||cents<=0||isoDate==null) {
+            preview.setText("הזן סכום ותאריך תקינים כדי לחשב את השיוך.");
+            return;
+        }
+        try {
+            String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
+            int count=db.previewMatchingManualOccurrences(firstTransactionId,transactionType,cents,
+                    selected.id,isoDate,frequencyCode);
+            preview.setText(count==0
+                    ?"לא נמצאו תנועות ידניות נוספות שמתאימות להוראה."
+                    :"נמצאו "+count+" תנועות ידניות מתאימות. הן ישויכו להוראה במקום ליצור עבורן חיובים כפולים.");
+        } catch(Exception error) {
+            preview.setText("לא ניתן לחשב כרגע את מספר התנועות המתאימות. הנתונים לא שונו.");
+        }
     }
 
     private class RecurrenceEndControls {

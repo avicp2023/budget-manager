@@ -23,13 +23,15 @@
 ### אמינות הוראות, גיבוי ואבטחה — גרסה 2.8.15
 - בחירת קובץ לגיבוי, שחזור, CSV, Excel או ייבוא אייקון נשמרת בזמן פתיחת נעילת PIN, והפעולה ממשיכה לאחר פתיחת הנעילה.
 - נתוני פעולת הקובץ וטווחי דוחות Excel נשמרים גם כאשר Android יוצר מחדש את מסך האפליקציה.
-- תיקון מעבר מתדירות חודשית לדו־חודשית או שנתית, כך שחיובים ישנים אינם דוחים את מועד החיוב החדש. תנועות עתידיות מתאימות נשמרות; אחרות נשארות כתנועות עצמאיות.
+- תיקון מעבר מתדירות חודשית לדו־חודשית או שנתית, תוך שמירה על יום העוגן המקורי כאשר מועד החיוב לא שונה ידנית. תיקון אוטומטי גם להוראות שנתיות קיימות שנפגעו מהתנהגות הגרסה הישנה. תנועות עתידיות לא מתאימות נשמרות כתנועות עצמאיות.
 - עריכת הוראה שהסתיימה מאפשרת שינוי פרטים בלי להאריך אוטומטית את תאריך הסיום.
-- ניתן לשייך תנועות ידניות קיימות להוראה חדשה כדי למנוע כפילויות.
+- לפני הפיכת תנועה ידנית למחזורית מוצג מספר התנועות הקיימות שיקושרו למניעת כפילויות.
+- מחיקת הוראה משאירה את התנועות הקודמות כרגילות; אפשר להפוך אותן שוב למחזוריות.
 - נוספו הגנות נגד חיובים כפולים, קטגוריות כפולות וסכומים או תקציבים חריגים; נתמכים פסיקים עשרוניים ומפרידי אלפים תקינים.
 - תקציבי קטגוריות, סיכום שבועי, מאזן כולל ותוויות סטטיסטיקה מציגים נתונים באופן עקבי יותר.
 - שופרו שמירת מצב החיפוש והסינון, התראות על הוצאות גבוהות והגנת צילום מסך כאשר PIN פעיל.
-- מסד הנתונים שודרג לגרסה 9, תוך תמיכה בנתונים ובגיבויים קיימים.
+- מסד הנתונים שודרג לגרסה 10, תוך תמיכה בנתונים ובגיבויים קיימים; הוראות שנתיות שנפגעו מהמעבר הישן מתוקנות בעת השדרוג.
+- תהליך אימות מפתח החתימה מסיר אוטומטית את מטמון החתימה הישן לפי המפתח המדויק.
 
 ### יציבות הוראות, PIN ותקציב שנתי — גרסה 2.8.14
 - תיקון שמירת יום העוגן בהוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, כדי למנוע סחיפת מועדים.
@@ -160,13 +162,15 @@
 ### Recurring schedules, backup and security reliability — version 2.8.15
 - File selection for backup, restore, CSV, Excel or category-icon import is retained during PIN unlock, and the operation resumes afterward.
 - Pending file-operation data and Excel date ranges survive Android Activity recreation.
-- Fixed monthly-to-bimonthly and monthly-to-yearly schedule changes so old monthly charges cannot push the new due date forward. Future rows matching the new schedule are retained; other rows remain as standalone transactions.
+- Fixed monthly-to-bimonthly and monthly-to-yearly changes to preserve the original anniversary when the next-due date is not manually edited. An automatic database migration also repairs affected annual rules from the prior behavior. Future rows outside the new cadence remain as standalone transactions.
 - Expired recurring instructions can have their details edited without silently extending the end date.
-- Existing manual transactions can be linked to a new recurring instruction to avoid duplicates.
+- A preview shows how many matching manual transactions will be linked before converting a transaction to recurring.
+- Deleting a recurring instruction now detaches its existing transactions as ordinary ledger entries, so they can be converted into a new recurring instruction.
 - Added protection against duplicate recurring charges, duplicate category names and oversized transaction/budget amounts; valid decimal commas and thousands separators are supported.
 - Improved category-budget meters, weekly summaries, aggregate balance details and statistics labels.
 - Improved transaction search/filter state retention, high-expense notices and screenshot protection while PIN is enabled.
-- Database schema version 9 preserves compatibility with existing data and backups.
+- Database schema version 10 preserves existing data and backups and repairs identifiable annual due-date drift caused by the older monthly-to-yearly transition.
+- The signing-key verification workflow automatically removes the retired signing-key cache by its exact key.
 
 ### Recurring schedule, PIN and annual budget reliability — version 2.8.14
 - Fixed recurring anchor-date drift for budget cycles starting on days 29, 30 or 31.

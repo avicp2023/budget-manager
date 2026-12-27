@@ -20,7 +20,7 @@ import java.util.Set;
 
 public class BudgetDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "budget_manager.db";
-    private static final int DB_VERSION = 9;
+    private static final int DB_VERSION = 10;
     private static final int MAX_RECURRENCE_ADVANCES_PER_RULE = 100_000;
     private static final int MAX_RECURRING_CATCH_UP_PER_RULE = 5_000;
 
@@ -106,6 +106,102 @@ public class BudgetDb extends SQLiteOpenHelper {
             // frequency window after a rule is edited.
             db.execSQL("UPDATE recurring SET schedule_start_date=COALESCE(NULLIF(next_due,''),NULLIF(start_date,''),NULLIF(anchor_date,'')) WHERE schedule_start_date IS NULL OR TRIM(schedule_start_date)=''");
         }
+        if (oldVersion < 10 && newVersion >= 10) {
+            repairLegacyMonthlyToYearlyTransitions(db);
+        }
+    }
+
+    /**
+     * Repairs yearly schedules produced by the old monthly-to-yearly conversion bug.
+     * That bug copied the next monthly date into both anchor_date and schedule_start_date.
+     * The migration only acts on the recognizable pattern where that copied date is
+     * exactly one monthly step after the latest recorded occurrence and the original
+     * start date is in a different month/day. Future rows outside the corrected annual
+     * due month become standalone transactions rather than being deleted.
+     */
+    private void repairLegacyMonthlyToYearlyTransitions(SQLiteDatabase database) {
+        List<ContentValues> candidates=new ArrayList<>();
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,start_date,anchor_date,next_due,schedule_start_date,end_date,active " +
+                        "FROM recurring WHERE frequency='YEARLY'",
+                null)) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("_id",c.getLong(0));
+                row.put("start_date",c.getString(1));
+                row.put("anchor_date",c.getString(2));
+                row.put("next_due",c.getString(3));
+                row.put("schedule_start_date",c.getString(4));
+                row.put("end_date",c.getString(5));
+                row.put("active",c.getInt(6));
+                candidates.add(row);
+            }
+        }
+
+        int repaired=0;
+        int cycleStartDay=budgetCycleStartDay(database);
+        for(ContentValues row:candidates) {
+            String startText=row.getAsString("start_date");
+            String anchorText=row.getAsString("anchor_date");
+            String nextText=row.getAsString("next_due");
+            String scheduleStartText=row.getAsString("schedule_start_date");
+            if(startText==null||anchorText==null||nextText==null||
+                    !nextText.equals(anchorText)||!nextText.equals(scheduleStartText))continue;
+
+            LocalDate originalStart,storedAnchor,storedNext;
+            try {
+                originalStart=LocalDate.parse(startText);
+                storedAnchor=LocalDate.parse(anchorText);
+                storedNext=LocalDate.parse(nextText);
+            } catch(Exception invalid) {
+                continue;
+            }
+            if(originalStart.getMonthValue()==storedAnchor.getMonthValue()&&
+                    originalStart.getDayOfMonth()==storedAnchor.getDayOfMonth())continue;
+
+            long id=row.getAsLong("_id");
+            String latestRecorded=null;
+            String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
+            try(Cursor c=database.rawQuery(
+                    "SELECT MAX("+dueExpression+") FROM transactions WHERE recurring_id=? AND "+
+                            dueExpression+"<=?",
+                    new String[]{String.valueOf(id),LocalDate.now().toString()})) {
+                if(c.moveToFirst()&&!c.isNull(0))latestRecorded=c.getString(0);
+            }
+            if(latestRecorded==null||latestRecorded.trim().isEmpty())continue;
+
+            LocalDate lastRecorded;
+            try { lastRecorded=LocalDate.parse(latestRecorded); }
+            catch(Exception invalid) { continue; }
+            LocalDate oldMonthlyNext=RecurringDates.nextInBudgetCycle(
+                    lastRecorded,"MONTHLY",originalStart,cycleStartDay);
+            if(!storedNext.equals(oldMonthlyNext))continue;
+
+            LocalDate correctedNext=originalStart;
+            int advances=0;
+            while(!correctedNext.isAfter(lastRecorded)) {
+                if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                    throw new IllegalStateException("Legacy annual schedule exceeds migration safety limit");
+                LocalDate following=RecurringDates.next(correctedNext,"YEARLY",originalStart);
+                if(!following.isAfter(correctedNext))
+                    throw new IllegalStateException("Legacy annual schedule did not advance");
+                correctedNext=following;
+            }
+
+            ContentValues update=new ContentValues();
+            update.put("anchor_date",originalStart.toString());
+            update.put("next_due",correctedNext.toString());
+            update.put("schedule_start_date",correctedNext.toString());
+            String endText=row.getAsString("end_date");
+            if(row.getAsInteger("active")==1&&endText!=null&&!endText.trim().isEmpty()&&
+                    correctedNext.isAfter(LocalDate.parse(endText)))
+                update.put("active",0);
+            database.update("recurring",update,"_id=?",new String[]{String.valueOf(id)});
+            reconcileFutureTransactionsForNewFrequency(database,id,correctedNext,"YEARLY",originalStart);
+            repaired++;
+            Log.i("BudgetDb","Repaired legacy monthly-to-yearly schedule for recurring rule "+id);
+        }
+        if(repaired>0)Log.i("BudgetDb","Repaired "+repaired+" legacy annual recurring schedule(s)");
     }
 
     private void ensureSeed(SQLiteDatabase db, String name, String icon, String type) {
@@ -396,8 +492,40 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
+    /** Counts matching manual transactions without modifying any data. */
+    public int previewMatchingManualOccurrences(long firstTransactionId,String type,long amount,
+            long categoryId,String firstDate,String frequency) {
+        if(firstTransactionId<=0||categoryId<=0||amount<=0)
+            throw new IllegalArgumentException("נתוני התנועה אינם תקינים");
+        LocalDate anchor=LocalDate.parse(firstDate);
+        LocalDate firstNextDue=nextDate(anchor,frequency,anchor);
+        return findMatchingManualOccurrences(getReadableDatabase(),firstTransactionId,type,amount,
+                categoryId,anchor,firstNextDue,frequency).size();
+    }
+
     private int linkMatchingManualOccurrences(SQLiteDatabase database,long recurringId,long firstTransactionId,
             String type,long amount,long categoryId,LocalDate firstDate,LocalDate firstNextDue,String frequency) {
+        List<ContentValues> matches=findMatchingManualOccurrences(database,firstTransactionId,type,amount,
+                categoryId,firstDate,firstNextDue,frequency);
+        int linked=0;
+        for(ContentValues match:matches) {
+            ContentValues link=new ContentValues();
+            link.put("recurring_id",recurringId);
+            link.put("recurring_due",match.getAsString("matched_due"));
+            if(database.update("transactions",link,"_id=? AND recurring_id=0",
+                    new String[]{String.valueOf(match.getAsLong("_id"))})==1)linked++;
+        }
+        return linked;
+    }
+
+    /**
+     * Shared matching logic for the preview and the actual linking operation. Each
+     * manual transaction can occupy at most one occurrence period, preventing a
+     * preview from promising links that the save operation would not perform.
+     */
+    private List<ContentValues> findMatchingManualOccurrences(SQLiteDatabase database,
+            long firstTransactionId,String type,long amount,long categoryId,LocalDate firstDate,
+            LocalDate firstNextDue,String frequency) {
         List<ContentValues> candidates=new ArrayList<>();
         try(Cursor c=database.rawQuery(
                 "SELECT _id,date FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? " +
@@ -406,12 +534,13 @@ public class BudgetDb extends SQLiteOpenHelper {
                         String.valueOf(categoryId),firstDate.toString()})) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();
-                row.put("_id",c.getLong(0));row.put("date",c.getString(1));
+                row.put("_id",c.getLong(0));
+                row.put("date",c.getString(1));
                 candidates.add(row);
             }
         }
+        List<ContentValues> matches=new ArrayList<>();
         LocalDate due=firstNextDue;
-        int linked=0;
         int cycleStartDay=budgetCycleStartDay(database);
         for(ContentValues row:candidates) {
             LocalDate recordedDate=LocalDate.parse(row.getAsString("date"));
@@ -434,21 +563,18 @@ public class BudgetDb extends SQLiteOpenHelper {
                     due=following;
                     continue;
                 }
-                ContentValues link=new ContentValues();
-                link.put("recurring_id",recurringId);
-                link.put("recurring_due",due.toString());
-                if(database.update("transactions",link,"_id=? AND recurring_id=0",
-                        new String[]{String.valueOf(row.getAsLong("_id"))})==1) {
-                    linked++;
-                    LocalDate following=nextDate(due,frequency,firstDate);
-                    if(!following.isAfter(due))
-                        throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
-                    due=following;
-                }
+                ContentValues match=new ContentValues();
+                match.put("_id",row.getAsLong("_id"));
+                match.put("matched_due",due.toString());
+                matches.add(match);
+                LocalDate following=nextDate(due,frequency,firstDate);
+                if(!following.isAfter(due))
+                    throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
+                due=following;
                 break;
             }
         }
-        return linked;
+        return matches;
     }
 
     private long addTransaction(String type, long amount, long categoryId, String categoryName, String categoryIcon, String note, String date, String payment, long recurringId, String recurringDue) {
@@ -963,9 +1089,17 @@ public class BudgetDb extends SQLiteOpenHelper {
             requireValidAmount(amount);
             RecurringRule existing=recurringRule(id);
             if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
+            boolean frequencyChanged=!existing.frequency.equals(frequency);
+            boolean nextDateUnchanged=nextDue.equals(existing.nextDue);
             LocalDate requestedNext=LocalDate.parse(nextDue);
-            LocalDate anchor=nextDue.equals(existing.nextDue)
+            LocalDate anchor=nextDateUnchanged
                     ?parseAnchor(existing.anchorDate,existing.nextDue):requestedNext;
+            // When the user changes only the frequency, keep the original calendar
+            // anniversary. For example, a monthly rule first charged on 27 Dec must
+            // become due on 27 Dec next year, not inherit the old monthly slot of 27 Jan.
+            if(frequencyChanged&&nextDateUnchanged)
+                requestedNext=nextDueAfterLatestRecordedOccurrence(
+                        database,id,frequency,anchor,requestedNext);
             anchor=RecurringDates.alignAnchorToCurrentDue(requestedNext,frequency,anchor,
                     budgetCycleStartDay(database));
             LocalDate originalStart=parseAnchor(existing.startDate,existing.anchorDate);
@@ -1002,7 +1136,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalArgumentException("תאריך הסיום אינו יכול להיות לפני מועד החיוב הבא");
 
             ContentValues v=new ContentValues();
-            if(!existing.frequency.equals(frequency)) {
+            if(frequencyChanged) {
                 v.put("schedule_start_date",requestedNext.toString());
                 reconcileFutureTransactionsForNewFrequency(database,id,requestedNext,frequency,anchor);
             }
@@ -1218,7 +1352,26 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
-    public void deleteRecurring(long id) { getWritableDatabase().delete("recurring", "_id=?", new String[]{String.valueOf(id)}); }
+    /**
+     * Delete the recurring instruction but preserve its recorded occurrences as
+     * ordinary transactions. This keeps the financial history while allowing a
+     * former occurrence to be converted into a new recurring instruction.
+     */
+    public void deleteRecurring(long id) {
+        SQLiteDatabase database=getWritableDatabase();
+        database.beginTransaction();
+        try {
+            ContentValues detached=new ContentValues();
+            detached.put("recurring_id",0);
+            detached.putNull("recurring_due");
+            database.update("transactions",detached,"recurring_id=?",
+                    new String[]{String.valueOf(id)});
+            database.delete("recurring","_id=?",new String[]{String.valueOf(id)});
+            database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+    }
 
     public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
@@ -1410,7 +1563,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT _id,COALESCE(NULLIF(recurring_due,''),date) AS slot " +
                         "FROM transactions WHERE recurring_id=? AND COALESCE(NULLIF(recurring_due,''),date)>? " +
                         "ORDER BY slot,_id",
-                new String[]{String.valueOf(recurringId),firstDue.toString()})) {
+                new String[]{String.valueOf(recurringId),LocalDate.now().toString()})) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();
                 row.put("_id",c.getLong(0));row.put("slot",c.getString(1));rows.add(row);
@@ -1480,6 +1633,38 @@ public class BudgetDb extends SQLiteOpenHelper {
     private static boolean sameNullableText(String first,String second) {
         String a=first==null?"":first.trim(),b=second==null?"":second.trim();
         return a.equals(b);
+    }
+
+    /**
+     * Finds the next slot for a newly selected frequency using the original schedule
+     * anchor, after the latest occurrence already recorded as of today. This is used
+     * only when the user leaves the prefilled next-due date unchanged while changing
+     * frequency; an explicitly edited date remains authoritative.
+     */
+    private LocalDate nextDueAfterLatestRecordedOccurrence(SQLiteDatabase database,long recurringId,
+            String frequency,LocalDate anchor,LocalDate fallback) {
+        String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
+        String latest=null;
+        try(Cursor c=database.rawQuery(
+                "SELECT MAX("+dueExpression+") FROM transactions WHERE recurring_id=? AND "+
+                        dueExpression+"<=?",
+                new String[]{String.valueOf(recurringId),LocalDate.now().toString()})) {
+            if(c.moveToFirst()&&!c.isNull(0))latest=c.getString(0);
+        }
+        if(latest==null||latest.trim().isEmpty())return fallback;
+
+        LocalDate lastRecorded=LocalDate.parse(latest);
+        LocalDate candidate=anchor;
+        int advances=0;
+        while(!candidate.isAfter(lastRecorded)) {
+            if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                throw new IllegalStateException("Recurring schedule exceeds its safety limit while changing frequency");
+            LocalDate following=nextDate(candidate,frequency,anchor);
+            if(!following.isAfter(candidate))
+                throw new IllegalStateException("Recurring schedule did not advance while changing frequency");
+            candidate=following;
+        }
+        return candidate;
     }
 
     /** Finds the first recurrence slot not already occupied by another charge from this rule. */

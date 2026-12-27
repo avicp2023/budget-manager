@@ -55,7 +55,10 @@ public class BudgetDbInvariantTest {
             assertTrue(c.moveToFirst());
             oldRecurringId=c.getLong(0);
         }
-        db.deleteRecurring(oldRecurringId);
+        // Simulate a backup created by an older app version, where deleting a rule
+        // left its ID on historical transactions. Restore must still reserve that ID.
+        db.getWritableDatabase().delete("recurring","_id=?",
+                new String[]{String.valueOf(oldRecurringId)});
         String backup=db.exportJson();
 
         db.close();
@@ -80,6 +83,48 @@ public class BudgetDbInvariantTest {
                 new String[]{String.valueOf(oldRecurringId)})) {
             assertTrue(c.moveToFirst());
             assertEquals(1,c.getInt(0));
+        }
+    }
+
+
+    @Test public void deletingRecurringRuleKeepsOccurrencesAndAllowsRecreation() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDate=LocalDate.now().minusMonths(2);
+        long firstId=db.addTransactionWithRecurring("EXPENSE",20000,category,"חיוב ראשון",
+                firstDate.toString(),"כרטיס אשראי","MONTHLY","","NONE",0);
+        LocalDate secondDate=firstDate.plusMonths(1);
+        db.addTransaction("EXPENSE",20000,category,"חיוב שני",
+                secondDate.toString(),"כרטיס אשראי");
+
+        long oldRuleId;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(firstId)})) {
+            assertTrue(c.moveToFirst());
+            oldRuleId=c.getLong(0);
+        }
+
+        db.deleteRecurring(oldRuleId);
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(firstId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("deleted rule occurrences should become ordinary transactions",0L,c.getLong(0));
+            assertTrue("recurring due marker should be cleared",c.isNull(1));
+        }
+        assertEquals("both financial records must remain",2,db.transactions("","EXPENSE").size());
+        assertTrue("the deleted instruction must no longer exist",db.recurringRules().isEmpty());
+
+        long newRuleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",20000,category,
+                "חיוב שנתי חדש",firstDate.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,true);
+        assertTrue(newRuleId>0);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(newRuleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the matching existing transaction should be linked, not duplicated",
+                    2,c.getInt(0));
         }
     }
 
@@ -422,6 +467,96 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("renaming a category to an existing name must be rejected");
     }
 
+
+
+    @Test public void versionTenMigrationRepairsLegacyAnnualDateDriftAndPreservesTransactions() {
+        android.database.sqlite.SQLiteDatabase legacy=context.openOrCreateDatabase("legacy_v9_annual.db",0,null);
+        try {
+            legacy.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY, frequency TEXT NOT NULL, " +
+                    "start_date TEXT NOT NULL, anchor_date TEXT NOT NULL, next_due TEXT NOT NULL, " +
+                    "schedule_start_date TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL)");
+            legacy.execSQL("CREATE TABLE transactions (_id INTEGER PRIMARY KEY, recurring_id INTEGER NOT NULL, " +
+                    "recurring_due TEXT, date TEXT NOT NULL)");
+            legacy.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            ContentValues setting=new ContentValues();
+            setting.put("key","budget_cycle_start_day");setting.put("value","15");
+            legacy.insertOrThrow("settings",null,setting);
+
+            LocalDate originalDue=LocalDate.now();
+            LocalDate oldMonthlyNext=RecurringDates.nextInBudgetCycle(
+                    originalDue,"MONTHLY",originalDue,15);
+            LocalDate expectedAnnualNext=originalDue.plusYears(1);
+            ContentValues rule=new ContentValues();
+            rule.put("_id",41);rule.put("frequency","YEARLY");
+            rule.put("start_date",originalDue.toString());
+            rule.put("anchor_date",oldMonthlyNext.toString());
+            rule.put("next_due",oldMonthlyNext.toString());
+            rule.put("schedule_start_date",oldMonthlyNext.toString());
+            rule.put("end_date","");rule.put("active",1);
+            legacy.insertOrThrow("recurring",null,rule);
+
+            ContentValues recorded=new ContentValues();
+            recorded.put("_id",1);recorded.put("recurring_id",41);
+            recorded.put("recurring_due",originalDue.toString());
+            recorded.put("date",originalDue.toString());
+            legacy.insertOrThrow("transactions",null,recorded);
+            ContentValues oldFutureMonthly=new ContentValues();
+            oldFutureMonthly.put("_id",2);oldFutureMonthly.put("recurring_id",41);
+            oldFutureMonthly.put("recurring_due",oldMonthlyNext.toString());
+            oldFutureMonthly.put("date",oldMonthlyNext.toString());
+            legacy.insertOrThrow("transactions",null,oldFutureMonthly);
+
+            db.onUpgrade(legacy,9,10);
+
+            try(Cursor c=legacy.rawQuery(
+                    "SELECT anchor_date,next_due,schedule_start_date FROM recurring WHERE _id=41",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals(originalDue.toString(),c.getString(0));
+                assertEquals(expectedAnnualNext.toString(),c.getString(1));
+                assertEquals(expectedAnnualNext.toString(),c.getString(2));
+            }
+            try(Cursor c=legacy.rawQuery(
+                    "SELECT recurring_id,recurring_due FROM transactions WHERE _id=2",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("the old monthly row must remain as an ordinary future transaction",
+                        0L,c.getLong(0));
+                assertTrue(c.isNull(1));
+            }
+            try(Cursor c=legacy.rawQuery("SELECT COUNT(*) FROM transactions",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("migration must preserve both transaction records",2,c.getInt(0));
+            }
+        } finally {
+            legacy.close();
+            context.deleteDatabase("legacy_v9_annual.db");
+        }
+    }
+
+    @Test public void changingMonthlyRuleToYearlyWithoutEditingNextDateKeepsOriginalAnniversary() {
+        db.setSetting("budget_cycle_start_day","1");
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstRecorded=LocalDate.now().minusDays(1);
+        long transactionId=db.addTransactionWithRecurring("EXPENSE",20000,category,"תשלום שנתי",
+                firstRecorded.toString(),"כרטיס אשראי","MONTHLY","","NONE",0);
+        long recurringId;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(transactionId)})) {
+            assertTrue(c.moveToFirst());
+            recurringId=c.getLong(0);
+        }
+        BudgetDb.RecurringRule monthly=db.recurringRule(recurringId);
+        assertEquals(firstRecorded.plusMonths(1).toString(),monthly.nextDue);
+
+        db.updateRecurring(recurringId,"EXPENSE",20000,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",monthly.nextDue,"","NONE",0);
+
+        BudgetDb.RecurringRule yearly=db.recurringRule(recurringId);
+        assertEquals("YEARLY",yearly.frequency);
+        assertEquals("the new annual due should use the original transaction anniversary",
+                firstRecorded.plusYears(1).toString(),yearly.nextDue);
+    }
+
     @Test public void changingMonthlyRuleToYearlyIgnoresOldHistoryWhenProcessingSelectedDue() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
@@ -559,6 +694,16 @@ public class BudgetDbInvariantTest {
             dates.add(date.toString());
             db.addTransaction("EXPENSE",10000,category,"ידני",
                     date.toString(),"כרטיס אשראי");
+        }
+
+        assertEquals("preview should count all four matching manual months without changing them",
+                4,db.previewMatchingManualOccurrences(firstId,"EXPENSE",10000,category.id,
+                        firstDate.toString(),"MONTHLY"));
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date>?",
+                new String[]{firstDate.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("preview must not modify existing transactions",4,c.getInt(0));
         }
 
         long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",10000,category,"שכירות",
