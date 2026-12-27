@@ -74,8 +74,16 @@ jobs:
           fi
 
           TAG="v$VERSION_NAME"
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" > "$RUNNER_TEMP/tag-check.txt" 2> "$RUNNER_TEMP/tag-check-error.txt"
+          TAG_CHECK_STATUS=$?
+          set -e
+          if [[ "$TAG_CHECK_STATUS" -eq 0 ]]; then
             echo "::error::Tag $TAG already exists. A published version must never be overwritten."
+            exit 1
+          elif [[ "$TAG_CHECK_STATUS" -ne 2 ]]; then
+            echo "::error::Could not verify whether tag $TAG already exists. Refusing to publish."
+            cat "$RUNNER_TEMP/tag-check-error.txt"
             exit 1
           fi
 
