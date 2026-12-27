@@ -313,6 +313,20 @@ public class BudgetDb extends SQLiteOpenHelper {
                                                String note, String date, String payment,
                                                String frequency, String endDate,
                                                String endMode, int durationMonths) {
+        return updateTransactionWithRecurring(id,type,amount,category,note,date,payment,
+                frequency,endDate,endMode,durationMonths,false);
+    }
+
+    /**
+     * Converts a normal transaction into a recurring instruction. When requested,
+     * matching manually-entered occurrences are linked to the new rule so recurring
+     * processing does not create duplicate rows for those same periods.
+     */
+    public long updateTransactionWithRecurring(long id, String type, long amount, Category category,
+                                               String note, String date, String payment,
+                                               String frequency, String endDate,
+                                               String endMode, int durationMonths,
+                                               boolean linkMatchingManualTransactions) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
@@ -359,11 +373,61 @@ public class BudgetDb extends SQLiteOpenHelper {
                     "_id=? AND recurring_id=0",new String[]{String.valueOf(id)});
             if(changed!=1)
                 throw new IllegalArgumentException("התנועה השתנתה או כבר שויכה להוראה מחזורית");
+            if(linkMatchingManualTransactions)
+                linkMatchingManualOccurrences(database,ruleId,id,type,amount,category.id,
+                        anchorDate,nextDue,frequency);
             database.setTransactionSuccessful();
             return ruleId;
         } finally {
             database.endTransaction();
         }
+    }
+
+    private int linkMatchingManualOccurrences(SQLiteDatabase database,long recurringId,long firstTransactionId,
+            String type,long amount,long categoryId,LocalDate firstDate,LocalDate firstNextDue,String frequency) {
+        List<ContentValues> candidates=new ArrayList<>();
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,date FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? " +
+                        "AND amount=? AND category_id=? AND date>? ORDER BY date,_id LIMIT 10000",
+                new String[]{String.valueOf(firstTransactionId),type,String.valueOf(amount),
+                        String.valueOf(categoryId),firstDate.toString()})) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("_id",c.getLong(0));row.put("date",c.getString(1));
+                candidates.add(row);
+            }
+        }
+        LocalDate due=firstNextDue;
+        int linked=0;
+        int cycleStartDay=budgetCycleStartDay(database);
+        for(ContentValues row:candidates) {
+            LocalDate recordedDate=LocalDate.parse(row.getAsString("date"));
+            for(int advances=0;advances<MAX_RECURRENCE_ADVANCES_PER_RULE;advances++) {
+                LocalDate periodStart=RecurringDates.recurringPeriodStart(due,frequency,cycleStartDay);
+                LocalDate periodEnd=RecurringDates.recurringPeriodEnd(due,frequency,cycleStartDay);
+                if(recordedDate.isBefore(periodStart))break;
+                if(!recordedDate.isBefore(periodEnd)) {
+                    LocalDate following=nextDate(due,frequency,firstDate);
+                    if(!following.isAfter(due))
+                        throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
+                    due=following;
+                    continue;
+                }
+                ContentValues link=new ContentValues();
+                link.put("recurring_id",recurringId);
+                link.put("recurring_due",due.toString());
+                if(database.update("transactions",link,"_id=? AND recurring_id=0",
+                        new String[]{String.valueOf(row.getAsLong("_id"))})==1) {
+                    linked++;
+                    LocalDate following=nextDate(due,frequency,firstDate);
+                    if(!following.isAfter(due))
+                        throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
+                    due=following;
+                }
+                break;
+            }
+        }
+        return linked;
     }
 
     private long addTransaction(String type, long amount, long categoryId, String categoryName, String categoryIcon, String note, String date, String payment, long recurringId, String recurringDue) {
