@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   verify-and-build:
@@ -36,6 +37,30 @@ jobs:
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # gradle/actions v4.4.3
         with:
           gradle-version: '8.7'
+
+      - name: Remove retired signing-key cache
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETIRED_CACHE_KEY: budget-manager-debug-keystore-v1
+        run: |
+          set -euo pipefail
+          CACHE_PATH="repos/${GITHUB_REPOSITORY}/actions/caches?key=${RETIRED_CACHE_KEY}&per_page=100"
+          BEFORE=$(gh api "$CACHE_PATH")
+          COUNT=$(jq -r '.total_count // 0' <<< "$BEFORE")
+          if [[ "$COUNT" -gt 0 ]]; then
+            echo "Removing $COUNT retired signing-key cache entr$( [[ "$COUNT" -eq 1 ]] && echo y || echo ies )."
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/caches?key=${RETIRED_CACHE_KEY}" >/dev/null
+          else
+            echo "No retired signing-key cache found."
+          fi
+          AFTER=$(gh api "$CACHE_PATH")
+          REMAINING=$(jq -r '.total_count // 0' <<< "$AFTER")
+          if [[ "$REMAINING" -ne 0 ]]; then
+            echo "::error::The retired signing-key cache still exists after cleanup."
+            exit 1
+          fi
+          echo "Verified: no cache remains with the retired signing-key cache key."
 
       - name: Resolve current app version
         id: app-version
