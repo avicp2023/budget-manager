@@ -3247,16 +3247,24 @@ public class MainActivity extends Activity {
     }
 
     private void restoreLatestSafetyBackup() {
-        runFileIoOperation("בודק את עותק הבטיחות האחרון...",()->{
+        runFileIoOperation("בודק את עותקי הבטיחות...",()->{
             List<String> backups=new ArrayList<>();
             for(String name:fileList())if(name.startsWith("before-restore-")&&name.endsWith(".json"))backups.add(name);
             java.util.Collections.sort(backups);
             if(backups.isEmpty())throw new IllegalStateException("לא נמצא עותק בטיחות פנימי לשחזור.");
-            String latest=backups.get(backups.size()-1);
-            String json;
-            try(InputStream in=openFileInput(latest)) { json=BackupJsonReader.readUtf8(in); }
-            String summary=db.previewBackup(json);
-            return new RestorePreviewData(json,summary+"\\nעותק בטיחות: "+latest);
+            Exception lastFailure=null;
+            for(int i=backups.size()-1;i>=0;i--) {
+                String candidate=backups.get(i);
+                try(InputStream in=openFileInput(candidate)) {
+                    String json=BackupJsonReader.readUtf8(in);
+                    String summary=db.previewBackup(json);
+                    return new RestorePreviewData(json,summary+"\\nעותק בטיחות: "+candidate);
+                } catch(Exception invalidCopy) {
+                    lastFailure=invalidCopy;
+                }
+            }
+            throw new IllegalStateException("לא נמצא עותק בטיחות תקין מבין העותקים השמורים.",
+                    lastFailure);
         },this::showRestorePreview);
     }
 
@@ -3264,10 +3272,17 @@ public class MainActivity extends Activity {
         runFileIoOperation("שומר עותק בטיחות ומשחזר את הנתונים...",()->{
             String safetyBackup=db.exportJson();
             db.previewBackup(safetyBackup);
-            try(OutputStream out=openFileOutput(
-                    "before-restore-"+System.currentTimeMillis()+".json",MODE_PRIVATE)) {
+            String safetyName="before-restore-"+System.currentTimeMillis()+".json";
+            String temporaryName=safetyName+".tmp";
+            try(OutputStream out=openFileOutput(temporaryName,MODE_PRIVATE)) {
                 out.write(safetyBackup.getBytes(StandardCharsets.UTF_8));
                 out.flush();
+            }
+            java.io.File temporaryFile=new java.io.File(getFilesDir(),temporaryName);
+            java.io.File safetyFile=new java.io.File(getFilesDir(),safetyName);
+            if(!temporaryFile.renameTo(safetyFile)) {
+                temporaryFile.delete();
+                throw new IllegalStateException("לא ניתן לשמור את עותק הבטיחות לפני השחזור.");
             }
             pruneRestoreSafetyBackups();
             db.importJson(backupJson);
