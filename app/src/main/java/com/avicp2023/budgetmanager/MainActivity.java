@@ -1967,6 +1967,8 @@ public class MainActivity extends Activity {
         }
         LinearLayout container=card();
         boolean income="INCOME".equals(type);
+        String currentPeriodLabel=period==0?"היום":period==1?"השבוע":
+                period==2?"במחזור הנוכחי":period==3?"בשנה הנוכחית":"בתקופה הנוכחית";
         for(int i=0;i<items.size();i++) {
             CategoryComparison item=items.get(i);
             LinearLayout entry=new LinearLayout(this);
@@ -1990,9 +1992,9 @@ public class MainActivity extends Activity {
             int changeColor=Color.rgb(103,122,148);
             String changeText;
             if(item.previous==0 && item.current==0) {
-                changeText="ללא פעילות בשני המחזורים";
+                changeText="ללא פעילות בשתי התקופות";
             } else if(item.previous==0) {
-                changeText="חדש במחזור הנוכחי";
+                changeText="חדש "+currentPeriodLabel;
                 changeColor=income?Color.rgb(53,130,111):Color.rgb(177,91,103);
             } else {
                 double percent=difference*100.0/item.previous;
