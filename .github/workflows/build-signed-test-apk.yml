@@ -17,7 +17,7 @@ on:
       source_ref:
         description: "Branch or commit to build"
         required: true
-        default: "fix/2.8.16-stages-abc"
+        default: "fix/2.8.18-release-ready"
         type: string
 
 permissions:
