@@ -1640,13 +1640,20 @@ public class MainActivity extends Activity {
     }
 
     private String resolveRecurringEndDate(RecurrenceEndControls controls,String anchorDate,LocalDate firstDue) {
+        return resolveRecurringEndDate(controls,anchorDate,firstDue,false);
+    }
+
+    private String resolveRecurringEndDate(RecurrenceEndControls controls,String anchorDate,
+            LocalDate firstDue,boolean allowAlreadyEndedRule) {
         if(controls==null)return "";
         int mode=controls.mode.getSelectedItemPosition();
         if(mode==0)return "";
         if(mode==1){
             String value=DateFormats.toIso(controls.endDate.getText().toString().trim());
             if(value==null){controls.endDate.setError("הזן תאריך סיום בפורמט DD/MM/YY");return null;}
-            if(LocalDate.parse(value).isBefore(firstDue)){controls.endDate.setError("תאריך הסיום חייב להיות ביום החיוב הראשון או אחריו");return null;}
+            if(!allowAlreadyEndedRule&&LocalDate.parse(value).isBefore(firstDue)){
+                controls.endDate.setError("תאריך הסיום חייב להיות ביום החיוב הראשון או אחריו");return null;
+            }
             return value;
         }
         String raw=controls.months.getText().toString().trim();
@@ -2886,7 +2893,7 @@ public class MainActivity extends Activity {
             if(value<=0){amount.setError("הזן סכום תקין");return false;}
             if(n==null){next.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
-            String endDate=resolveRecurringEndDate(endControls,n,LocalDate.parse(n));
+            String endDate=resolveRecurringEndDate(endControls,n,LocalDate.parse(n),existing!=null);
             if(endDate==null)return false;
             BudgetDb.Category selected=(BudgetDb.Category)cat.getSelectedItem();
             if(selected==null){toast("בחר קטגוריה");return false;}
