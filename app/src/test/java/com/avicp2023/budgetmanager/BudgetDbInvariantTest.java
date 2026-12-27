@@ -465,18 +465,29 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void changingMonthlyRuleToBimonthlyChecksOnlyTheSelectedMonth() {
+    @Test public void changingMonthlyRuleToBimonthlyDoesNotSkipTheFirstDueDuringProcessing() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate requestedDue=LocalDate.now().minusDays(1);
+        LocalDate oldMonthlyDue=requestedDue.minusMonths(1);
         long id=db.addRecurring("EXPENSE",10000,category,"חיוב",
-                "כרטיס אשראי","MONTHLY","2027-01-10","","NONE",0);
-        insertRecurringTransaction(id,10000,category,"דצמבר","2026-12-10","2026-12-10");
+                "כרטיס אשראי","MONTHLY",oldMonthlyDue.toString(),"","NONE",0);
+        insertRecurringTransaction(id,10000,category,"חיוב חודשי קודם",
+                oldMonthlyDue.toString(),oldMonthlyDue.toString());
 
         db.updateRecurring(id,"EXPENSE",10000,category,"חיוב",
-                "כרטיס אשראי","BIMONTHLY","2027-01-10","","NONE",0);
+                "כרטיס אשראי","BIMONTHLY",requestedDue.toString(),"","NONE",0);
 
-        assertEquals("2027-01-10",db.recurringRule(id).nextDue);
+        assertEquals(requestedDue.toString(),db.recurringRule(id).nextDue);
         assertEquals("BIMONTHLY",db.recurringRule(id).frequency);
+        assertTrue(db.processRecurring());
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(id),requestedDue.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("a prior monthly occurrence must not suppress the new bimonthly due",
+                    1,c.getInt(0));
+        }
     }
 
     @Test public void editingEndedRecurringRuleDetailsDoesNotRequireChangingItsEndDate() {
