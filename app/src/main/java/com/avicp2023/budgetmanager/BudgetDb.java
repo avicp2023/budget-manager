@@ -1183,8 +1183,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     throw new IllegalStateException("תאריך הסיום של ההוראה כבר עבר. יש לערוך את ההוראה לפני הפעלתה.");
                 LocalDate due=LocalDate.parse(rule.nextDue);
                 LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,
-                        parseAnchor(rule.anchorDate,rule.nextDue),
-                        budgetCycleStartDay(getReadableDatabase()));
+                        parseAnchor(rule.anchorDate,rule.nextDue));
                 int advances=0;
                 while(due.isBefore(today)) {
                     if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
