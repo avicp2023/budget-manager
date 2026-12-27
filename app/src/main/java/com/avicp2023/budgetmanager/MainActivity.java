@@ -1439,10 +1439,14 @@ public class MainActivity extends Activity {
         CheckBox linkMatchingManualToggle=linkMatchingManual;
         TextView manualLinkPreview=linkMatchingPreview;
         LinearLayout recurringOptionsView=recurrenceOptionsPanel;
+        boolean[] linkConfirmationAccepted={false};
         if(manualLinkPreview!=null) {
-            Runnable refreshLinkPreview=()->refreshManualRecurringLinkPreview(manualLinkPreview,
+            Runnable refreshLinkPreview=()->{
+                linkConfirmationAccepted[0]=false;
+                refreshManualRecurringLinkPreview(manualLinkPreview,
                     amount,note,cat,date,frequencyChoice,selectedEndControls,
                     linkMatchingManualToggle,recurringToggle,existing.id,type);
+            };
             android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 public void onTextChanged(CharSequence s,int start,int before,int count){refreshLinkPreview.run();}
@@ -1494,6 +1498,27 @@ public class MainActivity extends Activity {
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
+            if(existing!=null&&existing.recurringId==0&&makeRecurring&&
+                    linkManualTransactions&&!linkConfirmationAccepted[0]) {
+                String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
+                String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
+                if(endDate==null)return false;
+                int matches=db.previewMatchingManualOccurrences(existing.id,type,value,selected.id,
+                        dt,frequency,description,endDate);
+                if(matches>0) {
+                    showTrackedAlert(new AlertDialog.Builder(this)
+                            .setTitle("אישור שיוך תנועות קיימות")
+                            .setMessage("נמצאו "+matches+" תנועות ידניות באותה קטגוריה, בסכום זהה ובתקופות החיוב של ההוראה. תיאורים שונים אינם מונעים שיוך. השיוך ימנע יצירת חיובים כפולים.\n\nבדוק שמספר זה מתאים לסדרה שרצית להפוך להוראה קבועה. לאחר האישור לחץ שוב על שמירה להשלמת הפעולה.")
+                            .setNegativeButton("ביטול שיוך",(d,w)->{
+                                if(linkMatchingManualToggle!=null)linkMatchingManualToggle.setChecked(false);
+                            })
+                            .setPositiveButton("אישור שיוך",(d,w)->{
+                                linkConfirmationAccepted[0]=true;
+                                toast("השיוך אושר. לחץ שוב על שמירה להשלמת הפעולה.");
+                            }).create());
+                    return false;
+                }
+            }
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
