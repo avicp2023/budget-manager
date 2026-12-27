@@ -1440,9 +1440,11 @@ public class MainActivity extends Activity {
         TextView manualLinkPreview=linkMatchingPreview;
         LinearLayout recurringOptionsView=recurrenceOptionsPanel;
         boolean[] linkConfirmationAccepted={false};
+        java.util.Set<Long> selectedManualTransactionIds=new java.util.LinkedHashSet<>();
         if(manualLinkPreview!=null) {
             Runnable refreshLinkPreview=()->{
                 linkConfirmationAccepted[0]=false;
+                selectedManualTransactionIds.clear();
                 refreshManualRecurringLinkPreview(manualLinkPreview,
                     amount,note,cat,date,frequencyChoice,selectedEndControls,
                     linkMatchingManualToggle,recurringToggle,existing.id,type);
@@ -1503,19 +1505,33 @@ public class MainActivity extends Activity {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
                 String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
                 if(endDate==null)return false;
-                int matches=db.previewMatchingManualOccurrences(existing.id,type,value,selected.id,
-                        dt,frequency,description,endDate);
-                if(matches>0) {
-                    showTrackedAlert(new AlertDialog.Builder(this)
-                            .setTitle("אישור שיוך תנועות קיימות")
-                            .setMessage("נמצאו "+matches+" תנועות ידניות באותה קטגוריה, בסכום זהה ובתקופות החיוב של ההוראה. תיאורים שונים אינם מונעים שיוך. השיוך ימנע יצירת חיובים כפולים.\n\nבדוק שמספר זה מתאים לסדרה שרצית להפוך להוראה קבועה. לאחר האישור לחץ שוב על שמירה להשלמת הפעולה.")
-                            .setNegativeButton("ביטול שיוך",(d,w)->{
-                                if(linkMatchingManualToggle!=null)linkMatchingManualToggle.setChecked(false);
-                            })
-                            .setPositiveButton("אישור שיוך",(d,w)->{
+                List<BudgetDb.ManualOccurrenceMatch> matches=db.previewMatchingManualOccurrenceDetails(
+                        existing.id,type,value,selected.id,dt,frequency,description,endDate);
+                if(!matches.isEmpty()) {
+                    String[] labels=new String[matches.size()];
+                    boolean[] selected=new boolean[matches.size()];
+                    for(int i=0;i<matches.size();i++) {
+                        BudgetDb.ManualOccurrenceMatch match=matches.get(i);
+                        String noteText=match.note==null||match.note.trim().isEmpty()
+                                ?"ללא תיאור":match.note.trim();
+                        labels[i]=DateFormats.display(match.date)+" · "+
+                                String.format(Locale.US,"%.2f ₪",match.amount/100.0)+
+                                " · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
+                        selected[i]=true;
+                    }
+                    new AlertDialog.Builder(this)
+                            .setTitle("בחירת תנועות לשיוך")
+                            .setMultiChoiceItems(labels,selected,(dialog,which,isChecked)->selected[which]=isChecked)
+                            .setNegativeButton("ביטול",null)
+                            .setPositiveButton("אישור בחירה",(dialog,which)->{
+                                selectedManualTransactionIds.clear();
+                                for(int i=0;i<matches.size();i++)
+                                    if(selected[i])selectedManualTransactionIds.add(matches.get(i).transactionId);
                                 linkConfirmationAccepted[0]=true;
-                                toast("השיוך אושר. לחץ שוב על שמירה להשלמת הפעולה.");
-                            }).create());
+                                toast("נבחרו "+selectedManualTransactionIds.size()+
+                                        " תנועות לשיוך. לחץ שוב על שמירה להשלמת הפעולה.");
+                            })
+                            .show();
                     return false;
                 }
             }
@@ -1545,7 +1561,8 @@ public class MainActivity extends Activity {
                 if(existing==null)db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
                         frequency,endDate,endMode,durationMonths);
                 else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
-                        frequency,endDate,endMode,durationMonths,linkManualTransactions);
+                        frequency,endDate,endMode,durationMonths,
+                        linkManualTransactions?selectedManualTransactionIds:java.util.Collections.emptySet());
                 processRecurringInBackground();
             } else if(existing==null)db.addTransaction(type,value,selected,description,dt,pay);
             else db.updateTransaction(existing.id,type,value,selected,description,dt,pay);
@@ -1573,10 +1590,25 @@ public class MainActivity extends Activity {
             String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
             String resolvedEnd=resolveRecurringEndDate(endControls,isoDate,LocalDate.parse(isoDate));
             if(resolvedEnd==null){preview.setText("בדוק את תאריך הסיום או את משך ההוראה.");return;}
-            int count=db.previewMatchingManualOccurrences(firstTransactionId,transactionType,cents,selected.id,isoDate,
+            List<BudgetDb.ManualOccurrenceMatch> matches=db.previewMatchingManualOccurrenceDetails(
+                    firstTransactionId,transactionType,cents,selected.id,isoDate,
                     frequencyCode,note.getText().toString().trim(),resolvedEnd);
-            preview.setText(count==0?"לא נמצאו תנועות ידניות נוספות בתקופות החיוב המתאימות."
-                    :"נמצאו "+count+" תנועות ידניות לפי סוג, קטגוריה, סכום ותקופת חיוב. הן ישויכו להוראה.");
+            if(matches.isEmpty()) {
+                preview.setText("לא נמצאו תנועות ידניות נוספות בתקופות החיוב המתאימות.");
+            } else {
+                StringBuilder details=new StringBuilder("נמצאו ").append(matches.size())
+                        .append(" תנועות מועמדות. לפני השמירה תוכל לבחור כל תנועה בנפרד:");
+                int shown=Math.min(3,matches.size());
+                for(int i=0;i<shown;i++) {
+                    BudgetDb.ManualOccurrenceMatch match=matches.get(i);
+                    details.append("\n").append(DateFormats.display(match.date)).append(" · ")
+                            .append(String.format(Locale.US,"%.2f ₪",match.amount/100.0))
+                            .append(" · ").append(match.note==null||match.note.trim().isEmpty()
+                                    ?"ללא תיאור":match.note.trim());
+                }
+                if(matches.size()>shown)details.append("\nועוד ").append(matches.size()-shown).append(" תנועות...");
+                preview.setText(details.toString());
+            }
         }catch(Exception error){preview.setText("לא ניתן לחשב כרגע את מספר התנועות המתאימות. הנתונים לא שונו.");}
     }
 
@@ -2660,19 +2692,8 @@ public class MainActivity extends Activity {
             activeSwitch.setShowText(false);
             activeSwitch.setScaleX(0.92f);
             activeSwitch.setScaleY(0.92f);
-            activeSwitch.setOnCheckedChangeListener((button,checked)->{
-                try {
-                    boolean skippedManualDue=db.toggleRecurring(r.id,checked);
-                    toast(checked
-                            ?(skippedManualDue
-                                ?"ההוראה הופעלה. נמצאה תנועה ידנית תואמת בחודש הנוכחי, ולכן החיוב הבא נדחה למועד הבא בלוח ההוראה."
-                                :"ההוראה הופעלה")
-                            :"ההוראה הושהתה");
-                } catch(Exception error) {
-                    toast(error.getMessage()==null?"לא ניתן לשנות את מצב ההוראה":error.getMessage());
-                }
-                render();
-            });
+            activeSwitch.setOnCheckedChangeListener((button,checked)->
+                    handleRecurringActivationSwitch(r,activeSwitch,checked));
             toggleBox.addView(status);
             toggleBox.addView(activeSwitch);
             line.addView(toggleBox,params(-2,-2,8,0,0,0));
@@ -2898,6 +2919,94 @@ public class MainActivity extends Activity {
         fallback.setGravity(Gravity.CENTER);
         fallback.setBackground(rounded(backgroundColor,12));
         return fallback;
+    }
+
+    private void handleRecurringActivationSwitch(BudgetDb.RecurringRule rule,Switch control,
+            boolean checked) {
+        if(!checked) {
+            try {
+                db.toggleRecurring(rule.id,false);
+                toast("ההוראה הושהתה");
+            } catch(Exception error) {
+                toast(error.getMessage()==null?"לא ניתן לשנות את מצב ההוראה":error.getMessage());
+            }
+            render();
+            return;
+        }
+        try {
+            BudgetDb.RecurringActivationPreview preview=db.previewRecurringActivation(rule.id);
+            if(preview.overdueOccurrences<=0) {
+                BudgetDb.RecurringActivationResult result=db.reactivateRecurring(rule.id,true);
+                toast(result.ended?"ההוראה הסתיימה לפי תאריך הסיום":"ההוראה הופעלה");
+                processRecurringInBackground();
+                render();
+                return;
+            }
+            // Keep the switch visually paused until the user explicitly chooses how
+            // to handle the missed dates. Cancel leaves the database untouched.
+            control.setOnCheckedChangeListener(null);
+            control.setChecked(false);
+            control.setOnCheckedChangeListener((button,value)->
+                    handleRecurringActivationSwitch(rule,control,value));
+            StringBuilder message=new StringBuilder();
+            message.append("נמצאו ").append(preview.overdueOccurrences)
+                    .append(" מועדי חיוב שהגיעו או עברו.\n")
+                    .append("חיובים חסרים ללא תנועה תואמת: ").append(preview.missingOccurrences).append(".\n")
+                    .append("מועדים עם תנועה ידנית דומה: ").append(preview.manualMatches.size())
+                    .append(" (לא ייווצר עבורם חיוב נוסף).\n")
+                    .append("מועדים שכבר רשומים בהוראה: ")
+                    .append(preview.alreadyRecordedOccurrences).append('.');
+            if(!preview.manualMatches.isEmpty()) {
+                message.append("\n\nתנועות ידניות שנמצאו:");
+                int shown=Math.min(6,preview.manualMatches.size());
+                for(int i=0;i<shown;i++) {
+                    BudgetDb.ManualOccurrenceMatch match=preview.manualMatches.get(i);
+                    message.append("\n").append(DateFormats.display(match.date)).append(" · ")
+                            .append(String.format(Locale.US,"%.2f ₪",match.amount/100.0))
+                            .append(" · ").append(match.note==null||match.note.trim().isEmpty()
+                                    ?"ללא תיאור":match.note.trim())
+                            .append(" · מועד הוראה ").append(DateFormats.display(match.matchedDue));
+                }
+                if(preview.manualMatches.size()>shown)
+                    message.append("\nועוד ").append(preview.manualMatches.size()-shown).append(" תנועות.");
+            }
+            message.append("\n\nבחר כיצד להמשיך.");
+            showTrackedAlert(new AlertDialog.Builder(this)
+                    .setTitle("הוראה מושהית — מועדים שהוחמצו")
+                    .setMessage(message.toString())
+                    .setNegativeButton("ביטול",null)
+                    .setNeutralButton("דלג על כל המועדים", (dialog,which)->
+                            completeRecurringReactivation(rule,false))
+                    .setPositiveButton("רשום רק חיובים חסרים", (dialog,which)->
+                            completeRecurringReactivation(rule,true))
+                    .create());
+        } catch(Exception error) {
+            control.setOnCheckedChangeListener(null);
+            control.setChecked(false);
+            control.setOnCheckedChangeListener((button,value)->
+                    handleRecurringActivationSwitch(rule,control,value));
+            toast(error.getMessage()==null?"לא ניתן להפעיל את ההוראה":error.getMessage());
+        }
+    }
+
+    private void completeRecurringReactivation(BudgetDb.RecurringRule rule,boolean registerMissing) {
+        try {
+            BudgetDb.RecurringActivationResult result=db.reactivateRecurring(rule.id,registerMissing);
+            String message=result.ended?"ההוראה הסתיימה. ":"ההוראה הופעלה. ";
+            if(registerMissing) {
+                message+="נרשמו "+result.createdOccurrences+" חיובים חסרים.";
+            } else {
+                message+="דולגו "+result.skippedOccurrences+" מועדים שהוחמצו.";
+            }
+            if(result.manualMatches>0)
+                message+=" נמצאו "+result.manualMatches+
+                        " מועדים עם תנועות ידניות דומות; לא נוצר עבורם חיוב נוסף.";
+            toast(message);
+            processRecurringInBackground();
+        } catch(Exception error) {
+            toast(error.getMessage()==null?"לא ניתן להפעיל את ההוראה":error.getMessage());
+        }
+        render();
     }
 
     private void chooseRecurringType() {
