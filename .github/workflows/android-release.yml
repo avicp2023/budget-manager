@@ -7,28 +7,33 @@ on:
     paths-ignore:
       - 'README.md'
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Must match versionName in app/build.gradle"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   build-and-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v2.8.14'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v'))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # actions/checkout v5
         with:
           ref: budget-manager
 
       - name: Set up Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # actions/setup-java v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # android-actions/setup-android v3
         with:
           packages: platform-tools
 
@@ -36,12 +41,85 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # gradle/actions v4.4.3
         with:
           gradle-version: '8.7'
           cache-read-only: false
 
-      # The permanent repository secret is required. Never generate a replacement key.
+      - name: Resolve and validate release version
+        id: release-version
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_COMMIT_MESSAGE: ${{ github.event.head_commit.message || '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(awk -F"'" '/versionName[[:space:]]/ {print $2; exit}' app/build.gradle)
+          VERSION_CODE=$(awk '/versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)
+          if [[ -z "$VERSION_NAME" || ! "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read a valid versionName/versionCode from app/build.gradle."
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$REQUESTED_VERSION" != "$VERSION_NAME" ]]; then
+              echo "::error::Requested version '$REQUESTED_VERSION' does not match app/build.gradle version '$VERSION_NAME'."
+              exit 1
+            fi
+          elif [[ "$RELEASE_COMMIT_MESSAGE" != "Release v$VERSION_NAME"* ]]; then
+            echo "::error::Release commits must start with 'Release v$VERSION_NAME'."
+            exit 1
+          fi
+
+          TAG="v$VERSION_NAME"
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" > "$RUNNER_TEMP/tag-check.txt" 2> "$RUNNER_TEMP/tag-check-error.txt"
+          TAG_CHECK_STATUS=$?
+          set -e
+          if [[ "$TAG_CHECK_STATUS" -eq 0 ]]; then
+            echo "::error::Tag $TAG already exists. A published version must never be overwritten."
+            exit 1
+          elif [[ "$TAG_CHECK_STATUS" -ne 2 ]]; then
+            echo "::error::Could not verify whether tag $TAG already exists. Refusing to publish."
+            cat "$RUNNER_TEMP/tag-check-error.txt"
+            exit 1
+          fi
+
+          NOTES=".github/release-notes/$TAG.md"
+          if [[ ! -s "$NOTES" ]]; then
+            echo "::error::Missing release notes file: $NOTES"
+            exit 1
+          fi
+
+          LATEST_RELEASE=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/avicp2023/budget-manager/releases/latest")
+          PREVIOUS_APK_URL=$(echo "$LATEST_RELEASE" | jq -r '[.assets[] | select(.name | endswith(".apk")) | .browser_download_url][0] // empty')
+          PREVIOUS_TAG=$(echo "$LATEST_RELEASE" | jq -r '.tag_name // empty')
+          if [[ -z "$PREVIOUS_APK_URL" || -z "$PREVIOUS_TAG" ]]; then
+            echo "::error::Could not find the currently published APK to verify update compatibility."
+            exit 1
+          fi
+
+          curl -fsSL "$PREVIOUS_APK_URL" -o "$RUNNER_TEMP/previous-release.apk"
+          PREVIOUS_CODE=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/previous-release.apk" | \
+            sed -n "s/.*versionCode='\\([0-9]*\\)'.*/\\1/p" | head -n1)
+          if [[ ! "$PREVIOUS_CODE" =~ ^[0-9]+$ || "$VERSION_CODE" -le "$PREVIOUS_CODE" ]]; then
+            echo "::error::versionCode $VERSION_CODE must be greater than the latest published versionCode ($PREVIOUS_CODE)."
+            exit 1
+          fi
+
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk_name=nihul-taktziv-$TAG.apk" >> "$GITHUB_OUTPUT"
+          echo "notes_path=$NOTES" >> "$GITHUB_OUTPUT"
+          echo "previous_tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
+          echo "Release target: $TAG (versionCode $VERSION_CODE), after $PREVIOUS_TAG"
+
+      # The permanent repository secret is required. Never generate or restore a replacement key.
       - name: Load APK signing key from permanent repository secret
         shell: bash
         env:
@@ -72,69 +150,47 @@ jobs:
 
       - name: Build signed APK and verify version
         shell: bash
+        env:
+          VERSION_NAME: ${{ steps.release-version.outputs.version }}
+          VERSION_CODE: ${{ steps.release-version.outputs.version_code }}
+          APK_NAME: ${{ steps.release-version.outputs.apk_name }}
         run: |
           set -euo pipefail
           gradle --no-daemon clean :app:assembleRelease
           APK="app/build/outputs/apk/release/app-release.apk"
           mkdir -p dist
-          cp "$APK" dist/nihul-taktziv-v2.8.14.apk
+          cp "$APK" "dist/$APK_NAME"
           BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
-          echo "$BADGING" | grep -F "versionCode='46' versionName='2.8.14'"
+          echo "$BADGING" | grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
 
-      - name: Verify signature against current release
+      - name: Verify signature against latest published release
         shell: bash
+        env:
+          VERSION_NAME: ${{ steps.release-version.outputs.version }}
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           NEW_CERT=$("$SIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}')
+          CURRENT_CERT=$("$SIGNER" verify --print-certs "$RUNNER_TEMP/previous-release.apk" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}')
           test -n "$NEW_CERT"
-          curl -fsSL "https://github.com/avicp2023/budget-manager/releases/download/v2.8.13/nihul-taktziv-v2.8.13.apk" -o /tmp/current-stable.apk
-          CURRENT_CERT=$("$SIGNER" verify --print-certs /tmp/current-stable.apk | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}')
+          test -n "$CURRENT_CERT"
           echo "New certificate: $NEW_CERT"
           echo "Current certificate: $CURRENT_CERT"
           if [ "$NEW_CERT" != "$CURRENT_CERT" ]; then
-            echo "::error::APK signing certificate differs from v2.8.13. Refusing to publish."
+            echo "::error::APK signing certificate differs from the latest published release. Refusing to publish."
             exit 1
           fi
-          echo "Signature matches v2.8.13."
+          echo "Signature matches the latest published release."
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # softprops/action-gh-release v2
         with:
-          tag_name: v2.8.14
+          tag_name: ${{ steps.release-version.outputs.tag }}
           target_commitish: budget-manager
-          name: ניהול תקציב v2.8.14
-          body: |
-            גרסה 2.8.14 של אפליקציית ניהול תקציב לאנדרואיד 8 ומעלה (versionCode 46).
-
-            **הוראות מחזוריות ויציבות נתונים**
-            - תיקון שמירת יום העוגן בהוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, כדי למנוע סחיפת מועדים בין חודשים.
-            - עריכת תנועה מחזורית ישנה אינה מזיזה את לוח ההוראה המקורי; עדכון הוראה משנה רק שדות עתידיים שעדיין תואמים לערכיה הקודמים.
-            - נוספו בדיקות תקינות לתאריכי סיום, לקטגוריות ולשיוך תנועות, ונמנעת יצירת הוראות מחזוריות יתומות.
-            - עיבוד הוראות מחזוריות והפקת גיבוי מתבצעים בעסקאות לשמירה על עקביות הנתונים.
-
-            **נעילת PIN**
-            - תיקון חישוב זמן נעילה לאחר אתחול המכשיר, גם כאשר מונה האתחולים של Android אינו זמין.
-            - מדידת זמן הנעילה והזמן ברקע מבוססת על שעון מונוטוני, שאינו משתנה כאשר משנים את השעה במכשיר.
-            - קלט PIN קצר או לא תקין אינו נספר כניסיון שגוי.
-
-            **תקציב שנתי**
-            - במסך הראשי מוצגים בנפרד הוצאות בפועל ותחזית עד 31 בדצמבר.
-            - התחזית מפרטת תנועות עתידיות שכבר הוזנו והוראות מחזוריות שטרם נרשמו.
-            - נוספו מעקב והתראות לתקציבים שנתיים של קטגוריות, לצד התקציב השנתי הכולל.
-            - המחזור החודשי המותאם אישית נשאר ללא שינוי.
-
-            **גיבוי, חיפוש וביצועים**
-            - שיפור עקביות ייצוא JSON ושחזור גיבויים, כולל תנועות היסטוריות ללא מזהה קטגוריה ומניעת קריסה בשדות מספריים לא תקינים.
-            - חיפוש לפי אמצעי תשלום ותמיכה בחיפוש מילולי של תווים מיוחדים כמו % ו־_.
-            - שיפור טיפול בסימני כיווניות וברווחים מיוחדים בשדות סכום ותאריך.
-            - שיפור ביצועי חיפוש, הצגת תנועות והערכת הוצאות חריגות.
-            - עריכת תנועה שומרת על אמצעי תשלום ישן, מותאם אישית או חסר במקום להחליף אותו אוטומטית.
-            - שופרה קריאות עמודות בדוחות Excel.
-
-            העדכון שומר על מפתח החתימה של הגרסאות הקודמות. הנתונים המקומיים וגיבויי JSON הקיימים נשארים נתמכים.
-          files: dist/nihul-taktziv-v2.8.14.apk
+          name: ניהול תקציב ${{ steps.release-version.outputs.version }}
+          body_path: ${{ steps.release-version.outputs.notes_path }}
+          files: dist/${{ steps.release-version.outputs.apk_name }}
           make_latest: true
           fail_on_unmatched_files: true
           token: ${{ secrets.GITHUB_TOKEN }}

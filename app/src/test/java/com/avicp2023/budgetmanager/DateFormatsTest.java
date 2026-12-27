@@ -1,6 +1,8 @@
 package com.avicp2023.budgetmanager;
 
 import org.junit.Test;
+
+import java.time.LocalDate;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
@@ -27,6 +29,18 @@ public class DateFormatsTest {
         assertEquals("2026-12-09",DateFormats.toIso("9.12-26"));
         assertEquals("2026-12-09",DateFormats.toIso("09-12/2026"));
     }
+    @Test public void yearlessRecurringDueDateRollsForwardAtYearBoundary() {
+        assertEquals("2027-01-02",DateFormats.toIsoForward("02/01",
+                LocalDate.of(2026,12,27)));
+        assertEquals("2027-12-28",DateFormats.toIsoForward("28/12",
+                LocalDate.of(2027,1,3)));
+    }
+
+    @Test public void explicitRecurringDueYearIsPreserved() {
+        assertEquals("2026-01-02",DateFormats.toIsoForward("02/01/26",
+                LocalDate.of(2026,12,27)));
+    }
+
     @Test public void acceptsYearlessHyphenDate() {
         assertEquals("2026-12-09",DateFormats.toIso("9-12",2026));
     }

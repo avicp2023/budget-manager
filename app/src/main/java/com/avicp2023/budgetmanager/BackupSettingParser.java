@@ -18,8 +18,11 @@ public final class BackupSettingParser {
         if("budget_cycle_start_day".equals(key)) {
             if(parsed<1||parsed>31)
                 throw new IllegalArgumentException("Budget cycle start day must be between 1 and 31");
-        } else if(!"opening_balance".equals(key)&&parsed<0) {
-            throw new IllegalArgumentException("This setting cannot be negative: "+key);
+        } else {
+            if(!"opening_balance".equals(key)&&parsed<0)
+                throw new IllegalArgumentException("This setting cannot be negative: "+key);
+            if(parsed>MoneyParser.MAX_AMOUNT_CENTS||parsed< -MoneyParser.MAX_AMOUNT_CENTS)
+                throw new IllegalArgumentException("The setting exceeds the supported amount limit: "+key);
         }
         return Long.toString(parsed);
     }

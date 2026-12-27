@@ -59,6 +59,10 @@ public class MainActivity extends Activity {
     private static final int REQ_BACKUP = 7101, REQ_CSV = 7102, REQ_RESTORE = 7103, REQ_CATEGORY_ICON = 7104, REQ_EXCEL = 7105;
     private LocalDate[] pendingExcelMonthRange;
     private LocalDate[] pendingExcelYearRange;
+    private Uri pendingFileUri;
+    private int pendingFileRequestCode=-1;
+    private int pendingFileGrantFlags=0;
+    private String pendingImportedCategoryIcon;
     private String[] pendingCategoryIcon;
     private FrameLayout pendingCategoryIconPreview;
     private final String[] emojiOptions = {"🛒","🧺","🍽️","🍎","🥦","🍞","🥩","☕","🏠","🏢","🛋️","🛏️","🚿","🚰","🧹","💡","🔌","🚗","🚕","🚌","🚆","⛽","🚲","🅿️","✈️","🏨","🧳","🩺","💊","🦷","🏥","👕","👟","🧸","🐶","🐱","🐾","📚","🎓","💼","📱","💻","🌐","📞","🎧","🎮","🎨","🎵","⚽","🏋️","🏊","🎬","🎁","💐","🏦","💳","💸","📈","🛡️","📦","🛠️","🧰","📶"};
@@ -72,18 +76,26 @@ public class MainActivity extends Activity {
     private boolean restoreTrackedDialogsAfterUnlock = false;
     private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
     private final Map<Long,BudgetDb.RecurringRule> recurringRuleCache = new LinkedHashMap<>();
+    private String transactionSearchText="";
+    private int transactionFilterPosition=0;
+    private int transactionPeriodPosition=0;
+    private int transactionListScrollY=0;
+    private ScrollView transactionListScroll;
 
     private void processRecurringInBackground() {
         if(db==null||!recurringProcessing.compareAndSet(false,true))return;
         Thread worker=new Thread(()->{
+            boolean changed=false;
             try {
-                db.processRecurring();
+                changed=db.processRecurring();
             } catch(Exception error) {
                 android.util.Log.e("BudgetManager","Background recurring processing failed",error);
             } finally {
                 recurringProcessing.set(false);
+                final boolean refreshNeeded=changed;
                 runOnUiThread(()->{
-                    if(!isFinishing()&&!isDestroyed()&&!locked&&root!=null)render();
+                    if(refreshNeeded&&!isFinishing()&&!isDestroyed()&&!locked&&root!=null&&currentTab!=3)
+                        render();
                 });
             }
         },"budget-recurring-processing");
@@ -91,6 +103,8 @@ public class MainActivity extends Activity {
     }
 
     private void trackDialog(Dialog dialog) {
+        if(pinSecurity!=null&&pinSecurity.isEnabled()&&dialog.getWindow()!=null)
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(!trackedDialogs.contains(dialog))trackedDialogs.add(dialog);
         dialog.setOnDismissListener(ignored->trackedDialogs.remove(dialog));
     }
@@ -127,6 +141,24 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(state!=null) {
+            pendingFileUri=state.getParcelable("pending_file_uri");
+            pendingFileRequestCode=state.getInt("pending_file_request_code",-1);
+            pendingFileGrantFlags=state.getInt("pending_file_grant_flags",0);
+            String monthStart=state.getString("pending_excel_month_start");
+            String monthEnd=state.getString("pending_excel_month_end");
+            String yearStart=state.getString("pending_excel_year_start");
+            String yearEnd=state.getString("pending_excel_year_end");
+            try {
+                if(monthStart!=null&&monthEnd!=null)
+                    pendingExcelMonthRange=new LocalDate[]{LocalDate.parse(monthStart),LocalDate.parse(monthEnd)};
+                if(yearStart!=null&&yearEnd!=null)
+                    pendingExcelYearRange=new LocalDate[]{LocalDate.parse(yearStart),LocalDate.parse(yearEnd)};
+            } catch(Exception invalidSavedRange) {
+                pendingExcelMonthRange=null;pendingExcelYearRange=null;
+            }
+            pendingImportedCategoryIcon=state.getString("pending_imported_category_icon");
+        }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setStatusBarColor(Color.rgb(18,45,86));
         getWindow().setNavigationBarColor(Color.rgb(255,255,255));
@@ -136,12 +168,32 @@ public class MainActivity extends Activity {
         db = new BudgetDb(this);
         pinSecurity = new PinSecurity(this);
         activityReady = true;
-        if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
+        if (pinSecurity.isEnabled() && (pendingFileUri!=null||
+                pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime()))) {
             showPinLockScreen();
         } else {
             openMainApp();
         }
         processRecurringInBackground();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if(pendingFileUri!=null&&pendingFileRequestCode>=0) {
+            outState.putParcelable("pending_file_uri",pendingFileUri);
+            outState.putInt("pending_file_request_code",pendingFileRequestCode);
+            outState.putInt("pending_file_grant_flags",pendingFileGrantFlags);
+        }
+        if(pendingExcelMonthRange!=null&&pendingExcelMonthRange.length==2) {
+            outState.putString("pending_excel_month_start",pendingExcelMonthRange[0].toString());
+            outState.putString("pending_excel_month_end",pendingExcelMonthRange[1].toString());
+        }
+        if(pendingExcelYearRange!=null&&pendingExcelYearRange.length==2) {
+            outState.putString("pending_excel_year_start",pendingExcelYearRange[0].toString());
+            outState.putString("pending_excel_year_end",pendingExcelYearRange[1].toString());
+        }
+        if(pendingImportedCategoryIcon!=null)
+            outState.putString("pending_imported_category_icon",pendingImportedCategoryIcon);
+        super.onSaveInstanceState(outState);
     }
 
     @Override protected void onPause() {
@@ -163,7 +215,6 @@ public class MainActivity extends Activity {
                 pinSecurity.clearBackgroundedAt();
             }
         }
-        if(activityReady && !locked && root!=null) render();
     }
 
     @Override public void onBackPressed() {
@@ -190,6 +241,7 @@ public class MainActivity extends Activity {
         buildShell();
         render();
         restoreTrackedDialogsAfterUnlock();
+        completePendingFileOperation();
     }
 
     private void showPinLockScreen() {
@@ -485,6 +537,12 @@ public class MainActivity extends Activity {
         body.setClipToPadding(false);
         body.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         scroll.addView(body);
+        if(currentTab==1&&!categoryTransactionsOpen) {
+            transactionListScroll=scroll;
+            scroll.setOnScrollChangeListener((View v,int sx,int sy,int oldSx,int oldSy)->{
+                transactionListScrollY=sy;
+            });
+        }
         pageHost.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
         return body;
     }
@@ -757,14 +815,19 @@ public class MainActivity extends Activity {
     }
 
     private void renderWeeklySummary(LinearLayout parent,LocalDate today) {
-        LocalDate weekStart=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay())[0];
-        long income=db.sum("INCOME",weekStart.toString(),today.toString());
-        long expense=db.sum("EXPENSE",weekStart.toString(),today.toString());
-        List<BudgetDb.CategoryTotal> categories=db.categoryTotals(
-                weekStart.toString(),today.toString(),"EXPENSE");
+        LocalDate[] week=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay());
+        LocalDate weekStart=week[0],weekEnd=week[1];
+        FinanceInsights.PeriodBreakdown incomeBreakdown=db.periodBreakdown(
+                "INCOME",weekStart.toString(),weekEnd.toString());
+        FinanceInsights.PeriodBreakdown expenseBreakdown=db.periodBreakdown(
+                "EXPENSE",weekStart.toString(),weekEnd.toString());
+        long income=incomeBreakdown.total;
+        long expense=expenseBreakdown.total;
+        List<BudgetDb.CategoryTotal> categories=db.categoryTotalsIncludingRecurringForecast(
+                weekStart.toString(),weekEnd.toString(),"EXPENSE");
         LinearLayout c=card();
-        c.addView(text("הסיכום השבועי שלך",15,Color.rgb(20,48,91),true));
-        c.addView(text(DateFormats.display(weekStart.toString())+" – "+DateFormats.display(today.toString()),
+        c.addView(text("הסיכום השבועי שלך · כולל תחזית",15,Color.rgb(20,48,91),true));
+        c.addView(text(DateFormats.display(weekStart.toString())+" – "+DateFormats.display(weekEnd.toString()),
                 10,Color.rgb(103,122,148),false));
         View weeklyIncomeCard=summaryCard("הכנסות השבוע",income,"↗",Color.rgb(35,145,112));
         View weeklyExpenseCard=summaryCard("הוצאות השבוע",expense,"↘",Color.rgb(190,74,91));
@@ -776,6 +839,8 @@ public class MainActivity extends Activity {
                 net>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true);
         weeklyNet.setOnClickListener(v->showAggregateDetailsForPeriod("ALL",StatisticsPeriods.WEEK));
         c.addView(weeklyNet);
+        c.addView(text("הסכומים כוללים תנועות שנרשמו, תנועות עתידיות שהוזנו מראש והוראות מחזוריות שטרם נרשמו.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,0));
         if(!categories.isEmpty()){
             BudgetDb.CategoryTotal top=categories.get(0);
             c.addView(text("הקטגוריה המובילה בהוצאות: "+categoryIconLabel(top.icon)+" "+top.name+" · "+money(top.total),
@@ -792,9 +857,13 @@ public class MainActivity extends Activity {
         for(BudgetDb.TransactionRecord t:duplicates)
             alerts.add(new String[]{"duplicate_tx_"+t.id,"תנועה חשודה ככפולה: "+t.categoryName+" · "+
                     money(t.amount)+" · "+DateFormats.display(t.date)});
-        for(BudgetDb.TransactionRecord t:unusual)
-            alerts.add(new String[]{"unusual_tx_"+t.id,"הוצאה גבוהה מהרגיל: "+t.categoryName+" · "+
+        for(BudgetDb.TransactionRecord t:unusual) {
+            boolean hasHistory=db.hasComparableExpenseHistory(
+                    t.categoryId,t.date,today.minusDays(90).toString());
+            String description=hasHistory?"הוצאה גבוהה מהרגיל: ":"הוצאה בסכום גבוה (אין מספיק היסטוריה להשוואה): ";
+            alerts.add(new String[]{"unusual_tx_"+t.id,description+t.categoryName+" · "+
                     money(t.amount)+" · "+DateFormats.display(t.date)});
+        }
         boolean hasUnread=false;
         for(String[] alert:alerts)if(!isAlertRead(alert[0])){hasUnread=true;break;}
         if(!hasUnread)return;
@@ -922,9 +991,12 @@ public class MainActivity extends Activity {
 
     private void addCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,String periodLabel,
                                         long budget,LocalDate start,LocalDate end,int statisticsPeriod) {
-        long recorded=db.sumCategory(category.id,"EXPENSE",start.toString(),end.toString());
-        long futureRecurring=db.sumFutureRecurringForCategory("EXPENSE",category.id,start.toString(),end.toString());
-        long planned=recorded+futureRecurring;
+        FinanceInsights.PeriodBreakdown breakdown=db.categoryPeriodBreakdown(
+                category.id,"EXPENSE",start.toString(),end.toString());
+        long recorded=breakdown.recordedThroughToday;
+        long futureEntered=breakdown.enteredForFutureDates;
+        long futureRecurring=breakdown.unpostedRecurring;
+        long planned=breakdown.total;
         int exactPercent=budget<=0?0:(int)Math.max(0,Math.round(planned*100.0/budget));
         int progress=Math.max(0,Math.min(100,exactPercent));
 
@@ -948,13 +1020,14 @@ public class MainActivity extends Activity {
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
         meter.addView(bar,params(-1,7,0,6,0,5));
 
-        meter.addView(text("תנועות שנרשמו במחזור: "+money(recorded)+
-                "   ·   חיובים מחזוריים שעוד צפויים: "+money(futureRecurring),
+        meter.addView(text("תנועות עד היום: "+money(recorded)+
+                "   ·   תנועות עתידיות שהוזנו: "+money(futureEntered)+
+                "   ·   חיובים מחזוריים שטרם נרשמו: "+money(futureRecurring),
                 10,Color.rgb(103,122,148),false));
         String status;
-        if(recorded>budget)status="חריגה בתנועות שנרשמו: "+money(recorded-budget);
-        else if(planned>budget)status="צפויה חריגה של "+money(planned-budget)+" כולל החיובים המחזוריים";
-        else if(planned==budget)status="התקציב נוצל במלואו";
+        if(recorded>budget)status="חריגה בפועל: "+money(recorded-budget);
+        else if(planned>budget)status="צפויה חריגה של "+money(planned-budget)+" כולל התנועות והחיובים העתידיים";
+        else if(planned==budget)status="התקציב נוצל במלואו לפי התכנון";
         else status="נותרו לפי התכנון "+money(budget-planned);
         String percentLabel=String.format(Locale.US,"%.2f%%",planned*100.0/budget);
         meter.addView(text("שימוש צפוי: "+money(planned)+" מתוך "+money(budget)+
@@ -1061,12 +1134,15 @@ public class MainActivity extends Activity {
         actions.addView(actionButton("＋ הכנסה",Color.rgb(31,103,210),()->showTransactionDialog("INCOME",null)),new LinearLayout.LayoutParams(0,dp(46),1));
         b.addView(actions,params(-1,-2,0,0,0,12));
         EditText search=edit("חיפוש לפי תיאור, קטגוריה, תאריך או סכום",InputType.TYPE_CLASS_TEXT);
+        search.setText(transactionSearchText);
         b.addView(search,params(-1,48,0,0,0,4));
         addText(b,"מספר כמו 10.05 מחפש גם תאריך וגם סכום. לסכום בלבד כתוב ₪10.05; לתאריך בלבד כתוב תאריך:10.05.",
                 10,Color.rgb(103,122,148),false,0,8);
         Spinner filter=spinner(new String[]{"הכל","הכנסות בלבד","הוצאות בלבד"});
+        filter.setSelection(Math.max(0,Math.min(2,transactionFilterPosition)));
         b.addView(filter,params(-1,46,0,0,0,7));
         Spinner period=spinner(new String[]{"כל התקופות","שבועי","חודשי","שנתי"});
+        period.setSelection(Math.max(0,Math.min(3,transactionPeriodPosition)));
         b.addView(period,params(-1,46,0,0,0,10));
         LinearLayout summary=new LinearLayout(this);
         summary.setOrientation(LinearLayout.VERTICAL);
@@ -1110,6 +1186,8 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int before,int count){
+                transactionSearchText=s.toString();
+                transactionListScrollY=0;
                 searchHandler.removeCallbacks(debouncedRefresh);
                 searchHandler.postDelayed(debouncedRefresh,250L);
             }
@@ -1117,12 +1195,21 @@ public class MainActivity extends Activity {
         });
         android.widget.AdapterView.OnItemSelectedListener refreshListener=
                 new android.widget.AdapterView.OnItemSelectedListener(){
-                    public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){refresh.run();}
+                    public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){
+                        if(p==filter)transactionFilterPosition=pos;
+                        if(p==period)transactionPeriodPosition=pos;
+                        transactionListScrollY=0;
+                        refresh.run();
+                    }
                     public void onNothingSelected(android.widget.AdapterView<?> p){}
                 };
         filter.setOnItemSelectedListener(refreshListener);
         period.setOnItemSelectedListener(refreshListener);
         refresh.run();
+        if(transactionListScroll!=null) {
+            int restoreY=transactionListScrollY;
+            transactionListScroll.post(()->transactionListScroll.scrollTo(0,restoreY));
+        }
     }
 
     private LocalDate[] transactionSearchDateRange(int period) {
@@ -1176,7 +1263,7 @@ public class MainActivity extends Activity {
     private void showTransactionActions(BudgetDb.TransactionRecord t) {
         boolean recurring=t.recurringId>0;
         String[] actions=recurring
-                ?new String[]{"עריכת תנועה זו בלבד","עריכת תנועה זו וכל התנועות הבאות","מחיקת תנועה"}
+                ?new String[]{"עריכת תנועה זו בלבד","עריכת תנועה זו ועדכון ההוראה להמשך","מחיקת תנועה"}
                 :new String[]{"עריכת תנועה","מחיקת תנועה"};
         showTrackedAlert(new AlertDialog.Builder(this).setTitle(categoryIconLabel(t.categoryIcon)+" "+t.categoryName)
             .setItems(actions,(d,w)->{
@@ -1240,6 +1327,7 @@ public class MainActivity extends Activity {
         CheckBox recurringCheck=null;
         Spinner repeatFrequency=null;
         RecurrenceEndControls endControls=null;
+        CheckBox linkMatchingManual=null;
         if(existing==null||existing.recurringId==0) {
             recurringCheck=new CheckBox(this);
             recurringCheck.setText("הפוך את התנועה הזו למחזורית");
@@ -1255,13 +1343,25 @@ public class MainActivity extends Activity {
             recurrenceOptions.addView(fieldLabel("תדירות"));
             recurrenceOptions.addView(repeatFrequency);
             endControls=addRecurringEndControls(recurrenceOptions,date);
+            if(existing!=null&&existing.recurringId==0) {
+                linkMatchingManual=new CheckBox(this);
+                linkMatchingManual.setText("לשייך תנועות ידניות קיימות שמתאימות להוראה");
+                linkMatchingManual.setTextSize(12);
+                linkMatchingManual.setTextColor(Color.rgb(29,67,119));
+                linkMatchingManual.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
+                linkMatchingManual.setChecked(true);
+                recurrenceOptions.addView(linkMatchingManual,params(-1,-2,0,7,0,0));
+                recurrenceOptions.addView(text(
+                        "ישויכו רק תנועות מאותו סוג, קטגוריה וסכום שנמצאות בתקופת חיוב מתאימה. התאריך, התיאור ואמצעי התשלום שלהן יישמרו, כדי למנוע יצירת כפילויות.",
+                        10,Color.rgb(103,122,148),false),params(-1,-2,0,1,0,0));
+            }
             form.addView(recurrenceOptions);
             CheckBox toggle=recurringCheck;
             toggle.setOnCheckedChangeListener((button,checked)->
                     recurrenceOptions.setVisibility(checked?View.VISIBLE:View.GONE));
         } else {
             String scopeMessage=applyToFuture
-                    ?"↻ השינוי יחול על תנועה זו ועל כל החיובים הבאים של ההוראה המחזורית."
+                    ?"↻ התנועה הזו וההוראה יעודכנו. חיובים עתידיים שטרם נרשמו יתעדכנו; היסטוריה שכבר נרשמה לא תשוכתב."
                     :"↻ השינוי יחול רק על התנועה הזו. ההוראה והחיובים הבאים לא ישתנו.";
             TextView notice=text(scopeMessage,11,Color.rgb(37,99,235),true);
             form.addView(notice,params(-1,-2,0,8,0,0));
@@ -1277,6 +1377,7 @@ public class MainActivity extends Activity {
         CheckBox recurringToggle=recurringCheck;
         Spinner frequencyChoice=repeatFrequency;
         RecurrenceEndControls selectedEndControls=endControls;
+        CheckBox linkMatchingManualToggle=linkMatchingManual;
         showFormDialog(existing==null?("הוספת "+("INCOME".equals(type)?"הכנסה":"הוצאה")):"עריכת תנועה",
                 form,existing==null?"שמירה":"עדכון",()->{
             long value=parseMoney(amount.getText().toString());
@@ -1289,13 +1390,15 @@ public class MainActivity extends Activity {
             String description=note.getText().toString().trim();
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
+            boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
+            if(existing!=null&&existing.recurringId>0&&!dt.equals(existing.date)&&
+                    db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
+                date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
+                return false;
+            }
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
-                if(db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
-                    date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
-                    return false;
-                }
                 try {
                     db.updateRecurringFromTransaction(existing.recurringId,existing.id,type,value,selected,
                             description,dt,pay,rule.frequency,rule.endDate);
@@ -1312,14 +1415,14 @@ public class MainActivity extends Activity {
             } else if(makeRecurring) {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
                 LocalDate next=nextOccurrence(LocalDate.parse(dt),frequency);
-                String endDate=resolveRecurringEndDate(selectedEndControls,dt,next);
+                String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
                 if(endDate==null)return false;
                 String endMode=recurringEndMode(selectedEndControls);
                 int durationMonths=recurringDurationMonths(selectedEndControls);
                 if(existing==null)db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
                         frequency,endDate,endMode,durationMonths);
                 else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
-                        frequency,endDate,endMode,durationMonths);
+                        frequency,endDate,endMode,durationMonths,linkManualTransactions);
                 processRecurringInBackground();
             } else if(existing==null)db.addTransaction(type,value,selected,description,dt,pay);
             else db.updateTransaction(existing.id,type,value,selected,description,dt,pay);
@@ -1560,7 +1663,17 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();
         TextView cancel=(TextView)actionButton("ביטול",Color.rgb(103,122,148),dialog::dismiss);
         TextView save=(TextView)actionButton(saveLabel,Color.rgb(31,103,210),()->{
-            if(saveAction.save())dialog.dismiss();
+            try {
+                if(saveAction.save())dialog.dismiss();
+            } catch(RuntimeException error) {
+                android.util.Log.e("BudgetManager","Form save failed",error);
+                String message=error.getMessage();
+                showTrackedAlert(new AlertDialog.Builder(this)
+                        .setTitle("לא ניתן לשמור את השינויים")
+                        .setMessage(message==null||message.trim().isEmpty()
+                                ?"בדוק את הנתונים ונסה שוב.":message)
+                        .setPositiveButton("אישור",null).create());
+            }
         });
         actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(compact==1?44:48),1));
         actions.addView(save,new LinearLayout.LayoutParams(0,dp(compact==1?44:48),1));
@@ -1880,6 +1993,8 @@ public class MainActivity extends Activity {
         }
         LinearLayout container=card();
         boolean income="INCOME".equals(type);
+        String currentPeriodLabel=period==0?"היום":period==1?"השבוע":
+                period==2?"במחזור הנוכחי":period==3?"בשנה הנוכחית":"בתקופה הנוכחית";
         for(int i=0;i<items.size();i++) {
             CategoryComparison item=items.get(i);
             LinearLayout entry=new LinearLayout(this);
@@ -1903,9 +2018,9 @@ public class MainActivity extends Activity {
             int changeColor=Color.rgb(103,122,148);
             String changeText;
             if(item.previous==0 && item.current==0) {
-                changeText="ללא פעילות בשני המחזורים";
+                changeText="ללא פעילות בשתי התקופות";
             } else if(item.previous==0) {
-                changeText="חדש במחזור הנוכחי";
+                changeText="חדש "+currentPeriodLabel;
                 changeColor=income?Color.rgb(53,130,111):Color.rgb(177,91,103);
             } else {
                 double percent=difference*100.0/item.previous;
@@ -2076,13 +2191,20 @@ public class MainActivity extends Activity {
             totalIncludingForecast=breakdown.total;
         }
         boolean income="INCOME".equals(categoryDetailType);
+        boolean allAggregate=detailAggregateTypeMode&&"ALL".equals(categoryDetailType);
+        long headlineTotal=totalIncludingForecast;
         String totalLabel=detailPaymentMethod!=null?"סה״כ לפי אמצעי תשלום":
-                detailAggregateTypeMode?("ALL".equals(categoryDetailType)?"סיכום כל התנועות":"סה״כ במחזור"):
-                "סה״כ בקטגוריה";
+                allAggregate?(categoryDetailPeriod==4?"יתרה כוללת · כולל יתרת פתיחה":"מאזן התקופה"):
+                detailAggregateTypeMode?"סה״כ בתקופה":"סה״כ בקטגוריה";
+        if(allAggregate) {
+            headlineTotal=categoryDetailPeriod==4?db.balance():
+                    incomeBreakdown.total-expenseBreakdown.total;
+        }
+        int headlineColor=(income||((allAggregate)&&headlineTotal>=0))?
+                Color.rgb(35,145,112):Color.rgb(190,74,91);
         LinearLayout summary=card();
         summary.addView(text(totalLabel,12,Color.rgb(103,122,148),false));
-        summary.addView(text(money(totalIncludingForecast),25,
-                income?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
+        summary.addView(text(money(headlineTotal),25,headlineColor,true));
         if(detailPaymentMethod==null){
             summary.addView(text("נרשם עד היום: "+money(breakdown.recordedThroughToday),
                     11,Color.rgb(45,92,158),true));
@@ -2094,12 +2216,15 @@ public class MainActivity extends Activity {
             summary.addView(text("סכום התנועות לפי אמצעי התשלום: "+money(entered),
                     11,Color.rgb(45,92,158),true));
         }
-        if(detailAggregateTypeMode&&"ALL".equals(categoryDetailType)){
+        if(allAggregate){
             long periodNet=incomeBreakdown.total-expenseBreakdown.total;
             summary.addView(text("הכנסות: "+money(incomeBreakdown.total)+"  ·  הוצאות: "+
                     money(expenseBreakdown.total),11,Color.rgb(45,92,158),true));
-            summary.addView(text("מאזן התקופה: "+money(periodNet),12,
+            summary.addView(text("מאזן התנועות בתקופה: "+money(periodNet),12,
                     periodNet>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
+            if(categoryDetailPeriod==4)
+                summary.addView(text("היתרה כוללת גם את יתרת הפתיחה שהוגדרה בהגדרות.",10,
+                        Color.rgb(103,122,148),false));
         }
         b.addView(summary,params(-1,-2,0,0,0,11));
 
@@ -2434,7 +2559,8 @@ public class MainActivity extends Activity {
         type.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,new String[]{"הוצאה","הכנסה"}){{
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         }});
-        String[] selectedIcon={existing==null?"🛒":existing.icon};
+        String[] selectedIcon={pendingImportedCategoryIcon!=null?pendingImportedCategoryIcon:
+                existing==null?"🛒":existing.icon};
         FrameLayout iconPreview=new FrameLayout(this);
         iconPreview.setBackground(rounded(Color.rgb(239,245,255),15));
         updateCategoryIconPreview(iconPreview,selectedIcon[0]);
@@ -2485,6 +2611,7 @@ public class MainActivity extends Activity {
             if(w<0){wb.setError("סכום לא תקין");return false;}
             if(y<0){yb.setError("סכום לא תקין");return false;}
             if(existing==null)db.addCategory(n,ic,t,m,w,y);else db.updateCategory(existing.id,n,ic,t,m,w,y);
+            pendingImportedCategoryIcon=null;
             toast("הקטגוריה נשמרה");render();return true;
         });
     }
@@ -2659,7 +2786,7 @@ public class MainActivity extends Activity {
         showFormDialog(existing==null?"הוספת הוראה מחזורית":"עריכת הוראה מחזורית",
                 form,existing==null?"שמירה":"שמירת שינויים",()->{
             long value=parseMoney(amount.getText().toString());
-            String n=DateFormats.toIso(next.getText().toString().trim());
+            String n=DateFormats.toIsoForward(next.getText().toString().trim(),LocalDate.now());
             if(value<=0){amount.setError("הזן סכום תקין");return false;}
             if(n==null){next.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
@@ -2758,21 +2885,48 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
-        if(pinSecurity!=null&&pinSecurity.isEnabled()&&lockOnResume&&
-                pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
+        Uri uri=data.getData();
+        boolean mustUnlock=pinSecurity!=null&&pinSecurity.isEnabled()&&
+                (locked||(lockOnResume&&pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())));
+        if(mustUnlock) {
+            pendingFileUri=uri;
+            pendingFileRequestCode=requestCode;
+            pendingFileGrantFlags=data.getFlags();
+            int persistableFlags=data.getFlags()&
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if((data.getFlags()&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0) {
+                try { getContentResolver().takePersistableUriPermission(uri,persistableFlags); }
+                catch(SecurityException ignored) { /* The temporary picker grant remains valid for this Activity. */ }
+            }
             lockOnResume=false;
-            showPinLockScreen();
-            toast("האפליקציה ננעלה. פתח את הנעילה ובחר שוב את הקובץ כדי להשלים את הפעולה.");
+            if(!locked)showPinLockScreen();
+            toast("האפליקציה ננעלה. לאחר פתיחת הנעילה הפעולה תמשיך עם הקובץ שכבר נבחר.");
             return;
         }
-        Uri uri=data.getData();
+        processSelectedFile(requestCode,uri);
+    }
+
+    private void completePendingFileOperation() {
+        if(pendingFileUri==null||pendingFileRequestCode<0)return;
+        Uri uri=pendingFileUri;
+        int requestCode=pendingFileRequestCode;
+        pendingFileUri=null;
+        pendingFileRequestCode=-1;
+        pendingFileGrantFlags=0;
+        processSelectedFile(requestCode,uri);
+    }
+
+    private void processSelectedFile(int requestCode,Uri uri) {
         try {
             if(requestCode==REQ_CATEGORY_ICON) {
                 String customIcon=importCategoryIcon(uri);
                 if(pendingCategoryIcon!=null&&pendingCategoryIconPreview!=null) {
                     pendingCategoryIcon[0]=customIcon;updateCategoryIconPreview(pendingCategoryIconPreview,customIcon);
                     toast("האייקון יובא והומר ל־PNG");
-                } else toast("פתח עריכת קטגוריה ובחר שוב ייבוא אייקון");
+                } else {
+                    pendingImportedCategoryIcon=customIcon;
+                    toast("האייקון יובא. פתח עריכת קטגוריה כדי לשמור אותו.");
+                }
             } else if(requestCode==REQ_BACKUP) {
                 try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");

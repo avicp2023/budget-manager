@@ -13,6 +13,33 @@ public final class DateFormats {
         return toIso(input,LocalDate.now().getYear());
     }
 
+    /**
+     * Parses a date used as an upcoming recurring due date. Explicit years are
+     * respected; a yearless date is assigned to the current year unless that
+     * calendar date has already passed, in which case the next year is used.
+     */
+    public static String toIsoForward(String input,LocalDate referenceDate) {
+        if(input==null)return null;
+        String value=MoneyParser.normalizeInvisibleCharacters(input).trim();
+        if(value.isEmpty())return null;
+        try {
+            return LocalDate.parse(value).toString();
+        } catch(Exception ignored) { }
+        String[] parts=value.split("[/.-]",-1);
+        if(parts.length!=2)return toIso(value,referenceDate==null
+                ?LocalDate.now().getYear():referenceDate.getYear());
+        LocalDate reference=referenceDate==null?LocalDate.now():referenceDate;
+        try {
+            int day=Integer.parseInt(parts[0]);
+            int month=Integer.parseInt(parts[1]);
+            LocalDate candidate=LocalDate.of(reference.getYear(),month,day);
+            if(candidate.isBefore(reference))candidate=candidate.plusYears(1);
+            return candidate.toString();
+        } catch(Exception invalid) {
+            return null;
+        }
+    }
+
     /** Parses DD/MM, DD/MM/YY, DD/MM/YYYY and ISO dates. */
     public static String toIso(String input,int defaultYear) {
         if(input==null) return null;
