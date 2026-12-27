@@ -62,6 +62,9 @@ public class MainActivity extends Activity {
     private Uri pendingFileUri;
     private int pendingFileRequestCode=-1;
     private int pendingFileGrantFlags=0;
+    private boolean fileIoRunning=false;
+    private Dialog fileIoProgressDialog;
+    private String pendingFileOperationError;
     private String pendingImportedCategoryIcon;
     private String[] pendingCategoryIcon;
     private FrameLayout pendingCategoryIconPreview;
@@ -72,6 +75,16 @@ public class MainActivity extends Activity {
     private interface FormSaveAction { boolean save(); }
     private interface AsyncFormSaveCompletion { void complete(boolean success); }
     private interface AsyncFormSaveAction { void save(AsyncFormSaveCompletion completion); }
+    private interface FileIoTask<T> { T run() throws Exception; }
+    private interface FileIoCompletion<T> { void complete(T result); }
+    private static class RestorePreviewData {
+        final String json;
+        final String summary;
+        RestorePreviewData(String json,String summary) {
+            this.json=json;
+            this.summary=summary;
+        }
+    }
     private final List<Dialog> trackedDialogs = new ArrayList<>();
     private boolean restoreTrackedDialogsAfterUnlock = false;
     private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
@@ -259,6 +272,11 @@ public class MainActivity extends Activity {
         render();
         restoreTrackedDialogsAfterUnlock();
         completePendingFileOperation();
+        if(pendingFileOperationError!=null) {
+            String message=pendingFileOperationError;
+            pendingFileOperationError=null;
+            showFileOperationError(message);
+        }
     }
 
     private void showPinLockScreen() {
@@ -2987,18 +3005,18 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode,resultCode,data);
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
+        int persistableFlags=data.getFlags()&
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if((data.getFlags()&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0) {
+            try { getContentResolver().takePersistableUriPermission(uri,persistableFlags); }
+            catch(SecurityException ignored) { /* The temporary picker grant remains valid for this Activity. */ }
+        }
         boolean mustUnlock=pinSecurity!=null&&pinSecurity.isEnabled()&&
                 (locked||(lockOnResume&&pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())));
         if(mustUnlock) {
             pendingFileUri=uri;
             pendingFileRequestCode=requestCode;
             pendingFileGrantFlags=data.getFlags();
-            int persistableFlags=data.getFlags()&
-                    (Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            if((data.getFlags()&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0) {
-                try { getContentResolver().takePersistableUriPermission(uri,persistableFlags); }
-                catch(SecurityException ignored) { /* The temporary picker grant remains valid for this Activity. */ }
-            }
             lockOnResume=false;
             if(!locked)showPinLockScreen();
             toast("האפליקציה ננעלה. לאחר פתיחת הנעילה הפעולה תמשיך עם הקובץ שכבר נבחר.");
@@ -3017,84 +3035,197 @@ public class MainActivity extends Activity {
         processSelectedFile(requestCode,uri);
     }
 
+    private <T> void runFileIoOperation(String progressMessage,FileIoTask<T> task,
+            FileIoCompletion<T> completion) {
+        if(fileIoRunning) {
+            toast("כבר מתבצעת פעולת קובץ. המתן לסיומה.");
+            return;
+        }
+        fileIoRunning=true;
+        LinearLayout progressContent=new LinearLayout(this);
+        progressContent.setOrientation(LinearLayout.HORIZONTAL);
+        progressContent.setGravity(Gravity.CENTER_VERTICAL);
+        progressContent.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        progressContent.setPadding(dp(18),dp(12),dp(18),dp(12));
+        ProgressBar progress=new ProgressBar(this);
+        progress.setIndeterminate(true);
+        progressContent.addView(progress,new LinearLayout.LayoutParams(dp(34),dp(34)));
+        TextView label=text(progressMessage,13,Color.rgb(45,92,158),false);
+        LinearLayout.LayoutParams labelParams=new LinearLayout.LayoutParams(0,-2,1);
+        labelParams.setMargins(dp(14),0,0,0);
+        progressContent.addView(label,labelParams);
+        AlertDialog progressDialog=new AlertDialog.Builder(this)
+                .setTitle("מבצע פעולה")
+                .setView(progressContent)
+                .setCancelable(false)
+                .create();
+        fileIoProgressDialog=progressDialog;
+        showTrackedAlert(progressDialog);
+
+        Thread worker=new Thread(()->{
+            T result=null;
+            Exception failure=null;
+            try {
+                result=task.run();
+            } catch(Exception error) {
+                failure=error;
+            }
+            final T completedResult=result;
+            final Exception completedFailure=failure;
+            runOnUiThread(()->{
+                fileIoRunning=false;
+                if(fileIoProgressDialog==progressDialog)fileIoProgressDialog=null;
+                try { progressDialog.dismiss(); } catch(RuntimeException ignored) { }
+                if(isFinishing()||isDestroyed())return;
+                if(completedFailure!=null) {
+                    String errorText=completedFailure.getMessage();
+                    if(errorText==null||errorText.trim().isEmpty())
+                        errorText="אירעה שגיאה במהלך פעולת הקובץ.";
+                    if(locked||lockOnResume)pendingFileOperationError=errorText;
+                    else showFileOperationError(errorText);
+                } else if(completion!=null) {
+                    completion.complete(completedResult);
+                }
+            });
+        },"budget-file-operation");
+        worker.start();
+    }
+
+    private void showFileOperationError(String message) {
+        showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")
+                .setMessage(message)
+                .setPositiveButton("אישור",null).create());
+    }
+
+    private static class RestorePreviewData {
+        final String json;
+        final String summary;
+        RestorePreviewData(String json,String summary) {
+            this.json=json;
+            this.summary=summary;
+        }
+    }
+
     private void processSelectedFile(int requestCode,Uri uri) {
-        try {
-            if(requestCode==REQ_CATEGORY_ICON) {
+        if(requestCode==REQ_CATEGORY_ICON) {
+            try {
                 String customIcon=importCategoryIcon(uri);
                 if(pendingCategoryIcon!=null&&pendingCategoryIconPreview!=null) {
-                    pendingCategoryIcon[0]=customIcon;updateCategoryIconPreview(pendingCategoryIconPreview,customIcon);
+                    pendingCategoryIcon[0]=customIcon;
+                    updateCategoryIconPreview(pendingCategoryIconPreview,customIcon);
                     toast("האייקון יובא והומר ל־PNG");
                 } else {
                     pendingImportedCategoryIcon=customIcon;
                     toast("האייקון יובא. פתח עריכת קטגוריה כדי לשמור אותו.");
                 }
-            } else if(requestCode==REQ_BACKUP) {
+            } catch(Exception error) {
+                showFileOperationError(error.getMessage()==null?"לא ניתן לייבא את האייקון.":error.getMessage());
+            }
+            return;
+        }
+
+        if(requestCode==REQ_BACKUP) {
+            runFileIoOperation("יוצר גיבוי מלא...",()->{
                 String backupJson=db.exportJson();
                 db.previewBackup(backupJson);
                 try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
-                    out.write(backupJson.getBytes(StandardCharsets.UTF_8));out.flush();
+                    out.write(backupJson.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
                 }
-                toast("הגיבוי נוצר בהצלחה");
-            } else if(requestCode==REQ_CSV) {
+                return Boolean.TRUE;
+            },ignored->{
+                if(!locked&&!lockOnResume)toast("הגיבוי נוצר בהצלחה");
+            });
+            return;
+        }
+
+        if(requestCode==REQ_CSV) {
+            runFileIoOperation("מייצא את התנועות לקובץ CSV...",()->{
+                String csv=db.exportCsv();
                 try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ CSV לכתיבה");
-                    out.write(db.exportCsv().getBytes(StandardCharsets.UTF_8));
+                    out.write(csv.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
                 }
-                toast("קובץ CSV נשמר");
-            } else if(requestCode==REQ_EXCEL) {
-                if(pendingExcelMonthRange==null||pendingExcelYearRange==null)
+                return Boolean.TRUE;
+            },ignored->{
+                if(!locked&&!lockOnResume)toast("קובץ CSV נשמר");
+            });
+            return;
+        }
+
+        if(requestCode==REQ_EXCEL) {
+            final LocalDate[] monthRange=pendingExcelMonthRange==null?null:
+                    new LocalDate[]{pendingExcelMonthRange[0],pendingExcelMonthRange[1]};
+            final LocalDate[] yearRange=pendingExcelYearRange==null?null:
+                    new LocalDate[]{pendingExcelYearRange[0],pendingExcelYearRange[1]};
+            runFileIoOperation("מכין את דוחות החודש והשנה...",()->{
+                if(monthRange==null||yearRange==null)
                     throw new IllegalStateException("לא ניתן להכין את דוחות החודש והשנה");
-                ExcelReportWriter.ReportData monthly=buildExcelReportData("חודשי",pendingExcelMonthRange);
-                ExcelReportWriter.ReportData yearly=buildExcelReportData("שנתי",pendingExcelYearRange);
+                ExcelReportWriter.ReportData monthly=buildExcelReportData("חודשי",monthRange);
+                ExcelReportWriter.ReportData yearly=buildExcelReportData("שנתי",yearRange);
                 try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ היעד");
                     ExcelReportWriter.write(out,monthly,yearly);
+                    out.flush();
                 }
-                pendingExcelMonthRange=null;pendingExcelYearRange=null;
-                toast("דוח Excel חודשי ושנתי נשמר בהצלחה");
-            } else if(requestCode==REQ_RESTORE) {
+                return Boolean.TRUE;
+            },ignored->{
+                pendingExcelMonthRange=null;
+                pendingExcelYearRange=null;
+                if(!locked&&!lockOnResume)toast("דוח Excel חודשי ושנתי נשמר בהצלחה");
+            });
+            return;
+        }
+
+        if(requestCode==REQ_RESTORE) {
+            runFileIoOperation("קורא ובודק את קובץ הגיבוי...",()->{
                 String backupJson;
                 try(InputStream in=getContentResolver().openInputStream(uri)) {
                     if(in==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לקריאה");
                     backupJson=BackupJsonReader.readUtf8(in);
                 }
-                showRestorePreview(backupJson);
-            }
-        } catch(Exception e) {
-            showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")
-                    .setMessage(e.getMessage()==null?"שגיאה בקריאת הקובץ":e.getMessage())
-                    .setPositiveButton("אישור",null).create());
+                String summary=db.previewBackup(backupJson);
+                return new RestorePreviewData(backupJson,summary);
+            },preview->{
+                if(locked||lockOnResume) {
+                    pendingFileUri=uri;
+                    pendingFileRequestCode=requestCode;
+                    pendingFileGrantFlags=Intent.FLAG_GRANT_READ_URI_PERMISSION;
+                    return;
+                }
+                showRestorePreview(preview);
+            });
         }
     }
 
-    private void showRestorePreview(String backupJson) {
-        try {
-            String summary=db.previewBackup(backupJson);
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("בדיקת הגיבוי לפני שחזור")
-                    .setMessage("הקובץ עבר בדיקת תקינות:\n"+summary+
-                            "\n\nהשחזור יחליף את הנתונים הקיימים. לפני השחזור יישמר עותק בטיחות פנימי.")
-                    .setNegativeButton("ביטול",null)
-                    .setPositiveButton("שחזור",(d,w)->{
-                        try {
-                            String safetyBackup=db.exportJson();db.previewBackup(safetyBackup);
-                            try(OutputStream out=openFileOutput("before-restore-"+System.currentTimeMillis()+".json",MODE_PRIVATE)) {
-                                out.write(safetyBackup.getBytes(StandardCharsets.UTF_8));out.flush();
-                            }
-                            db.importJson(backupJson);processRecurringInBackground();
-                            toast("הגיבוי שוחזר בהצלחה ונשמר עותק בטיחות פנימי");render();
-                        }catch(Exception error){
-                            showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשחזר את הגיבוי")
-                                    .setMessage(error.getMessage()==null?"השחזור נכשל; הנתונים הקיימים לא הוחלפו.":error.getMessage())
-                                    .setPositiveButton("אישור",null).create());
-                        }
-                    }).create();
-            showTrackedAlert(dialog);
-        }catch(Exception error){
-            showTrackedAlert(new AlertDialog.Builder(this).setTitle("קובץ גיבוי לא תקין")
-                    .setMessage(error.getMessage()==null?"לא ניתן לאמת את קובץ הגיבוי.":error.getMessage())
-                    .setPositiveButton("אישור",null).create());
-        }
+    private void showRestorePreview(RestorePreviewData preview) {
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("בדיקת הגיבוי לפני שחזור")
+                .setMessage("הקובץ עבר בדיקת תקינות:\n"+preview.summary+
+                        "\n\nהשחזור יחליף את הנתונים הקיימים. לפני השחזור יישמר עותק בטיחות פנימי.")
+                .setNegativeButton("ביטול",null)
+                .setPositiveButton("שחזור",(d,w)->restoreBackupInBackground(preview.json))
+                .create();
+        showTrackedAlert(dialog);
+    }
+
+    private void restoreBackupInBackground(String backupJson) {
+        runFileIoOperation("שומר עותק בטיחות ומשחזר את הנתונים...",()->{
+            String safetyBackup=db.exportJson();
+            db.previewBackup(safetyBackup);
+            try(OutputStream out=openFileOutput(
+                    "before-restore-"+System.currentTimeMillis()+".json",MODE_PRIVATE)) {
+                out.write(safetyBackup.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+            db.importJson(backupJson);
+            return Boolean.TRUE;
+        },ignored->{
+            if(!locked&&!lockOnResume)toast("הגיבוי שוחזר בהצלחה ונשמר עותק בטיחות פנימי");
+            render();
+            processRecurringInBackground();
+        });
     }
 
     private LinearLayout card() {
