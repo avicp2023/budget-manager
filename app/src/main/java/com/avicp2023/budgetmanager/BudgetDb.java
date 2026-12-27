@@ -963,9 +963,17 @@ public class BudgetDb extends SQLiteOpenHelper {
             requireValidAmount(amount);
             RecurringRule existing=recurringRule(id);
             if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
+            boolean frequencyChanged=!existing.frequency.equals(frequency);
+            boolean nextDateUnchanged=nextDue.equals(existing.nextDue);
             LocalDate requestedNext=LocalDate.parse(nextDue);
-            LocalDate anchor=nextDue.equals(existing.nextDue)
+            LocalDate anchor=nextDateUnchanged
                     ?parseAnchor(existing.anchorDate,existing.nextDue):requestedNext;
+            // When the user changes only the frequency, keep the original calendar
+            // anniversary. For example, a monthly rule first charged on 27 Dec must
+            // become due on 27 Dec next year, not inherit the old monthly slot of 27 Jan.
+            if(frequencyChanged&&nextDateUnchanged)
+                requestedNext=nextDueAfterLatestRecordedOccurrence(
+                        database,id,frequency,anchor,requestedNext);
             anchor=RecurringDates.alignAnchorToCurrentDue(requestedNext,frequency,anchor,
                     budgetCycleStartDay(database));
             LocalDate originalStart=parseAnchor(existing.startDate,existing.anchorDate);
@@ -1002,7 +1010,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalArgumentException("תאריך הסיום אינו יכול להיות לפני מועד החיוב הבא");
 
             ContentValues v=new ContentValues();
-            if(!existing.frequency.equals(frequency)) {
+            if(frequencyChanged) {
                 v.put("schedule_start_date",requestedNext.toString());
                 reconcileFutureTransactionsForNewFrequency(database,id,requestedNext,frequency,anchor);
             }
@@ -1499,6 +1507,38 @@ public class BudgetDb extends SQLiteOpenHelper {
     private static boolean sameNullableText(String first,String second) {
         String a=first==null?"":first.trim(),b=second==null?"":second.trim();
         return a.equals(b);
+    }
+
+    /**
+     * Finds the next slot for a newly selected frequency using the original schedule
+     * anchor, after the latest occurrence already recorded as of today. This is used
+     * only when the user leaves the prefilled next-due date unchanged while changing
+     * frequency; an explicitly edited date remains authoritative.
+     */
+    private LocalDate nextDueAfterLatestRecordedOccurrence(SQLiteDatabase database,long recurringId,
+            String frequency,LocalDate anchor,LocalDate fallback) {
+        String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
+        String latest=null;
+        try(Cursor c=database.rawQuery(
+                "SELECT MAX("+dueExpression+") FROM transactions WHERE recurring_id=? AND "+
+                        dueExpression+"<=?",
+                new String[]{String.valueOf(recurringId),LocalDate.now().toString()})) {
+            if(c.moveToFirst()&&!c.isNull(0))latest=c.getString(0);
+        }
+        if(latest==null||latest.trim().isEmpty())return fallback;
+
+        LocalDate lastRecorded=LocalDate.parse(latest);
+        LocalDate candidate=anchor;
+        int advances=0;
+        while(!candidate.isAfter(lastRecorded)) {
+            if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                throw new IllegalStateException("Recurring schedule exceeds its safety limit while changing frequency");
+            LocalDate following=nextDate(candidate,frequency,anchor);
+            if(!following.isAfter(candidate))
+                throw new IllegalStateException("Recurring schedule did not advance while changing frequency");
+            candidate=following;
+        }
+        return candidate;
     }
 
     /** Finds the first recurrence slot not already occupied by another charge from this rule. */
