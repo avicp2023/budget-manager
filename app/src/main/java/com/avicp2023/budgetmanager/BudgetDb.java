@@ -20,7 +20,7 @@ import java.util.Set;
 
 public class BudgetDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "budget_manager.db";
-    private static final int DB_VERSION = 11;
+    private static final int DB_VERSION = 12;
     private static final int MAX_RECURRENCE_ADVANCES_PER_RULE = 100_000;
     private static final int MAX_RECURRING_CATCH_UP_PER_RULE = 5_000;
 
@@ -112,6 +112,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         if (oldVersion < 11 && newVersion >= 11) {
             repairLegacyRecurringFrequencyTransitions(db);
         }
+        if (oldVersion < 12 && newVersion >= 12) {
+            repairFutureDataStartDate(db);
+            pauseAmbiguousOverdueRecurringRules(db);
+        }
     }
 
     /**
@@ -195,6 +199,12 @@ public class BudgetDb extends SQLiteOpenHelper {
             update.put("anchor_date",originalStart.toString());
             update.put("next_due",correctedNext.toString());
             update.put("schedule_start_date",correctedNext.toString());
+            boolean reviewBeforeCatchUp=row.getAsInteger("active")==1&&
+                    !correctedNext.isAfter(LocalDate.now());
+            if(reviewBeforeCatchUp) {
+                update.put("active",0);
+                putSetting(database,"runtime_recurring_repair_review_pending","1");
+            }
             String endText=row.getAsString("end_date");
             if(row.getAsInteger("active")==1&&endText!=null&&!endText.trim().isEmpty()&&
                     correctedNext.isAfter(LocalDate.parse(endText)))
@@ -205,6 +215,26 @@ public class BudgetDb extends SQLiteOpenHelper {
             Log.i("BudgetDb","Repaired legacy monthly-to-yearly schedule for recurring rule "+id);
         }
         if(repaired>0)Log.i("BudgetDb","Repaired "+repaired+" legacy annual recurring schedule(s)");
+    }
+
+    /**
+     * Version 2.8.18 could persist a future date as the data baseline when the
+     * first transaction was entered with a future date. Users cannot deliberately
+     * select a future baseline, so normalize this legacy value during upgrade/restore.
+     */
+    private void repairFutureDataStartDate(SQLiteDatabase database) {
+        String saved=getSetting("data_start_date","");
+        if(saved==null||saved.trim().isEmpty())return;
+        try {
+            LocalDate baseline=LocalDate.parse(saved);
+            LocalDate today=LocalDate.now();
+            if(baseline.isAfter(today)) {
+                putSetting(database,"data_start_date",today.toString());
+                Log.w("BudgetDb","Clamped legacy future data_start_date to today");
+            }
+        } catch(Exception invalid) {
+            Log.w("BudgetDb","Ignored invalid data_start_date while repairing legacy baseline",invalid);
+        }
     }
 
     private void ensureSeed(SQLiteDatabase db, String name, String icon, String type) {
@@ -483,10 +513,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         List<String> args=new ArrayList<>();
         args.add(String.valueOf(firstTransactionId));args.add(type);args.add(String.valueOf(amount));
         args.add(String.valueOf(categoryId));args.add(firstDate.toString());
-        if(note!=null) {
-            sql+="AND TRIM(COALESCE(note,''))=? ";
-            args.add(note.trim());
-        }
+        // Descriptions often vary between monthly manual entries. Type, amount,
+        // category and recurrence period are the stable matching criteria.
         sql+="ORDER BY date,_id LIMIT 10000";
         try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
             while(c.moveToNext()) {
@@ -501,8 +529,12 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate posted=LocalDate.parse(row.getAsString("date"));
             for(int i=0;i<MAX_RECURRENCE_ADVANCES_PER_RULE;i++) {
                 if(end!=null&&due.isAfter(end))break;
-                LocalDate start=RecurringDates.recurringPeriodStart(due,frequency);
-                LocalDate finish=RecurringDates.recurringPeriodEnd(due,frequency);
+                boolean monthBased="MONTHLY".equals(frequency)||"BIMONTHLY".equals(frequency)||
+                        "YEARLY".equals(frequency);
+                LocalDate start=monthBased?due.withDayOfMonth(1):
+                        RecurringDates.recurringPeriodStart(due,frequency);
+                LocalDate finish=monthBased?start.plusMonths(1):
+                        RecurringDates.recurringPeriodEnd(due,frequency);
                 if(posted.isBefore(start))break;
                 if(!posted.isBefore(finish)) {
                     LocalDate next=nextDate(due,frequency,firstDate);
@@ -531,7 +563,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         v.put("recurring_id", recurringId); v.put("recurring_due", recurringDue);
         long inserted = getWritableDatabase().insertWithOnConflict("transactions", null, v, SQLiteDatabase.CONFLICT_IGNORE);
         if (inserted > 0 && getSetting("data_start_date", "").trim().isEmpty()) {
-            setSetting("data_start_date",LocalDate.parse(date).toString());
+            LocalDate first=LocalDate.parse(date);
+            LocalDate today=LocalDate.now();
+            setSetting("data_start_date",(first.isAfter(today)?today:first).toString());
         }
         return inserted;
     }
@@ -1214,9 +1248,32 @@ public class BudgetDb extends SQLiteOpenHelper {
         return transaction;
     }
 
-    public void toggleRecurring(long id, boolean active) {
+    private boolean hasMatchingManualMonthEntry(SQLiteDatabase database,RecurringRule rule,
+            LocalDate due) {
+        if(!"YEARLY".equals(rule.frequency)&&!"BIMONTHLY".equals(rule.frequency))return false;
+        LocalDate start=due.withDayOfMonth(1),finish=start.plusMonths(1);
+        String sql="SELECT 1 FROM transactions WHERE recurring_id=0 AND type=? AND amount=? " +
+                "AND date>=? AND date<? AND ";
+        List<String> args=new ArrayList<>();
+        args.add(rule.type);args.add(String.valueOf(rule.amount));
+        args.add(start.toString());args.add(finish.toString());
+        if(rule.categoryId>0) {
+            sql+="category_id=? ";
+            args.add(String.valueOf(rule.categoryId));
+        } else {
+            sql+="category_name=? ";
+            args.add(rule.categoryName==null?"":rule.categoryName);
+        }
+        sql+="LIMIT 1";
+        try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
+            return c.moveToFirst();
+        }
+    }
+
+    public boolean toggleRecurring(long id, boolean active) {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
+        boolean skippedManualDue=false;
         try {
         ContentValues v = new ContentValues(); v.put("active", active ? 1 : 0);
         if(active) {
@@ -1238,6 +1295,13 @@ public class BudgetDb extends SQLiteOpenHelper {
                         throw new IllegalStateException("Recurring schedule did not advance");
                     due=following;
                 }
+                if(due.equals(today)&&hasMatchingManualMonthEntry(database,rule,due)) {
+                    LocalDate following=nextDate(due,rule.frequency,anchor);
+                    if(!following.isAfter(due))
+                        throw new IllegalStateException("Recurring schedule did not advance");
+                    due=following;
+                    skippedManualDue=true;
+                }
                 if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
                     throw new IllegalStateException("לא נותר מועד חיוב לפני תאריך הסיום. יש לערוך את ההוראה.");
                 v.put("next_due",due.toString());
@@ -1245,6 +1309,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         database.update("recurring", v, "_id=?", new String[]{String.valueOf(id)});
         database.setTransactionSuccessful();
+        return skippedManualDue;
         } finally {
             database.endTransaction();
         }
@@ -1306,12 +1371,18 @@ public class BudgetDb extends SQLiteOpenHelper {
                 if(c.moveToFirst())continue;
             }
 
-            // Keep the repaired anchor intact. The normal recurring processor will
-            // ask for clock confirmation before catching up if this date is overdue.
+            // Keep the repaired anchor intact. An overdue migrated slot is paused
+            // until the user checks whether it was already entered manually.
             LocalDate corrected=anchor;
             ContentValues update=new ContentValues();
             update.put("anchor_date",anchor.toString());update.put("next_due",corrected.toString());
             update.put("schedule_start_date",corrected.toString());
+            boolean reviewBeforeCatchUp=row.getAsInteger("active")==1&&
+                    !corrected.isAfter(LocalDate.now());
+            if(reviewBeforeCatchUp) {
+                update.put("active",0);
+                putSetting(database,"runtime_recurring_repair_review_pending","1");
+            }
             String end=row.getAsString("end_date");
             if(row.getAsInteger("active")==1&&end!=null&&!end.trim().isEmpty()&&
                     corrected.isAfter(LocalDate.parse(end)))update.put("active",0);
@@ -1321,7 +1392,93 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         if(repaired>0)Log.i("BudgetDb","Repaired "+repaired+" legacy annual/bimonthly recurring rule(s)");
     }
+    /**
+     * A repaired or restored annual/bimonthly rule may have overdue slots that the
+     * user already entered manually without linking them to the rule. Before the
+     * recurring processor can catch those slots up, pause any rule whose due periods
+     * contain a matching manual transaction and request an explicit review.
+     */
+    private void pauseAmbiguousOverdueRecurringRules(SQLiteDatabase database) {
+        LocalDate today=LocalDate.now();
+        List<ContentValues> candidates=new ArrayList<>();
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,type,amount,category_id,frequency,next_due,anchor_date,end_date " +
+                        "FROM recurring WHERE active=1 AND frequency IN ('YEARLY','BIMONTHLY') " +
+                        "ORDER BY _id",
+                null)) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("id",c.getLong(0));row.put("type",c.getString(1));
+                row.put("amount",c.getLong(2));row.put("category_id",c.getLong(3));
+                row.put("frequency",c.getString(4));row.put("next_due",c.getString(5));
+                row.put("anchor_date",c.getString(6));row.put("end_date",c.getString(7));
+                candidates.add(row);
+            }
+        }
+        boolean reviewNeeded=false;
+        for(ContentValues row:candidates) {
+            long id=row.getAsLong("id");
+            String type=row.getAsString("type");
+            long amount=row.getAsLong("amount"),categoryId=row.getAsLong("category_id");
+            String frequency=row.getAsString("frequency");
+            LocalDate due,anchor;
+            try {
+                due=LocalDate.parse(row.getAsString("next_due"));
+                anchor=parseAnchor(row.getAsString("anchor_date"),row.getAsString("next_due"));
+            } catch(Exception invalid) { continue; }
+            String endText=row.getAsString("end_date");
+            LocalDate end=null;
+            try { if(endText!=null&&!endText.trim().isEmpty())end=LocalDate.parse(endText); }
+            catch(Exception invalid) { continue; }
+            boolean hasManualMatch=false;
+            // Also detect duplicates that were already generated after upgrading to
+            // v2.8.18: a recurring row and a manually-entered row in the same due month.
+            try(Cursor match=database.rawQuery(
+                    "SELECT 1 FROM transactions generated JOIN transactions manual ON " +
+                            "manual.recurring_id=0 AND manual.type=generated.type AND " +
+                            "manual.amount=generated.amount AND manual.category_id=generated.category_id AND " +
+                            "substr(manual.date,1,7)=substr(COALESCE(NULLIF(generated.recurring_due,''),generated.date),1,7) " +
+                            "WHERE generated.recurring_id=? LIMIT 1",
+                    new String[]{String.valueOf(id)})) {
+                hasManualMatch=match.moveToFirst();
+            }
+            for(int attempts=0;!hasManualMatch&&!due.isAfter(today)&&
+                    attempts<MAX_RECURRENCE_ADVANCES_PER_RULE;attempts++) {
+                if(end!=null&&due.isAfter(end))break;
+                LocalDate periodStart=due.withDayOfMonth(1);
+                LocalDate periodEnd=periodStart.plusMonths(1);
+                try(Cursor match=database.rawQuery(
+                        "SELECT 1 FROM transactions WHERE recurring_id=0 AND type=? AND amount=? " +
+                                "AND category_id=? AND date>=? AND date<? LIMIT 1",
+                        new String[]{type,String.valueOf(amount),String.valueOf(categoryId),
+                                periodStart.toString(),periodEnd.toString()})) {
+                    if(match.moveToFirst()) { hasManualMatch=true;break; }
+                }
+                LocalDate following=nextDate(due,frequency,anchor);
+                if(!following.isAfter(due))break;
+                due=following;
+            }
+            if(hasManualMatch) {
+                ContentValues pause=new ContentValues();pause.put("active",0);
+                database.update("recurring",pause,"_id=? AND active=1",
+                        new String[]{String.valueOf(id)});
+                reviewNeeded=true;
+                Log.w("BudgetDb","Paused overdue recurring rule with matching manual transactions; review required: "+id);
+            }
+        }
+        if(reviewNeeded)putSetting(database,"runtime_recurring_repair_review_pending","1");
+    }
+
     private boolean pauseForSuspiciousDeviceDate(SQLiteDatabase database,LocalDate today){
+        try(Cursor active=database.rawQuery("SELECT COUNT(*) FROM recurring WHERE active=1",null)) {
+            if(active.moveToFirst()&&active.getInt(0)==0) {
+                putSetting(database,"runtime_last_device_date",today.toString());
+                putSetting(database,"runtime_recurring_clock_review_pending","0");
+                putSetting(database,"runtime_recurring_clock_review_from","");
+                putSetting(database,"runtime_recurring_clock_review_to","");
+                return false;
+            }
+        }
         if("1".equals(getSetting("runtime_recurring_clock_review_pending","")))return true;
         if(today.toString().equals(getSetting("runtime_recurring_clock_review_confirmed_date","")))return false;
         boolean suspicious=false;String from="",lastText=getSetting("runtime_last_device_date","");
@@ -1338,6 +1495,9 @@ public class BudgetDb extends SQLiteOpenHelper {
     public String recurringClockReviewMessage(){String from=getSetting("runtime_recurring_clock_review_from",""),to=getSetting("runtime_recurring_clock_review_to",LocalDate.now().toString());return "נראה שתאריך המכשיר השתנה בצורה חריגה או שהאפליקציה לא נפתחה במשך זמן רב."+(from==null||from.trim().isEmpty()?"":"\nהטווח שנבדק: "+from+" עד "+to+".")+"\n\nיצירת התנועות המחזוריות נעצרה כדי למנוע חיובים שגויים. בדוק את תאריך המכשיר. רק לאחר אישור מפורש יטופלו מועדים שהוחמצו.";}
     public void confirmRecurringClockReview(){String today=LocalDate.now().toString();setSetting("runtime_recurring_clock_review_pending","0");setSetting("runtime_recurring_clock_review_confirmed_date",today);setSetting("runtime_last_device_date",today);setSetting("runtime_recurring_clock_review_dismissed_date","");}
     public void dismissRecurringClockReviewForToday(){setSetting("runtime_recurring_clock_review_dismissed_date",LocalDate.now().toString());}
+    public boolean shouldPromptRecurringRepairReview(){return "1".equals(getSetting("runtime_recurring_repair_review_pending",""));}
+    public String recurringRepairReviewMessage(){return "תיקון לוח החיובים מצא הוראה שמועד החיוב המתוקן שלה כבר הגיע או עבר. ההוראה הושהתה כדי למנוע רישום כפול. בדוק אם החיוב כבר מופיע בתנועות הידניות. לאחר הבדיקה אפשר לערוך ולהפעיל מחדש את ההוראה בהגדרות.";}
+    public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");}
 
     public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
@@ -1712,14 +1872,30 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public String previewBackup(String json)throws Exception{
-        JSONObject root=new JSONObject(json);validateBackup(root);JSONArray cats=root.getJSONArray("categories"),txs=root.getJSONArray("transactions"),rules=root.optJSONArray("recurring");String first=null,last=null;
+        JSONObject root;
+        try { root=new JSONObject(json); }
+        catch(org.json.JSONException malformed) {
+            throw new Exception("קובץ הגיבוי פגום או חלקי. לא בוצעו שינויים בנתונים.");
+        }
+        try { validateBackup(root); }
+        catch(org.json.JSONException malformed) {
+            throw new Exception("קובץ הגיבוי פגום או חלקי. לא בוצעו שינויים בנתונים.");
+        }
+        JSONArray cats=root.getJSONArray("categories"),txs=root.getJSONArray("transactions"),rules=root.optJSONArray("recurring");String first=null,last=null;
         for(int i=0;i<txs.length();i++){String date=txs.getJSONObject(i).getString("date");if(first==null||date.compareTo(first)<0)first=date;if(last==null||date.compareTo(last)>0)last=date;}
         StringBuilder out=new StringBuilder();out.append("קטגוריות: ").append(cats.length()).append("\nתנועות: ").append(txs.length()).append("\nהוראות מחזוריות: ").append(rules==null?0:rules.length());if(first!=null)out.append("\nטווח תנועות: ").append(first).append(" עד ").append(last);if(cats.length()==0||txs.length()==0)out.append("\n\nאזהרה: הגיבוי מכיל רשימה ריקה. שחזור כזה עלול להחליף מידע קיים בנתונים חסרים.");return out.toString();
     }
 
     public void importJson(String json) throws Exception {
-        JSONObject root=new JSONObject(json);
-        validateBackup(root);
+        JSONObject root;
+        try { root=new JSONObject(json); }
+        catch(org.json.JSONException malformed) {
+            throw new Exception("קובץ הגיבוי פגום או חלקי. לא בוצעו שינויים בנתונים.");
+        }
+        try { validateBackup(root); }
+        catch(org.json.JSONException malformed) {
+            throw new Exception("קובץ הגיבוי פגום או חלקי. לא בוצעו שינויים בנתונים.");
+        }
         JSONArray cats=root.getJSONArray("categories");
         JSONArray txs=root.getJSONArray("transactions");
         JSONArray rules=root.optJSONArray("recurring");
@@ -1796,6 +1972,11 @@ public class BudgetDb extends SQLiteOpenHelper {
                 String setting=BackupSettingParser.normalize(key,settings.getString(key));
                 putSetting(database,key,setting);
             }
+            // Restored older backups need the same data and schedule repairs as an app upgrade.
+            repairFutureDataStartDate(database);
+            repairLegacyMonthlyToYearlyTransitions(database);
+            repairLegacyRecurringFrequencyTransitions(database);
+            pauseAmbiguousOverdueRecurringRules(database);
             reserveAutoincrementSequence(database,"transactions",
                     "SELECT _id AS i FROM transactions");
             reserveAutoincrementSequence(database,"recurring",
@@ -1829,14 +2010,12 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(cats==null||txs==null||settings==null)
             throw new Exception("הגיבוי חסר רשימת קטגוריות, תנועות או הגדרות");
         Set<Long> categoryIds=new HashSet<>();
-        Set<String> categoryNames=new HashSet<>();
         for(int i=0;i<cats.length();i++) {
             JSONObject o=cats.getJSONObject(i);
             long id=backupLong(o,"id");
             if(id<=0||!categoryIds.add(id))throw new Exception("מזהה קטגוריה לא תקין או כפול");
-            String normalized=backupText(o,"name").trim().toLowerCase(java.util.Locale.ROOT);
+            backupText(o,"name");
             String categoryType=backupText(o,"type");backupType(categoryType);
-            if(!categoryNames.add(categoryType+"|"+normalized))throw new Exception("נמצאה קטגוריה כפולה בשם זהה מאותו סוג");
             backupText(o,"icon");backupNonNegative(o,"monthly_budget");backupNonNegative(o,"weekly_budget");backupNonNegative(o,"yearly_budget");
         }
         Set<Long> transactionIds=new HashSet<>();
@@ -1883,12 +2062,14 @@ public class BudgetDb extends SQLiteOpenHelper {
                 String start=backupOptionalText(o,"start_date");
                 if(start==null||start.trim().isEmpty())start=anchor;
                 backupDate(start,"תאריך תחילת הוראה");
+                long active=o.has("active")&&!o.isNull("active")?backupLong(o,"active"):1;
+                if(active!=0&&active!=1)throw new Exception("מצב הוראה מחזורית אינו תקין");
                 String end=backupOptionalText(o,"end_date");
                 if(end!=null&&!end.trim().isEmpty()) {
                     backupDate(end,"תאריך סיום הוראה");
-                    if(LocalDate.parse(end).isBefore(LocalDate.parse(start))&&
+                    if(active==1&&LocalDate.parse(end).isBefore(LocalDate.parse(start))&&
                             LocalDate.parse(next).isAfter(LocalDate.parse(end)))
-                        throw new Exception("תאריך הסיום קודם גם למועד החיוב הבא; לא ניתן לשחזר את ההוראה בבטחה");
+                        throw new Exception("תאריך הסיום קודם גם למועד החיוב הבא בהוראה פעילה");
                 }
                 String mode=backupOptionalText(o,"end_mode");
                 if(mode!=null&&!mode.trim().isEmpty()&&!"NONE".equals(mode)&&!"DATE".equals(mode)&&!"DURATION".equals(mode))
@@ -1896,8 +2077,6 @@ public class BudgetDb extends SQLiteOpenHelper {
                 long months=backupNonNegative(o,"duration_months");
                 if("DURATION".equals(mode)&&(months<1||months>600))
                     throw new Exception("משך הוראה חייב להיות בין חודש אחד ל־600 חודשים");
-                long active=o.has("active")&&!o.isNull("active")?backupLong(o,"active"):1;
-                if(active!=0&&active!=1)throw new Exception("מצב הוראה מחזורית אינו תקין");
             }
         }
         JSONArray settingKeys=settings.names();

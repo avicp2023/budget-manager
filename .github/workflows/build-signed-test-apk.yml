@@ -17,7 +17,7 @@ on:
       source_ref:
         description: "Branch or commit to build"
         required: true
-        default: "fix/2.8.18-release-ready"
+        default: "fix/2.8.19-data-integrity"
         type: string
 
 permissions:
@@ -72,8 +72,11 @@ jobs:
       - name: Build release variant for testing only
         run: |
           set -euo pipefail
-          grep -q "versionCode 51" app/build.gradle
-          grep -q "versionName '2.8.18'" app/build.gradle
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*$/\1/p' app/build.gradle | head -n1)"
+          VERSION_NAME="$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+'([^']+)'.*$/\1/p" app/build.gradle | head -n1)"
+          test -n "$VERSION_CODE"
+          test -n "$VERSION_NAME"
+          echo "Building versionName=$VERSION_NAME versionCode=$VERSION_CODE"
           gradle --no-daemon clean :app:assembleRelease
 
       - name: Verify APK version and permanent signing certificate
@@ -85,7 +88,9 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           BADGING="$("$AAPT" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | grep -F "versionCode='51' versionName='2.8.18'"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*$/\1/p' app/build.gradle | head -n1)"
+          VERSION_NAME="$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+'([^']+)'.*$/\1/p" app/build.gradle | head -n1)"
+          printf '%s\n' "$BADGING" | grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
           CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print toupper($2); exit}' | tr -d ':')"
           EXPECTED="3E0BFD3B5F86BDA6292F9381EF59A1E43CFE81D35653537E88591C90C202598E"
           if [ "$CERT" != "$EXPECTED" ]; then
@@ -97,7 +102,7 @@ jobs:
       - name: Upload signed test APK (not a GitHub Release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: budget-manager-2.8.18-signed-test-apk
+          name: budget-manager-2.8.19-signed-test-apk
           path: app/build/outputs/apk/release/app-release.apk*
           if-no-files-found: error
           retention-days: 14

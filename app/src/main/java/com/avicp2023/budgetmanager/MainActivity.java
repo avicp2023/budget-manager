@@ -96,10 +96,12 @@ public class MainActivity extends Activity {
             finally {
                 recurringProcessing.set(false);
                 final boolean reviewPending=db!=null&&db.shouldPromptRecurringClockReview();
+                final boolean repairReviewPending=db!=null&&db.shouldPromptRecurringRepairReview();
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()||locked)return;
                     if(root!=null)render();
                     if(reviewPending)showRecurringClockReviewDialog();
+                    else if(repairReviewPending)showRecurringRepairReviewDialog();
                 });
             }
         },"budget-recurring-processing");
@@ -118,6 +120,19 @@ public class MainActivity extends Activity {
                     db.confirmRecurringClockReview();processRecurringInBackground();
                 }).create();
         trackDialog(dialog,()->clockReviewDialogVisible=false);
+        dialog.show();
+    }
+
+    private boolean recurringRepairReviewDialogVisible=false;
+    private void showRecurringRepairReviewDialog() {
+        if(recurringRepairReviewDialogVisible||locked||isFinishing()||isDestroyed()||db==null||
+                !db.shouldPromptRecurringRepairReview())return;
+        recurringRepairReviewDialogVisible=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("נדרשת בדיקת הוראה מחזורית")
+                .setMessage(db.recurringRepairReviewMessage())
+                .setPositiveButton("הבנתי",(d,w)->db.acknowledgeRecurringRepairReview())
+                .create();
+        trackDialog(dialog,()->recurringRepairReviewDialogVisible=false);
         dialog.show();
     }
 
@@ -1309,7 +1324,7 @@ public class MainActivity extends Activity {
                 else if(recurring&&w==1)showTransactionDialog(t.type,t,true);
                 else if(recurring) {
                     showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת תנועה מחזורית")
-                            .setMessage("התנועה נוצרה מהוראה מחזורית. האם למחוק גם את ההוראה מההגדרות ואת כל התנועות שכבר נוצרו ממנה, או למחוק רק את התנועה הזאת?")
+                            .setMessage("אפשר למחוק רק את התנועה הזאת ולהשאיר את ההוראה פעילה, או למחוק את ההוראה מההגדרות. במקרה השני כל התנועות שכבר נרשמו יישארו בהיסטוריה כתנועות רגילות.")
                             .setNegativeButton("ביטול",null)
                             .setNeutralButton("רק תנועה זו",(x,y)->{
                                 db.deleteTransaction(t.id);
@@ -1390,10 +1405,10 @@ public class MainActivity extends Activity {
                 linkMatchingManual.setTextSize(12);
                 linkMatchingManual.setTextColor(Color.rgb(29,67,119));
                 linkMatchingManual.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
-                linkMatchingManual.setChecked(false);
+                linkMatchingManual.setChecked(true);
                 recurrenceOptions.addView(linkMatchingManual,params(-1,-2,0,7,0,0));
                 recurrenceOptions.addView(text(
-                        "ברירת המחדל היא לא לשייך תנועות קיימות. בהפעלה, ייבדקו רק תנועות עם אותו סוג, קטגוריה, סכום ותיאור, ועד תאריך הסיום. בדוק את הסיכום לפני השמירה.",
+                        "כברירת מחדל יישויכו תנועות ידניות עם אותו סוג, קטגוריה וסכום בתקופות החיוב המתאימות, גם אם התיאור שונה. בדוק את מספר התנועות לפני השמירה; אפשר לבטל סימון אם הן אינן חלק מאותה סדרה.",
                         10,Color.rgb(103,122,148),false),params(-1,-2,0,1,0,0));
                 linkMatchingPreview=text("מחשב כמה תנועות קיימות ניתן לשייך...",10,
                         Color.rgb(45,92,158),true);
@@ -1424,10 +1439,14 @@ public class MainActivity extends Activity {
         CheckBox linkMatchingManualToggle=linkMatchingManual;
         TextView manualLinkPreview=linkMatchingPreview;
         LinearLayout recurringOptionsView=recurrenceOptionsPanel;
+        boolean[] linkConfirmationAccepted={false};
         if(manualLinkPreview!=null) {
-            Runnable refreshLinkPreview=()->refreshManualRecurringLinkPreview(manualLinkPreview,
+            Runnable refreshLinkPreview=()->{
+                linkConfirmationAccepted[0]=false;
+                refreshManualRecurringLinkPreview(manualLinkPreview,
                     amount,note,cat,date,frequencyChoice,selectedEndControls,
                     linkMatchingManualToggle,recurringToggle,existing.id,type);
+            };
             android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 public void onTextChanged(CharSequence s,int start,int before,int count){refreshLinkPreview.run();}
@@ -1479,6 +1498,27 @@ public class MainActivity extends Activity {
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
+            if(existing!=null&&existing.recurringId==0&&makeRecurring&&
+                    linkManualTransactions&&!linkConfirmationAccepted[0]) {
+                String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
+                String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
+                if(endDate==null)return false;
+                int matches=db.previewMatchingManualOccurrences(existing.id,type,value,selected.id,
+                        dt,frequency,description,endDate);
+                if(matches>0) {
+                    showTrackedAlert(new AlertDialog.Builder(this)
+                            .setTitle("אישור שיוך תנועות קיימות")
+                            .setMessage("נמצאו "+matches+" תנועות ידניות באותה קטגוריה, בסכום זהה ובתקופות החיוב של ההוראה. תיאורים שונים אינם מונעים שיוך. השיוך ימנע יצירת חיובים כפולים.\n\nבדוק שמספר זה מתאים לסדרה שרצית להפוך להוראה קבועה. לאחר האישור לחץ שוב על שמירה להשלמת הפעולה.")
+                            .setNegativeButton("ביטול שיוך",(d,w)->{
+                                if(linkMatchingManualToggle!=null)linkMatchingManualToggle.setChecked(false);
+                            })
+                            .setPositiveButton("אישור שיוך",(d,w)->{
+                                linkConfirmationAccepted[0]=true;
+                                toast("השיוך אושר. לחץ שוב על שמירה להשלמת הפעולה.");
+                            }).create());
+                    return false;
+                }
+            }
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
@@ -1523,7 +1563,7 @@ public class MainActivity extends Activity {
             CheckBox linkMatchingManual,CheckBox recurringToggle,long firstTransactionId,String transactionType) {
         if(preview==null)return;
         if(recurringToggle!=null&&!recurringToggle.isChecked()){preview.setText("הפעל את האפשרות המחזורית כדי לראות כמה תנועות ניתן לשייך.");return;}
-        if(linkMatchingManual==null||!linkMatchingManual.isChecked()){preview.setText("לא ישויכו תנועות קיימות. זו ברירת המחדל הבטוחה.");return;}
+        if(linkMatchingManual==null||!linkMatchingManual.isChecked()){preview.setText("לא ישויכו תנועות ידניות קיימות.");return;}
         BudgetDb.Category selected=(BudgetDb.Category)category.getSelectedItem();
         if(selected==null||frequency==null||frequency.getSelectedItemPosition()<0){preview.setText("בחר קטגוריה ותדירות כדי לחשב את השיוך.");return;}
         Long cents=MoneyParser.parseCents(amount.getText().toString());
@@ -1535,8 +1575,8 @@ public class MainActivity extends Activity {
             if(resolvedEnd==null){preview.setText("בדוק את תאריך הסיום או את משך ההוראה.");return;}
             int count=db.previewMatchingManualOccurrences(firstTransactionId,transactionType,cents,selected.id,isoDate,
                     frequencyCode,note.getText().toString().trim(),resolvedEnd);
-            preview.setText(count==0?"לא נמצאו תנועות ידניות נוספות שתואמות גם לתיאור ולתקופת ההוראה."
-                    :"נמצאו "+count+" תנועות ידניות שתואמות לסוג, לקטגוריה, לסכום, לתיאור ולתקופת ההוראה.");
+            preview.setText(count==0?"לא נמצאו תנועות ידניות נוספות בתקופות החיוב המתאימות."
+                    :"נמצאו "+count+" תנועות ידניות לפי סוג, קטגוריה, סכום ותקופת חיוב. הן ישויכו להוראה.");
         }catch(Exception error){preview.setText("לא ניתן לחשב כרגע את מספר התנועות המתאימות. הנתונים לא שונו.");}
     }
 
@@ -2622,8 +2662,12 @@ public class MainActivity extends Activity {
             activeSwitch.setScaleY(0.92f);
             activeSwitch.setOnCheckedChangeListener((button,checked)->{
                 try {
-                    db.toggleRecurring(r.id,checked);
-                    toast(checked?"ההוראה הופעלה":"ההוראה הושהתה");
+                    boolean skippedManualDue=db.toggleRecurring(r.id,checked);
+                    toast(checked
+                            ?(skippedManualDue
+                                ?"ההוראה הופעלה. נמצאה תנועה ידנית תואמת בחודש הנוכחי, ולכן החיוב הבא נדחה למועד הבא בלוח ההוראה."
+                                :"ההוראה הופעלה")
+                            :"ההוראה הושהתה");
                 } catch(Exception error) {
                     toast(error.getMessage()==null?"לא ניתן לשנות את מצב ההוראה":error.getMessage());
                 }
@@ -2649,6 +2693,9 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("ייצוא דוח Excel חודשי ושנתי עם תרשימים",Color.rgb(37,99,235),()->excelIntent()),params(-1,45,0,8,0,0));
         backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,45,0,8,0,0));
         backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,45,0,8,0,0));
+        backup.addView(actionButton("שחזור עותק הבטיחות האחרון",Color.rgb(37,99,235),()->restoreLatestSafetyBackup()),params(-1,45,0,8,0,0));
+        backup.addView(text("לפני כל שחזור נשמר עותק בטיחות פנימי. אפשר להחזיר אותו מכאן; נשמרים שלושת העותקים האחרונים.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,4,0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
         b.addView(infoCard("גרסה","ניהול תקציב "+BuildConfig.VERSION_NAME,Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
@@ -2921,12 +2968,20 @@ public class MainActivity extends Activity {
             String paymentMethod=selectedPayment(payment,existing==null?null:existing.payment);
             String endMode=recurringEndMode(endControls);
             int durationMonths=recurringDurationMonths(endControls);
+            String savedNextDue=n;
             if(existing==null)db.addRecurring(type,value,selected,description,paymentMethod,
                     frequency,n,endDate,endMode,durationMonths);
-            else db.updateRecurring(existing.id,type,value,selected,description,paymentMethod,
-                    frequency,n,endDate,endMode,durationMonths);
+            else {
+                db.updateRecurring(existing.id,type,value,selected,description,paymentMethod,
+                        frequency,n,endDate,endMode,durationMonths);
+                BudgetDb.RecurringRule savedRule=db.recurringRule(existing.id);
+                if(savedRule!=null)savedNextDue=savedRule.nextDue;
+            }
             processRecurringInBackground();
-            toast(existing==null?"ההוראה נשמרה":"ההוראה נשמרה. שינויים ידניים בתנועות עתידיות נשמרו.");
+            toast(existing==null
+                    ?"ההוראה נשמרה. מועד החיוב הראשון: "+displayEndDate(savedNextDue)
+                    :"ההוראה נשמרה. מועד החיוב הבא שנשמר: "+displayEndDate(savedNextDue)+
+                            ". שינויים ידניים בתנועות עתידיות נשמרו.");
             render();return true;
         });
     }
@@ -3131,7 +3186,7 @@ public class MainActivity extends Activity {
             runFileIoOperation("יוצר גיבוי מלא...",()->{
                 String backupJson=db.exportJson();
                 db.previewBackup(backupJson);
-                try(OutputStream out=getContentResolver().openOutputStream(uri)) {
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
                     out.write(backupJson.getBytes(StandardCharsets.UTF_8));
                     out.flush();
@@ -3146,7 +3201,7 @@ public class MainActivity extends Activity {
         if(requestCode==REQ_CSV) {
             runFileIoOperation("מייצא את התנועות לקובץ CSV...",()->{
                 String csv=db.exportCsv();
-                try(OutputStream out=getContentResolver().openOutputStream(uri)) {
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ CSV לכתיבה");
                     out.write(csv.getBytes(StandardCharsets.UTF_8));
                     out.flush();
@@ -3168,7 +3223,7 @@ public class MainActivity extends Activity {
                     throw new IllegalStateException("לא ניתן להכין את דוחות החודש והשנה");
                 ExcelReportWriter.ReportData monthly=buildExcelReportData("חודשי",monthRange);
                 ExcelReportWriter.ReportData yearly=buildExcelReportData("שנתי",yearRange);
-                try(OutputStream out=getContentResolver().openOutputStream(uri)) {
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ היעד");
                     ExcelReportWriter.write(out,monthly,yearly);
                     out.flush();
@@ -3213,15 +3268,52 @@ public class MainActivity extends Activity {
         showTrackedAlert(dialog);
     }
 
+    private void pruneRestoreSafetyBackups() {
+        List<String> backups=new ArrayList<>();
+        for(String name:fileList())if(name.startsWith("before-restore-")&&name.endsWith(".json"))backups.add(name);
+        java.util.Collections.sort(backups);
+        while(backups.size()>3)deleteFile(backups.remove(0));
+    }
+
+    private void restoreLatestSafetyBackup() {
+        runFileIoOperation("בודק את עותקי הבטיחות...",()->{
+            List<String> backups=new ArrayList<>();
+            for(String name:fileList())if(name.startsWith("before-restore-")&&name.endsWith(".json"))backups.add(name);
+            java.util.Collections.sort(backups);
+            if(backups.isEmpty())throw new IllegalStateException("לא נמצא עותק בטיחות פנימי לשחזור.");
+            Exception lastFailure=null;
+            for(int i=backups.size()-1;i>=0;i--) {
+                String candidate=backups.get(i);
+                try(InputStream in=openFileInput(candidate)) {
+                    String json=BackupJsonReader.readUtf8(in);
+                    String summary=db.previewBackup(json);
+                    return new RestorePreviewData(json,summary+"\\nעותק בטיחות: "+candidate);
+                } catch(Exception invalidCopy) {
+                    lastFailure=invalidCopy;
+                }
+            }
+            throw new IllegalStateException("לא נמצא עותק בטיחות תקין מבין העותקים השמורים.",
+                    lastFailure);
+        },this::showRestorePreview);
+    }
+
     private void restoreBackupInBackground(String backupJson) {
         runFileIoOperation("שומר עותק בטיחות ומשחזר את הנתונים...",()->{
             String safetyBackup=db.exportJson();
             db.previewBackup(safetyBackup);
-            try(OutputStream out=openFileOutput(
-                    "before-restore-"+System.currentTimeMillis()+".json",MODE_PRIVATE)) {
+            String safetyName="before-restore-"+System.currentTimeMillis()+".json";
+            String temporaryName=safetyName+".tmp";
+            try(OutputStream out=openFileOutput(temporaryName,MODE_PRIVATE)) {
                 out.write(safetyBackup.getBytes(StandardCharsets.UTF_8));
                 out.flush();
             }
+            java.io.File temporaryFile=new java.io.File(getFilesDir(),temporaryName);
+            java.io.File safetyFile=new java.io.File(getFilesDir(),safetyName);
+            if(!temporaryFile.renameTo(safetyFile)) {
+                temporaryFile.delete();
+                throw new IllegalStateException("לא ניתן לשמור את עותק הבטיחות לפני השחזור.");
+            }
+            pruneRestoreSafetyBackups();
             db.importJson(backupJson);
             return Boolean.TRUE;
         },ignored->{

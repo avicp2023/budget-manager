@@ -5,6 +5,9 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -124,8 +127,8 @@ public class BudgetDbInvariantTest {
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(newRuleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("only the matching-description transaction should be linked",
-                    1,c.getInt(0));
+            assertEquals("the other occurrence is linked even when its description differs",
+                    2,c.getInt(0));
         }
     }
 
@@ -847,6 +850,39 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    /** Regression for January 28 -> February 28 -> March 28 with cycle day 29. */
+    @Test public void monthlyDay28DoesNotShiftTo29WhenBudgetCycleStartsOn29() {
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusMonths(3).withDayOfMonth(28);
+        db.setSetting("budget_cycle_start_day","29");
+        db.setSetting("runtime_last_device_date",today.minusDays(1).toString());
+
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long recurringId=db.addRecurring("EXPENSE",10000,category,"חיוב ביום 28",
+                "כרטיס אשראי","MONTHLY",firstDue.toString(),"","NONE",0);
+
+        assertTrue("the overdue monthly occurrences should be processed",db.processRecurring());
+
+        List<String> expected=new java.util.ArrayList<>();
+        LocalDate expectedNext=firstDue;
+        while(!expectedNext.isAfter(today)) {
+            expected.add(expectedNext.toString());
+            expectedNext=expectedNext.plusMonths(1).withDayOfMonth(28);
+        }
+
+        List<String> actual=new java.util.ArrayList<>();
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_due FROM transactions WHERE recurring_id=? ORDER BY recurring_due",
+                new String[]{String.valueOf(recurringId)})) {
+            while(c.moveToNext())actual.add(c.getString(0));
+        }
+
+        assertEquals("the monthly schedule must stay on the 28th across February",
+                expected,actual);
+        assertEquals("the next scheduled date must also remain on the 28th",
+                expectedNext.toString(),db.recurringRule(recurringId).nextDue);
+    }
+
     @Test public void deletingRecurringInstructionPreservesLinkedManualTransactions() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate first=LocalDate.now().minusMonths(2);
@@ -862,12 +898,12 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void manualLinkHonorsDescriptionAndEndDate() {
+    @Test public void manualLinkIgnoresDescriptionAndHonorsEndDate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate first=LocalDate.now().minusMonths(4).withDayOfMonth(1);
         long firstId=db.addTransaction("EXPENSE",10000,category,"שכירות",first.toString(),"כרטיס אשראי");
         LocalDate matchDate=first.plusMonths(1),wrongDescriptionDate=matchDate.plusDays(3),afterEnd=first.plusMonths(2);
-        db.addTransaction("EXPENSE",10000,category,"שכירות",matchDate.toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",10000,category,"שכירות חודש שני",matchDate.toString(),"כרטיס אשראי");
         db.addTransaction("EXPENSE",10000,category,"קנייה אחרת",wrongDescriptionDate.toString(),"כרטיס אשראי");
         db.addTransaction("EXPENSE",10000,category,"שכירות",afterEnd.toString(),"כרטיס אשראי");
         assertEquals(1,db.previewMatchingManualOccurrences(firstId,"EXPENSE",10000,category.id,
@@ -875,7 +911,7 @@ public class BudgetDbInvariantTest {
         long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",10000,category,"שכירות",
                 first.toString(),"כרטיס אשראי","MONTHLY",matchDate.toString(),"DATE",0,true);
         try(Cursor c=db.getReadableDatabase().rawQuery(
-                "SELECT recurring_id FROM transactions WHERE date=? AND note='שכירות'",
+                "SELECT recurring_id FROM transactions WHERE date=? AND note='שכירות חודש שני'",
                 new String[]{matchDate.toString()})) {
             assertTrue(c.moveToFirst());assertEquals(ruleId,c.getLong(0));
         }
@@ -884,6 +920,164 @@ public class BudgetDbInvariantTest {
                 new String[]{wrongDescriptionDate.toString(),afterEnd.toString()})) {
             assertTrue(c.moveToFirst());assertEquals(2,c.getInt(0));
         }
+    }
+
+    @Test public void backupAndRestoreAllowLegacyDuplicateCategoryNames() throws Exception {
+        BudgetDb.Category original=db.categories("EXPENSE").get(0);
+        ContentValues duplicate=new ContentValues();
+        duplicate.put("name",original.name);
+        duplicate.put("icon",original.icon);
+        duplicate.put("type",original.type);
+        duplicate.put("monthly_budget",original.monthlyBudget);
+        duplicate.put("weekly_budget",original.weeklyBudget);
+        duplicate.put("yearly_budget",original.yearlyBudget);
+        db.getWritableDatabase().insertOrThrow("categories",null,duplicate);
+
+        String backup=db.exportJson();
+        assertTrue(db.previewBackup(backup).contains("קטגוריות"));
+        db.importJson(backup);
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM categories WHERE name=? AND type=?",
+                new String[]{original.name,original.type})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(2,rows.getInt(0));
+        }
+    }
+
+    @Test public void backupAcceptsCancelledInactiveRecurringRuleWithEarlierEndDate() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate future=LocalDate.now().plusDays(10);
+        long id=db.addRecurring("EXPENSE",12000,category,"בוטל לפני החיוב",
+                "כרטיס אשראי","MONTHLY",future.toString(),"","NONE",0);
+        JSONObject root=new JSONObject(db.exportJson());
+        JSONArray rules=root.getJSONArray("recurring");
+        JSONObject rule=null;
+        for(int i=0;i<rules.length();i++)if(rules.getJSONObject(i).getLong("id")==id)rule=rules.getJSONObject(i);
+        assertTrue(rule!=null);
+        rule.put("end_date",LocalDate.now().toString());
+        rule.put("active",0);
+        String cancelledBackup=root.toString();
+
+        db.previewBackup(cancelledBackup);
+        db.importJson(cancelledBackup);
+        assertFalse(db.recurringRule(id).active);
+    }
+
+    @Test public void malformedBackupErrorDoesNotExposeInputContents() {
+        String secretMarker="PRIVATE_BACKUP_CONTENT_MARKER";
+        try {
+            db.previewBackup("{\"broken\":\""+secretMarker);
+        } catch(Exception expected) {
+            assertTrue(expected.getMessage().contains("פגום או חלקי"));
+            assertFalse(expected.getMessage().contains(secretMarker));
+            return;
+        }
+        throw new AssertionError("malformed backup must be rejected");
+    }
+
+    @Test public void reactivatingYearlyRuleSkipsTodayWhenMatchingManualChargeExists() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        long id=db.addRecurring("EXPENSE",19000,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",today.toString(),"","NONE",0);
+        db.toggleRecurring(id,false);
+        db.addTransaction("EXPENSE",19000,category,"תשלום ידני לאותו חודש",
+                today.toString(),"כרטיס אשראי");
+
+        boolean skipped=db.toggleRecurring(id,true);
+
+        assertTrue("the existing manual payment should cause the due-today slot to be skipped",skipped);
+        assertEquals(today.plusYears(1).toString(),db.recurringRule(id).nextDue);
+        db.processRecurring();
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0,rows.getInt(0));
+        }
+    }
+
+    @Test public void restoringLegacyAnnualDriftRepairsScheduleAndPausesOverdueRule() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        LocalDate originalStart=today.minusYears(1).minusDays(1);
+        LocalDate oldMonthlyNext=RecurringDates.nextInBudgetCycle(
+                originalStart,"MONTHLY",originalStart,1);
+        long id=db.addRecurring("EXPENSE",15000,category,"הוראה שנתית ישנה",
+                "כרטיס אשראי","YEARLY",oldMonthlyNext.toString(),"","NONE",0);
+        ContentValues corrupt=new ContentValues();
+        corrupt.put("start_date",originalStart.toString());
+        corrupt.put("anchor_date",oldMonthlyNext.toString());
+        corrupt.put("next_due",oldMonthlyNext.toString());
+        corrupt.put("schedule_start_date",oldMonthlyNext.toString());
+        db.getWritableDatabase().update("recurring",corrupt,"_id=?",new String[]{String.valueOf(id)});
+        insertRecurringTransaction(id,15000,category,"חיוב קודם",originalStart.toString(),originalStart.toString());
+
+        String backup=db.exportJson();
+        db.importJson(backup);
+
+        BudgetDb.RecurringRule repaired=db.recurringRule(id);
+        assertEquals(originalStart.plusYears(1).toString(),repaired.nextDue);
+        assertFalse("overdue repaired rule must wait for manual review",repaired.active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        db.processRecurring();
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(1,rows.getInt(0));
+        }
+    }
+
+    @Test public void firstFutureTransactionDoesNotMoveDataStartIntoFuture() {
+        LocalDate today=LocalDate.now();
+        BudgetDb.Category category=db.categories("INCOME").get(0);
+        db.addTransaction("INCOME",250000,category,"תנועה ראשונה עתידית",
+                today.plusDays(20).toString(),"העברה בנקאית");
+        assertEquals(today.toString(),db.dataStartDate());
+
+        long todayId=db.addTransaction("INCOME",100000,category,"הכנסה של היום",
+                today.toString(),"העברה בנקאית");
+        assertTrue(todayId>0);
+        assertEquals(today.toString(),db.dataStartDate());
+    }
+
+    @Test public void suspiciousDeviceDateWithoutActiveRecurringRulesDoesNotPrompt() {
+        LocalDate today=LocalDate.now();
+        db.setSetting("runtime_last_device_date",today.minusDays(20).toString());
+        db.setSetting("runtime_recurring_clock_review_pending","1");
+        db.processRecurring();
+        assertFalse(db.isRecurringClockReviewPending());
+        assertEquals(today.toString(),db.getSetting("runtime_last_device_date",""));
+    }
+
+
+    @Test public void versionTwelveMigrationRepairsLegacyFutureDataStartDate() {
+        LocalDate today=LocalDate.now();
+        BudgetDb.Category category=db.categories("INCOME").get(0);
+        String future=today.plusDays(20).toString();
+        db.addTransaction("INCOME",10000,category,"תנועה ראשונה עתידית",
+                future,"העברה בנקאית");
+        db.setSetting("data_start_date",future);
+
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertEquals(today.toString(),db.dataStartDate());
+    }
+
+    @Test public void restoringBackupRepairsLegacyFutureDataStartDate() throws Exception {
+        LocalDate today=LocalDate.now();
+        BudgetDb.Category category=db.categories("INCOME").get(0);
+        String future=today.plusDays(20).toString();
+        db.addTransaction("INCOME",10000,category,"תנועה ראשונה עתידית",
+                future,"העברה בנקאית");
+        db.setSetting("data_start_date",future);
+
+        String backup=db.exportJson();
+        db.setSetting("data_start_date",today.minusDays(10).toString());
+        db.importJson(backup);
+
+        assertEquals(today.toString(),db.dataStartDate());
     }
 
     @Test public void dataStartDateReadDoesNotClampToTheDeviceClock() {
@@ -914,6 +1108,66 @@ public class BudgetDbInvariantTest {
             assertEquals(anchor.toString(),c.getString(1));assertEquals(anchor.toString(),c.getString(2));
             assertTrue(c.moveToNext());assertEquals("BIMONTHLY",c.getString(0));
             assertEquals(anchor.toString(),c.getString(1));assertEquals(anchor.toString(),c.getString(2));
+        }
+    }
+
+    @Test public void versionTwelveMigrationPausesOverdueAnnualRuleWithMatchingManualPayment() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",17500,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",due.toString(),"","NONE",0);
+        db.addTransaction("EXPENSE",17500,category,"תשלום שנרשם ידנית",
+                due.toString(),"כרטיס אשראי");
+
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertFalse(db.recurringRule(id).active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        db.processRecurring();
+        try(Cursor linked=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(linked.moveToFirst());
+            assertEquals("migration must not create a second copy of the manually recorded charge",
+                    0,linked.getInt(0));
+        }
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date=? AND amount=?",
+                new String[]{due.toString(),"17500"})) {
+            assertTrue(manual.moveToFirst());
+            assertEquals(1,manual.getInt(0));
+        }
+    }
+
+    @Test public void versionTwelveMigrationPausesRuleWhenManualDuplicateWasAlreadyPresent() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",18500,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",due.toString(),"","NONE",0);
+        assertTrue("2.8.18 would have generated the overdue recurring occurrence",
+                db.processRecurring());
+        BudgetDb.RecurringRule afterCatchUp=db.recurringRule(id);
+        assertTrue(afterCatchUp.active);
+        assertTrue(LocalDate.parse(afterCatchUp.nextDue).isAfter(LocalDate.now()));
+
+        db.addTransaction("EXPENSE",18500,category,"תשלום שנתי שהוזן ידנית",
+                due.toString(),"כרטיס אשראי");
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertFalse("the rule must pause when the same due month has a manual record",
+                db.recurringRule(id).active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        try(Cursor linked=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(linked.moveToFirst());
+            assertEquals(1,linked.getInt(0));
+        }
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date=? AND amount=?",
+                new String[]{due.toString(),"18500"})) {
+            assertTrue(manual.moveToFirst());
+            assertEquals(1,manual.getInt(0));
         }
     }
 
