@@ -696,6 +696,16 @@ public class BudgetDbInvariantTest {
                     date.toString(),"כרטיס אשראי");
         }
 
+        assertEquals("preview should count all four matching manual months without changing them",
+                4,db.previewMatchingManualOccurrences(firstId,"EXPENSE",10000,category.id,
+                        firstDate.toString(),"MONTHLY"));
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date>?",
+                new String[]{firstDate.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("preview must not modify existing transactions",4,c.getInt(0));
+        }
+
         long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",10000,category,"שכירות",
                 firstDate.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,true);
 
