@@ -75,18 +75,26 @@ public class MainActivity extends Activity {
     private boolean restoreTrackedDialogsAfterUnlock = false;
     private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
     private final Map<Long,BudgetDb.RecurringRule> recurringRuleCache = new LinkedHashMap<>();
+    private String transactionSearchText="";
+    private int transactionFilterPosition=0;
+    private int transactionPeriodPosition=0;
+    private int transactionListScrollY=0;
+    private ScrollView transactionListScroll;
 
     private void processRecurringInBackground() {
         if(db==null||!recurringProcessing.compareAndSet(false,true))return;
         Thread worker=new Thread(()->{
+            boolean changed=false;
             try {
-                db.processRecurring();
+                changed=db.processRecurring();
             } catch(Exception error) {
                 android.util.Log.e("BudgetManager","Background recurring processing failed",error);
             } finally {
                 recurringProcessing.set(false);
+                final boolean refreshNeeded=changed;
                 runOnUiThread(()->{
-                    if(!isFinishing()&&!isDestroyed()&&!locked&&root!=null)render();
+                    if(refreshNeeded&&!isFinishing()&&!isDestroyed()&&!locked&&root!=null&&currentTab!=3)
+                        render();
                 });
             }
         },"budget-recurring-processing");
@@ -166,7 +174,6 @@ public class MainActivity extends Activity {
                 pinSecurity.clearBackgroundedAt();
             }
         }
-        if(activityReady && !locked && root!=null) render();
     }
 
     @Override public void onBackPressed() {
@@ -489,6 +496,12 @@ public class MainActivity extends Activity {
         body.setClipToPadding(false);
         body.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         scroll.addView(body);
+        if(currentTab==1&&!categoryTransactionsOpen) {
+            transactionListScroll=scroll;
+            scroll.setOnScrollChangeListener((View v,int sx,int sy,int oldSx,int oldSy)->{
+                transactionListScrollY=sy;
+            });
+        }
         pageHost.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
         return body;
     }
@@ -1069,12 +1082,15 @@ public class MainActivity extends Activity {
         actions.addView(actionButton("＋ הכנסה",Color.rgb(31,103,210),()->showTransactionDialog("INCOME",null)),new LinearLayout.LayoutParams(0,dp(46),1));
         b.addView(actions,params(-1,-2,0,0,0,12));
         EditText search=edit("חיפוש לפי תיאור, קטגוריה, תאריך או סכום",InputType.TYPE_CLASS_TEXT);
+        search.setText(transactionSearchText);
         b.addView(search,params(-1,48,0,0,0,4));
         addText(b,"מספר כמו 10.05 מחפש גם תאריך וגם סכום. לסכום בלבד כתוב ₪10.05; לתאריך בלבד כתוב תאריך:10.05.",
                 10,Color.rgb(103,122,148),false,0,8);
         Spinner filter=spinner(new String[]{"הכל","הכנסות בלבד","הוצאות בלבד"});
+        filter.setSelection(Math.max(0,Math.min(2,transactionFilterPosition)));
         b.addView(filter,params(-1,46,0,0,0,7));
         Spinner period=spinner(new String[]{"כל התקופות","שבועי","חודשי","שנתי"});
+        period.setSelection(Math.max(0,Math.min(3,transactionPeriodPosition)));
         b.addView(period,params(-1,46,0,0,0,10));
         LinearLayout summary=new LinearLayout(this);
         summary.setOrientation(LinearLayout.VERTICAL);
@@ -1118,6 +1134,8 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int before,int count){
+                transactionSearchText=s.toString();
+                transactionListScrollY=0;
                 searchHandler.removeCallbacks(debouncedRefresh);
                 searchHandler.postDelayed(debouncedRefresh,250L);
             }
@@ -1125,12 +1143,21 @@ public class MainActivity extends Activity {
         });
         android.widget.AdapterView.OnItemSelectedListener refreshListener=
                 new android.widget.AdapterView.OnItemSelectedListener(){
-                    public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){refresh.run();}
+                    public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){
+                        if(p==filter)transactionFilterPosition=pos;
+                        if(p==period)transactionPeriodPosition=pos;
+                        transactionListScrollY=0;
+                        refresh.run();
+                    }
                     public void onNothingSelected(android.widget.AdapterView<?> p){}
                 };
         filter.setOnItemSelectedListener(refreshListener);
         period.setOnItemSelectedListener(refreshListener);
         refresh.run();
+        if(transactionListScroll!=null) {
+            int restoreY=transactionListScrollY;
+            transactionListScroll.post(()->transactionListScroll.scrollTo(0,restoreY));
+        }
     }
 
     private LocalDate[] transactionSearchDateRange(int period) {
