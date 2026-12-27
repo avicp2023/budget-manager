@@ -1338,8 +1338,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         } else {
             start=due.withDayOfMonth(1);finish=start.plusMonths(1);
         }
+        boolean intervalEndsAtDue="WEEKLY".equals(frequency)||"DAILY".equals(frequency);
         String sql="SELECT _id,date,amount,COALESCE(note,'') FROM transactions " +
-                "WHERE recurring_id=0 AND type=? AND amount=? AND date>? AND date<? AND ";
+                "WHERE recurring_id=0 AND type=? AND amount=? AND date"+
+                (intervalEndsAtDue?">":">=")+"? AND date<? AND ";
         List<String> args=new ArrayList<>();
         args.add(type);args.add(String.valueOf(amount));args.add(start.toString());args.add(finish.toString());
         if(categoryId>0) {
