@@ -1183,6 +1183,10 @@ public class BudgetDbInvariantTest {
         assertTrue("a duplicate in an old period must not pause a future occurrence",
                 db.recurringRule(id).active);
         assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(LocalDate.now()));
+        assertTrue("an already-created duplicate must be reported for review",
+                db.shouldPromptRecurringRepairReview());
+        assertTrue(db.getSetting("runtime_recurring_repair_review_details","")
+                .contains("נמצאה התאמה לחיוב שכבר נרשם"));
         try(Cursor linked=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(id)})) {
