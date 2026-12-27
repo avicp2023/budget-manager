@@ -59,6 +59,9 @@ public class MainActivity extends Activity {
     private static final int REQ_BACKUP = 7101, REQ_CSV = 7102, REQ_RESTORE = 7103, REQ_CATEGORY_ICON = 7104, REQ_EXCEL = 7105;
     private LocalDate[] pendingExcelMonthRange;
     private LocalDate[] pendingExcelYearRange;
+    private Uri pendingFileUri;
+    private int pendingFileRequestCode=-1;
+    private int pendingFileGrantFlags=0;
     private String[] pendingCategoryIcon;
     private FrameLayout pendingCategoryIconPreview;
     private final String[] emojiOptions = {"🛒","🧺","🍽️","🍎","🥦","🍞","🥩","☕","🏠","🏢","🛋️","🛏️","🚿","🚰","🧹","💡","🔌","🚗","🚕","🚌","🚆","⛽","🚲","🅿️","✈️","🏨","🧳","🩺","💊","🦷","🏥","👕","👟","🧸","🐶","🐱","🐾","📚","🎓","💼","📱","💻","🌐","📞","🎧","🎮","🎨","🎵","⚽","🏋️","🏊","🎬","🎁","💐","🏦","💳","💸","📈","🛡️","📦","🛠️","🧰","📶"};
@@ -190,6 +193,7 @@ public class MainActivity extends Activity {
         buildShell();
         render();
         restoreTrackedDialogsAfterUnlock();
+        completePendingFileOperation();
     }
 
     private void showPinLockScreen() {
@@ -1176,7 +1180,7 @@ public class MainActivity extends Activity {
     private void showTransactionActions(BudgetDb.TransactionRecord t) {
         boolean recurring=t.recurringId>0;
         String[] actions=recurring
-                ?new String[]{"עריכת תנועה זו בלבד","עריכת תנועה זו וכל התנועות הבאות","מחיקת תנועה"}
+                ?new String[]{"עריכת תנועה זו בלבד","עריכת תנועה זו ועדכון ההוראה להמשך","מחיקת תנועה"}
                 :new String[]{"עריכת תנועה","מחיקת תנועה"};
         showTrackedAlert(new AlertDialog.Builder(this).setTitle(categoryIconLabel(t.categoryIcon)+" "+t.categoryName)
             .setItems(actions,(d,w)->{
@@ -1261,7 +1265,7 @@ public class MainActivity extends Activity {
                     recurrenceOptions.setVisibility(checked?View.VISIBLE:View.GONE));
         } else {
             String scopeMessage=applyToFuture
-                    ?"↻ השינוי יחול על תנועה זו ועל כל החיובים הבאים של ההוראה המחזורית."
+                    ?"↻ התנועה הזו וההוראה יעודכנו. חיובים עתידיים שטרם נרשמו יתעדכנו; היסטוריה שכבר נרשמה לא תשוכתב."
                     :"↻ השינוי יחול רק על התנועה הזו. ההוראה והחיובים הבאים לא ישתנו.";
             TextView notice=text(scopeMessage,11,Color.rgb(37,99,235),true);
             form.addView(notice,params(-1,-2,0,8,0,0));
@@ -1289,13 +1293,14 @@ public class MainActivity extends Activity {
             String description=note.getText().toString().trim();
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
+            if(existing!=null&&existing.recurringId>0&&!dt.equals(existing.date)&&
+                    db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
+                date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
+                return false;
+            }
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
-                if(db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
-                    date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
-                    return false;
-                }
                 try {
                     db.updateRecurringFromTransaction(existing.recurringId,existing.id,type,value,selected,
                             description,dt,pay,rule.frequency,rule.endDate);
@@ -1560,7 +1565,17 @@ public class MainActivity extends Activity {
         LinearLayout actions=row();
         TextView cancel=(TextView)actionButton("ביטול",Color.rgb(103,122,148),dialog::dismiss);
         TextView save=(TextView)actionButton(saveLabel,Color.rgb(31,103,210),()->{
-            if(saveAction.save())dialog.dismiss();
+            try {
+                if(saveAction.save())dialog.dismiss();
+            } catch(RuntimeException error) {
+                android.util.Log.e("BudgetManager","Form save failed",error);
+                String message=error.getMessage();
+                showTrackedAlert(new AlertDialog.Builder(this)
+                        .setTitle("לא ניתן לשמור את השינויים")
+                        .setMessage(message==null||message.trim().isEmpty()
+                                ?"בדוק את הנתונים ונסה שוב.":message)
+                        .setPositiveButton("אישור",null).create());
+            }
         });
         actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(compact==1?44:48),1));
         actions.addView(save,new LinearLayout.LayoutParams(0,dp(compact==1?44:48),1));
@@ -2659,7 +2674,7 @@ public class MainActivity extends Activity {
         showFormDialog(existing==null?"הוספת הוראה מחזורית":"עריכת הוראה מחזורית",
                 form,existing==null?"שמירה":"שמירת שינויים",()->{
             long value=parseMoney(amount.getText().toString());
-            String n=DateFormats.toIso(next.getText().toString().trim());
+            String n=DateFormats.toIsoForward(next.getText().toString().trim(),LocalDate.now());
             if(value<=0){amount.setError("הזן סכום תקין");return false;}
             if(n==null){next.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
@@ -2758,14 +2773,38 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
-        if(pinSecurity!=null&&pinSecurity.isEnabled()&&lockOnResume&&
-                pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
+        Uri uri=data.getData();
+        boolean mustUnlock=pinSecurity!=null&&pinSecurity.isEnabled()&&
+                (locked||(lockOnResume&&pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())));
+        if(mustUnlock) {
+            pendingFileUri=uri;
+            pendingFileRequestCode=requestCode;
+            pendingFileGrantFlags=data.getFlags();
+            int persistableFlags=data.getFlags()&
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if((data.getFlags()&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)!=0) {
+                try { getContentResolver().takePersistableUriPermission(uri,persistableFlags); }
+                catch(SecurityException ignored) { /* The temporary picker grant remains valid for this Activity. */ }
+            }
             lockOnResume=false;
-            showPinLockScreen();
-            toast("האפליקציה ננעלה. פתח את הנעילה ובחר שוב את הקובץ כדי להשלים את הפעולה.");
+            if(!locked)showPinLockScreen();
+            toast("האפליקציה ננעלה. לאחר פתיחת הנעילה הפעולה תמשיך עם הקובץ שכבר נבחר.");
             return;
         }
-        Uri uri=data.getData();
+        processSelectedFile(requestCode,uri);
+    }
+
+    private void completePendingFileOperation() {
+        if(pendingFileUri==null||pendingFileRequestCode<0)return;
+        Uri uri=pendingFileUri;
+        int requestCode=pendingFileRequestCode;
+        pendingFileUri=null;
+        pendingFileRequestCode=-1;
+        pendingFileGrantFlags=0;
+        processSelectedFile(requestCode,uri);
+    }
+
+    private void processSelectedFile(int requestCode,Uri uri) {
         try {
             if(requestCode==REQ_CATEGORY_ICON) {
                 String customIcon=importCategoryIcon(uri);
