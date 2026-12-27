@@ -975,6 +975,28 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("malformed backup must be rejected");
     }
 
+    @Test public void reactivatingYearlyRuleSkipsTodayWhenMatchingManualChargeExists() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        long id=db.addRecurring("EXPENSE",19000,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",today.toString(),"","NONE",0);
+        db.toggleRecurring(id,false);
+        db.addTransaction("EXPENSE",19000,category,"תשלום ידני לאותו חודש",
+                today.toString(),"כרטיס אשראי");
+
+        boolean skipped=db.toggleRecurring(id,true);
+
+        assertTrue("the existing manual payment should cause the due-today slot to be skipped",skipped);
+        assertEquals(today.plusYears(1).toString(),db.recurringRule(id).nextDue);
+        db.processRecurring();
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0,rows.getInt(0));
+        }
+    }
+
     @Test public void restoringLegacyAnnualDriftRepairsScheduleAndPausesOverdueRule() throws Exception {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate today=LocalDate.now();
