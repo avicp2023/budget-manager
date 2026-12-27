@@ -381,8 +381,8 @@ public class BudgetDbInvariantTest {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate requestedDue=LocalDate.now().minusDays(1);
-        LocalDate oldMonthlyDue=requestedDue.minusDays(20);
-        LocalDate oldFutureMonthlyDue=requestedDue.plusDays(20);
+        LocalDate oldMonthlyDue=requestedDue.minusMonths(1);
+        LocalDate oldFutureMonthlyDue=requestedDue.plusMonths(1);
         long id=db.addRecurring("EXPENSE",10000,category,"שכירות",
                 "כרטיס אשראי","MONTHLY",oldMonthlyDue.toString(),"","NONE",0);
         insertRecurringTransaction(id,10000,category,"חיוב חודשי ישן",
