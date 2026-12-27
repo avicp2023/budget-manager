@@ -9,8 +9,11 @@ public final class DateFormats {
 
     private DateFormats() { }
 
-    public static String toIso(String input) {
-        return toIso(input,LocalDate.now().getYear());
+    public static String toIso(String input){return toIsoNearest(input,LocalDate.now());}
+    public static String toIsoNearest(String input,LocalDate referenceDate){
+        if(input==null)return null;String value=MoneyParser.normalizeInvisibleCharacters(input).trim();if(value.isEmpty())return null;try{return LocalDate.parse(value).toString();}catch(Exception ignored){}
+        String[] parts=value.split("[/.-]",-1);LocalDate reference=referenceDate==null?LocalDate.now():referenceDate;if(parts.length==3)return toIso(value,reference.getYear());if(parts.length!=2)return null;
+        try{int day=Integer.parseInt(parts[0]),month=Integer.parseInt(parts[1]);LocalDate best=null;long bestDistance=Long.MAX_VALUE;for(int year=reference.getYear()-8;year<=reference.getYear()+8;year++){try{LocalDate candidate=LocalDate.of(year,month,day);long distance=Math.abs(java.time.temporal.ChronoUnit.DAYS.between(reference,candidate));if(distance<bestDistance||(distance==bestDistance&&best!=null&&candidate.isAfter(best))){best=candidate;bestDistance=distance;}}catch(Exception ignored){}}return best==null?null:best.toString();}catch(Exception ignored){return null;}
     }
 
     /**
