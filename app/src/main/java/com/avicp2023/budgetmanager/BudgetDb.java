@@ -695,8 +695,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 if(categoryId>0&&rule.categoryId!=categoryId)continue;
                 LocalDate due=LocalDate.parse(rule.nextDue);
                 LocalDate storedAnchor=parseAnchor(rule.anchorDate,rule.nextDue);
-                LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,storedAnchor,
-                        budgetCycleStartDay(getReadableDatabase()));
+                LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,storedAnchor);
                 LocalDate ruleEnd=(rule.endDate==null||rule.endDate.trim().isEmpty())
                         ?until:LocalDate.parse(rule.endDate);
                 LocalDate limit=ruleEnd.isBefore(until)?ruleEnd:until;
@@ -1124,14 +1123,38 @@ public class BudgetDb extends SQLiteOpenHelper {
     /** Edit the selected occurrence and apply the updated terms to future occurrences. */
     public void updateRecurringFromTransaction(long recurringId,long transactionId,String type,long amount,Category category,String note,String date,String payment,String frequency,String endDate){
         SQLiteDatabase database=getWritableDatabase();database.beginTransaction();
-        try{if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");requireValidAmount(amount);String due,oldDate,oldType,oldNote,oldPayment;long oldAmount,oldCat;
-            try(Cursor c=database.rawQuery("SELECT COALESCE(NULLIF(recurring_due,''),date),date,type,amount,COALESCE(category_id,0),COALESCE(note,''),COALESCE(payment,'') FROM transactions WHERE _id=? AND recurring_id=?",new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})){if(!c.moveToFirst())throw new IllegalArgumentException("התנועה אינה שייכת להוראה המחזורית שנבחרה");due=c.getString(0);oldDate=c.getString(1);oldType=c.getString(2);oldAmount=c.getLong(3);oldCat=c.getLong(4);oldNote=c.getString(5);oldPayment=c.getString(6);}
-            RecurringRule oldRule=recurringRule(recurringId);if(oldRule==null)throw new IllegalArgumentException("ההוראה המחזורית כבר אינה קיימת");if(!oldRule.frequency.equals(frequency))throw new IllegalArgumentException("תדירות ההוראה השתנתה. רענן את המסך ונסה שוב");
-            String useType=type.equals(oldType)?oldRule.type:type;long useAmount=amount==oldAmount?oldRule.amount:amount;Category useCat=category.id==oldCat?new Category(oldRule.categoryId,oldRule.categoryName,oldRule.categoryIcon,oldRule.type,0,0,0):category;String n=note==null?"":note;String useNote=n.equals(oldNote)?(oldRule.note==null?"":oldRule.note):n;String p=normalizeRecurringPayment(payment);String usePayment=p.equals(normalizeRecurringPayment(oldPayment))?normalizeRecurringPayment(oldRule.payment):p;
-            if(!date.equals(oldDate)&&hasRecurringChargeInPeriod(database,recurringId,LocalDate.parse(due),frequency,transactionId))throw new IllegalArgumentException("כבר קיים חיוב נוסף לאותו מועד מחזורי");
-            if(database.update("transactions",buildRecurringOccurrenceValues(type,amount,category,note,date,payment,due),"_id=? AND recurring_id=?",new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})!=1)throw new IllegalStateException("לא ניתן לעדכן את התנועה שנבחרה");
-            ContentValues v=new ContentValues();v.put("type",useType);v.put("amount",useAmount);v.put("category_id",useCat.id);v.put("category_name",useCat.name);v.put("category_icon",useCat.icon);v.put("note",useNote);v.put("payment",usePayment);if(database.update("recurring",v,"_id=?",new String[]{String.valueOf(recurringId)})!=1)throw new IllegalStateException("לא ניתן לעדכן את ההוראה המחזורית");
-            LocalDate slot=LocalDate.parse(due),cutoff=slot.isAfter(LocalDate.now())?slot:LocalDate.now();updateFollowingTransactions(database,recurringId,cutoff.toString(),transactionId,oldRule,useType,useAmount,useCat,useNote,usePayment);database.setTransactionSuccessful();
+        try{
+            if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");requireValidAmount(amount);
+            String due,oldDate,oldType,oldNote,oldPayment;long oldAmount,oldCat;
+            try(Cursor c=database.rawQuery("SELECT COALESCE(NULLIF(recurring_due,''),date),date,type,amount,COALESCE(category_id,0),COALESCE(note,''),COALESCE(payment,'') FROM transactions WHERE _id=? AND recurring_id=?",new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})){
+                if(!c.moveToFirst())throw new IllegalArgumentException("התנועה אינה שייכת להוראה המחזורית שנבחרה");
+                due=c.getString(0);oldDate=c.getString(1);oldType=c.getString(2);oldAmount=c.getLong(3);oldCat=c.getLong(4);oldNote=c.getString(5);oldPayment=c.getString(6);
+            }
+            RecurringRule oldRule=recurringRule(recurringId);if(oldRule==null)throw new IllegalArgumentException("ההוראה המחזורית כבר אינה קיימת");
+            if(!oldRule.frequency.equals(frequency))throw new IllegalArgumentException("תדירות ההוראה השתנתה. רענן את המסך ונסה שוב");
+            String useType=type.equals(oldType)?oldRule.type:type;
+            long useAmount=amount==oldAmount?oldRule.amount:amount;
+            Category useCat=category.id==oldCat?new Category(oldRule.categoryId,oldRule.categoryName,oldRule.categoryIcon,oldRule.type,0,0,0):category;
+            String n=note==null?"":note;
+            String useNote=n.equals(oldNote)?(oldRule.note==null?"":oldRule.note):n;
+            String p=normalizeRecurringPayment(payment);
+            String usePayment=p.equals(normalizeRecurringPayment(oldPayment))?normalizeRecurringPayment(oldRule.payment):p;
+            if(!date.equals(oldDate)&&hasRecurringChargeInPeriod(database,recurringId,LocalDate.parse(due),frequency,transactionId))
+                throw new IllegalArgumentException("כבר קיים חיוב נוסף לאותו מועד מחזורי");
+            ContentValues transaction=new ContentValues();transaction.put("type",type);transaction.put("amount",amount);
+            transaction.put("category_id",category.id);transaction.put("category_name",category.name);
+            transaction.put("category_icon",category.icon);transaction.put("note",note);transaction.put("date",date);
+            transaction.put("payment",payment);transaction.put("recurring_due",due);
+            if(database.update("transactions",transaction,"_id=? AND recurring_id=?",new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})!=1)
+                throw new IllegalStateException("לא ניתן לעדכן את התנועה שנבחרה");
+            ContentValues rule=new ContentValues();rule.put("type",useType);rule.put("amount",useAmount);
+            rule.put("category_id",useCat.id);rule.put("category_name",useCat.name);rule.put("category_icon",useCat.icon);
+            rule.put("note",useNote);rule.put("payment",usePayment);
+            if(database.update("recurring",rule,"_id=?",new String[]{String.valueOf(recurringId)})!=1)
+                throw new IllegalStateException("לא ניתן לעדכן את ההוראה המחזורית");
+            LocalDate slot=LocalDate.parse(due),cutoff=slot.isAfter(LocalDate.now())?slot:LocalDate.now();
+            updateFollowingTransactions(database,recurringId,cutoff.toString(),transactionId,oldRule,useType,useAmount,useCat,useNote,usePayment);
+            database.setTransactionSuccessful();
         }finally{database.endTransaction();}
     }
 
