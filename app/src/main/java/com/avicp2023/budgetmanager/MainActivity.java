@@ -1509,7 +1509,7 @@ public class MainActivity extends Activity {
                         existing.id,type,value,selected.id,dt,frequency,description,endDate);
                 if(!matches.isEmpty()) {
                     String[] labels=new String[matches.size()];
-                    boolean[] selected=new boolean[matches.size()];
+                    boolean[] selectedChoices=new boolean[matches.size()];
                     for(int i=0;i<matches.size();i++) {
                         BudgetDb.ManualOccurrenceMatch match=matches.get(i);
                         String noteText=match.note==null||match.note.trim().isEmpty()
@@ -1519,16 +1519,16 @@ public class MainActivity extends Activity {
                                 " · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
                         // Exact-amount matches remain preselected for compatibility;
                         // changed amounts require an explicit tap to avoid false linking.
-                        selected[i]=match.amount==value;
+                        selectedChoices[i]=match.amount==value;
                     }
                     showTrackedAlert(new AlertDialog.Builder(this)
                             .setTitle("בחירת תנועות לשיוך")
-                            .setMultiChoiceItems(labels,selected,(dialog,which,isChecked)->selected[which]=isChecked)
+                            .setMultiChoiceItems(labels,selectedChoices,(dialog,which,isChecked)->selectedChoices[which]=isChecked)
                             .setNegativeButton("ביטול",null)
                             .setPositiveButton("אישור בחירה",(dialog,which)->{
                                 selectedManualTransactionIds.clear();
                                 for(int i=0;i<matches.size();i++)
-                                    if(selected[i])selectedManualTransactionIds.add(matches.get(i).transactionId);
+                                    if(selectedChoices[i])selectedManualTransactionIds.add(matches.get(i).transactionId);
                                 linkConfirmationAccepted[0]=true;
                                 toast("נבחרו "+selectedManualTransactionIds.size()+
                                         " תנועות לשיוך. לחץ שוב על שמירה להשלמת הפעולה.");
