@@ -113,6 +113,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             repairLegacyRecurringFrequencyTransitions(db);
         }
         if (oldVersion < 12 && newVersion >= 12) {
+            repairFutureDataStartDate(db);
             pauseAmbiguousOverdueRecurringRules(db);
         }
     }
@@ -214,6 +215,26 @@ public class BudgetDb extends SQLiteOpenHelper {
             Log.i("BudgetDb","Repaired legacy monthly-to-yearly schedule for recurring rule "+id);
         }
         if(repaired>0)Log.i("BudgetDb","Repaired "+repaired+" legacy annual recurring schedule(s)");
+    }
+
+    /**
+     * Version 2.8.18 could persist a future date as the data baseline when the
+     * first transaction was entered with a future date. Users cannot deliberately
+     * select a future baseline, so normalize this legacy value during upgrade/restore.
+     */
+    private void repairFutureDataStartDate(SQLiteDatabase database) {
+        String saved=getSetting("data_start_date","");
+        if(saved==null||saved.trim().isEmpty())return;
+        try {
+            LocalDate baseline=LocalDate.parse(saved);
+            LocalDate today=LocalDate.now();
+            if(baseline.isAfter(today)) {
+                putSetting(database,"data_start_date",today.toString());
+                Log.w("BudgetDb","Clamped legacy future data_start_date to today");
+            }
+        } catch(Exception invalid) {
+            Log.w("BudgetDb","Ignored invalid data_start_date while repairing legacy baseline",invalid);
+        }
     }
 
     private void ensureSeed(SQLiteDatabase db, String name, String icon, String type) {
@@ -1406,14 +1427,17 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     private boolean pauseForSuspiciousDeviceDate(SQLiteDatabase database,LocalDate today){
-        if("1".equals(getSetting("runtime_recurring_clock_review_pending","")))return true;
-        if(today.toString().equals(getSetting("runtime_recurring_clock_review_confirmed_date","")))return false;
         try(Cursor active=database.rawQuery("SELECT COUNT(*) FROM recurring WHERE active=1",null)) {
             if(active.moveToFirst()&&active.getInt(0)==0) {
                 putSetting(database,"runtime_last_device_date",today.toString());
+                putSetting(database,"runtime_recurring_clock_review_pending","0");
+                putSetting(database,"runtime_recurring_clock_review_from","");
+                putSetting(database,"runtime_recurring_clock_review_to","");
                 return false;
             }
         }
+        if("1".equals(getSetting("runtime_recurring_clock_review_pending","")))return true;
+        if(today.toString().equals(getSetting("runtime_recurring_clock_review_confirmed_date","")))return false;
         boolean suspicious=false;String from="",lastText=getSetting("runtime_last_device_date","");
         if(lastText!=null&&!lastText.trim().isEmpty()){
             try{LocalDate last=LocalDate.parse(lastText);long days=java.time.temporal.ChronoUnit.DAYS.between(last,today);if(days>14||days< -1){suspicious=true;from=last.toString();}}catch(Exception ignored){}
@@ -1905,7 +1929,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                 String setting=BackupSettingParser.normalize(key,settings.getString(key));
                 putSetting(database,key,setting);
             }
-            // Restored older backups need the same legacy date repair as an app upgrade.
+            // Restored older backups need the same data and schedule repairs as an app upgrade.
+            repairFutureDataStartDate(database);
             repairLegacyMonthlyToYearlyTransitions(database);
             repairLegacyRecurringFrequencyTransitions(database);
             pauseAmbiguousOverdueRecurringRules(database);
