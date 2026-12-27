@@ -138,6 +138,11 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(state!=null) {
+            pendingFileUri=state.getParcelable("pending_file_uri");
+            pendingFileRequestCode=state.getInt("pending_file_request_code",-1);
+            pendingFileGrantFlags=state.getInt("pending_file_grant_flags",0);
+        }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setStatusBarColor(Color.rgb(18,45,86));
         getWindow().setNavigationBarColor(Color.rgb(255,255,255));
@@ -147,12 +152,22 @@ public class MainActivity extends Activity {
         db = new BudgetDb(this);
         pinSecurity = new PinSecurity(this);
         activityReady = true;
-        if (pinSecurity.isEnabled() && pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime())) {
+        if (pinSecurity.isEnabled() && (pendingFileUri!=null||
+                pinSecurity.shouldLockNow(android.os.SystemClock.elapsedRealtime()))) {
             showPinLockScreen();
         } else {
             openMainApp();
         }
         processRecurringInBackground();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if(pendingFileUri!=null&&pendingFileRequestCode>=0) {
+            outState.putParcelable("pending_file_uri",pendingFileUri);
+            outState.putInt("pending_file_request_code",pendingFileRequestCode);
+            outState.putInt("pending_file_grant_flags",pendingFileGrantFlags);
+        }
+        super.onSaveInstanceState(outState);
     }
 
     @Override protected void onPause() {
