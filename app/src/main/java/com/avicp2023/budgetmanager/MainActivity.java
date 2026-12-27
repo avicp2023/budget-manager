@@ -1519,7 +1519,7 @@ public class MainActivity extends Activity {
                                 " · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
                         selected[i]=true;
                     }
-                    new AlertDialog.Builder(this)
+                    showTrackedAlert(new AlertDialog.Builder(this)
                             .setTitle("בחירת תנועות לשיוך")
                             .setMultiChoiceItems(labels,selected,(dialog,which,isChecked)->selected[which]=isChecked)
                             .setNegativeButton("ביטול",null)
@@ -1531,7 +1531,7 @@ public class MainActivity extends Activity {
                                 toast("נבחרו "+selectedManualTransactionIds.size()+
                                         " תנועות לשיוך. לחץ שוב על שמירה להשלמת הפעולה.");
                             })
-                            .show();
+                            .create());
                     return false;
                 }
             }
