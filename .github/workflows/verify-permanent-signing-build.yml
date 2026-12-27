@@ -14,18 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # actions/checkout v5
         with:
           ref: budget-manager
 
       - name: Set up Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # actions/setup-java v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # android-actions/setup-android v3
         with:
           packages: platform-tools
 
@@ -33,9 +33,21 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # gradle/actions v4.4.3
         with:
           gradle-version: '8.7'
+
+      - name: Resolve current app version
+        id: app-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(awk -F"'" '/versionName[[:space:]]/ {print $2; exit}' app/build.gradle)
+          VERSION_CODE=$(awk '/versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)
+          test -n "$VERSION_NAME"
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Load the permanent APK signing key
         shell: bash
@@ -61,33 +73,45 @@ jobs:
       - name: Build signed Release APK (without publishing)
         run: gradle --no-daemon clean :app:assembleRelease
 
-      - name: Verify signature matches published v2.8.12
+      - name: Verify signature matches latest published release
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          LATEST_RELEASE=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/avicp2023/budget-manager/releases/latest")
+          PREVIOUS_APK_URL=$(echo "$LATEST_RELEASE" | jq -r '[.assets[] | select(.name | endswith(".apk")) | .browser_download_url][0] // empty')
+          PREVIOUS_TAG=$(echo "$LATEST_RELEASE" | jq -r '.tag_name // empty')
+          if [[ -z "$PREVIOUS_APK_URL" || -z "$PREVIOUS_TAG" ]]; then
+            echo "::error::Could not find the currently published APK."
+            exit 1
+          fi
+
           APK="app/build/outputs/apk/release/app-release.apk"
           SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | \
+            grep -F "versionCode='${{ steps.app-version.outputs.version_code }}' versionName='${{ steps.app-version.outputs.version }}'"
           NEW_CERT=$("$SIGNER" verify --print-certs "$APK" | \
             awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print tolower($2)}' | tr -d ':')
-          curl -fsSL \
-            "https://github.com/avicp2023/budget-manager/releases/download/v2.8.12/nihul-taktziv-v2.8.12.apk" \
-            -o "$RUNNER_TEMP/current-release.apk"
+          curl -fsSL "$PREVIOUS_APK_URL" -o "$RUNNER_TEMP/current-release.apk"
           CURRENT_CERT=$("$SIGNER" verify --print-certs "$RUNNER_TEMP/current-release.apk" | \
             awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print tolower($2)}' | tr -d ':')
           test -n "$NEW_CERT"
           test -n "$CURRENT_CERT"
           echo "New APK certificate: $NEW_CERT"
-          echo "v2.8.12 certificate: $CURRENT_CERT"
+          echo "$PREVIOUS_TAG certificate: $CURRENT_CERT"
           if [ "$NEW_CERT" != "$CURRENT_CERT" ]; then
-            echo "::error::The APK signature differs from v2.8.12. The test APK will not be accepted."
+            echo "::error::The APK signature differs from the latest published release."
             exit 1
           fi
-          echo "SUCCESS: the v2.8.13 test APK uses the same signing certificate as v2.8.12."
+          echo "SUCCESS: current build uses the same signing certificate as $PREVIOUS_TAG."
 
       - name: Upload test APK as a temporary artifact (not a Release)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4
         with:
-          name: budget-manager-v2.8.13-signed-test-apk
+          name: budget-manager-${{ steps.app-version.outputs.version }}-signed-test-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 3
