@@ -1060,6 +1060,34 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void versionTwelveMigrationPausesOverdueAnnualRuleWithMatchingManualPayment() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",17500,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",due.toString(),"","NONE",0);
+        db.addTransaction("EXPENSE",17500,category,"תשלום שנרשם ידנית",
+                due.toString(),"כרטיס אשראי");
+
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertFalse(db.recurringRule(id).active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        db.processRecurring();
+        try(Cursor linked=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(linked.moveToFirst());
+            assertEquals("migration must not create a second copy of the manually recorded charge",
+                    0,linked.getInt(0));
+        }
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date=? AND amount=?",
+                new String[]{due.toString(),"17500"})) {
+            assertTrue(manual.moveToFirst());
+            assertEquals(1,manual.getInt(0));
+        }
+    }
+
     @Test public void restoreAcceptsOlderAmountsOutsideCurrentEntryLimit() throws Exception {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         long zeroId=db.addTransaction("EXPENSE",10000,category,"אפס",
