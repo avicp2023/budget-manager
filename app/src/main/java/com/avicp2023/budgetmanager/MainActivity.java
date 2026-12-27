@@ -2662,8 +2662,12 @@ public class MainActivity extends Activity {
             activeSwitch.setScaleY(0.92f);
             activeSwitch.setOnCheckedChangeListener((button,checked)->{
                 try {
-                    db.toggleRecurring(r.id,checked);
-                    toast(checked?"ההוראה הופעלה":"ההוראה הושהתה");
+                    boolean skippedManualDue=db.toggleRecurring(r.id,checked);
+                    toast(checked
+                            ?(skippedManualDue
+                                ?"ההוראה הופעלה. נמצאה תנועה ידנית תואמת בחודש הנוכחי, ולכן החיוב הבא נדחה למועד הבא בלוח ההוראה."
+                                :"ההוראה הופעלה")
+                            :"ההוראה הושהתה");
                 } catch(Exception error) {
                     toast(error.getMessage()==null?"לא ניתן לשנות את מצב ההוראה":error.getMessage());
                 }
