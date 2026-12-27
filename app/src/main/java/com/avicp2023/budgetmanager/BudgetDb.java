@@ -1606,6 +1606,33 @@ public class BudgetDb extends SQLiteOpenHelper {
             long id=row.getAsLong("id");
             String type=row.getAsString("type"),frequency=row.getAsString("frequency");
             long amount=row.getAsLong("amount"),categoryId=row.getAsLong("category_id");
+            String label=row.getAsString("note");
+            if(label==null||label.trim().isEmpty())label=row.getAsString("category_name");
+
+            // Report duplicate pairs that already exist in completed periods. They
+            // need review, but must not pause a rule whose next charge is in future.
+            try(Cursor duplicates=database.rawQuery(
+                    "SELECT manual.date,COALESCE(manual.note,'')," +
+                            "COALESCE(NULLIF(generated.recurring_due,''),generated.date) " +
+                            "FROM transactions generated JOIN transactions manual ON " +
+                            "manual.recurring_id=0 AND manual.type=generated.type AND " +
+                            "manual.amount=generated.amount AND manual.category_id=generated.category_id AND " +
+                            "substr(manual.date,1,7)=substr(COALESCE(NULLIF(generated.recurring_due,''),generated.date),1,7) " +
+                            "WHERE generated.recurring_id=? AND " +
+                            "COALESCE(NULLIF(generated.recurring_due,''),generated.date)<=? " +
+                            "ORDER BY generated.date,manual.date LIMIT 100",
+                    new String[]{String.valueOf(id),today.toString()})) {
+                while(duplicates.moveToNext()) {
+                    String manualNote=duplicates.getString(1);
+                    if(manualNote==null||manualNote.trim().isEmpty())manualNote="ללא תיאור";
+                    reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
+                            " ₪ — חיוב מחזורי: "+duplicates.getString(2)+
+                            ", תנועה ידנית: "+duplicates.getString(0)+" ("+manualNote+") — " +
+                            "נמצאה התאמה לחיוב שכבר נרשם; ההוראה לא הושהתה, יש לבדוק כפילות.");
+                    reviewNeeded=true;
+                }
+            }
+
             LocalDate due,anchor;
             try {
                 due=LocalDate.parse(row.getAsString("next_due"));
@@ -1616,14 +1643,15 @@ public class BudgetDb extends SQLiteOpenHelper {
             try { if(endText!=null&&!endText.trim().isEmpty())end=LocalDate.parse(endText); }
             catch(Exception invalid) { continue; }
             boolean hasOverdueAmbiguousSlot=false;
-            // Only a due date that has arrived, is not already linked to this rule,
-            // and has a matching manual transaction may pause the instruction.
+            // Pause only when an arrived due date has no linked recurring charge
+            // but a matching manual transaction may already cover that exact period.
             for(int attempts=0;!due.isAfter(today)&&
                     attempts<MAX_RECURRENCE_ADVANCES_PER_RULE;attempts++) {
                 if(end!=null&&due.isAfter(end))break;
-                if(!hasRecurringChargeInPeriod(database,id,due,frequency,-1) &&
-                        !findManualTransactionsForDue(database,type,amount,categoryId,
-                                row.getAsString("category_name"),due,frequency).isEmpty()) {
+                boolean alreadyRecorded=hasRecurringChargeInPeriod(database,id,due,frequency,-1);
+                List<ContentValues> manualMatches=findManualTransactionsForDue(database,type,amount,
+                        categoryId,row.getAsString("category_name"),due,frequency);
+                if(!alreadyRecorded&&!manualMatches.isEmpty()) {
                     hasOverdueAmbiguousSlot=true;
                     break;
                 }
@@ -1635,10 +1663,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                 ContentValues pause=new ContentValues();pause.put("active",0);
                 database.update("recurring",pause,"_id=? AND active=1",
                         new String[]{String.valueOf(id)});
-                String label=row.getAsString("note");
-                if(label==null||label.trim().isEmpty())label=row.getAsString("category_name");
                 reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
-                        " ₪ — מועד לבדיקה: "+due);
+                        " ₪ — מועד לבדיקה: "+due+" — ההוראה הושהתה כדי למנוע חיוב כפול.");
                 reviewNeeded=true;
                 Log.w("BudgetDb","Paused overdue recurring rule with matching manual transaction; review required: "+id);
             }
