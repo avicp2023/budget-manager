@@ -242,6 +242,11 @@ public class MainActivity extends Activity {
             pendingRenderAfterFileRestore=false;
             render();
         }
+        if(activityReady&&!locked&&pendingFileOperationError!=null) {
+            String message=pendingFileOperationError;
+            pendingFileOperationError=null;
+            showFileOperationError(message);
+        }
     }
 
     @Override public void onBackPressed() {
