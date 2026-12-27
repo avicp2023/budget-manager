@@ -55,7 +55,10 @@ public class BudgetDbInvariantTest {
             assertTrue(c.moveToFirst());
             oldRecurringId=c.getLong(0);
         }
-        db.deleteRecurring(oldRecurringId);
+        // Simulate a backup created by an older app version, where deleting a rule
+        // left its ID on historical transactions. Restore must still reserve that ID.
+        db.getWritableDatabase().delete("recurring","_id=?",
+                new String[]{String.valueOf(oldRecurringId)});
         String backup=db.exportJson();
 
         db.close();
@@ -80,6 +83,48 @@ public class BudgetDbInvariantTest {
                 new String[]{String.valueOf(oldRecurringId)})) {
             assertTrue(c.moveToFirst());
             assertEquals(1,c.getInt(0));
+        }
+    }
+
+
+    @Test public void deletingRecurringRuleKeepsOccurrencesAndAllowsRecreation() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDate=LocalDate.now().minusMonths(2);
+        long firstId=db.addTransactionWithRecurring("EXPENSE",20000,category,"חיוב ראשון",
+                firstDate.toString(),"כרטיס אשראי","MONTHLY","","NONE",0);
+        LocalDate secondDate=firstDate.plusMonths(1);
+        db.addTransaction("EXPENSE",20000,category,"חיוב שני",
+                secondDate.toString(),"כרטיס אשראי");
+
+        long oldRuleId;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(firstId)})) {
+            assertTrue(c.moveToFirst());
+            oldRuleId=c.getLong(0);
+        }
+
+        db.deleteRecurring(oldRuleId);
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(firstId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("deleted rule occurrences should become ordinary transactions",0L,c.getLong(0));
+            assertTrue("recurring due marker should be cleared",c.isNull(1));
+        }
+        assertEquals("both financial records must remain",2,db.transactions("","EXPENSE").size());
+        assertTrue("the deleted instruction must no longer exist",db.recurringRules().isEmpty());
+
+        long newRuleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",20000,category,
+                "חיוב שנתי חדש",firstDate.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,true);
+        assertTrue(newRuleId>0);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(newRuleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the matching existing transaction should be linked, not duplicated",
+                    2,c.getInt(0));
         }
     }
 
