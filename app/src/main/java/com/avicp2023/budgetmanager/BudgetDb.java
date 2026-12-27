@@ -380,9 +380,24 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public void updateTransaction(long id, String type, long amount, Category category, String note, String date, String payment) {
+        if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+        SQLiteDatabase database=getWritableDatabase();
+        long recurringId=0;
+        String previousDate=null;
+        try(Cursor current=database.rawQuery(
+                "SELECT recurring_id,date FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(id)})) {
+            if(!current.moveToFirst())throw new IllegalArgumentException("התנועה כבר אינה קיימת");
+            recurringId=current.getLong(0);
+            previousDate=current.getString(1);
+        }
+        if(recurringId>0&&!date.equals(previousDate)&&
+                hasRecurringOccurrence(recurringId,date,id))
+            throw new IllegalArgumentException("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
         ContentValues v = new ContentValues(); v.put("type", type); v.put("amount", amount); v.put("category_id", category.id);
         v.put("category_name", category.name); v.put("category_icon", category.icon); v.put("note", note); v.put("date", date); v.put("payment", payment);
-        getWritableDatabase().update("transactions", v, "_id=?", new String[]{String.valueOf(id)});
+        if(database.update("transactions", v, "_id=?", new String[]{String.valueOf(id)})!=1)
+            throw new IllegalStateException("לא ניתן לעדכן את התנועה");
     }
 
     public void deleteTransaction(long id) {
@@ -876,7 +891,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                 database.setTransactionSuccessful();
                 return;
             }
-            LocalDate effectiveNext=existing.frequency.equals(frequency)
+            boolean monthWindowFrequency="BIMONTHLY".equals(frequency)||"YEARLY".equals(frequency);
+            LocalDate effectiveNext=existing.frequency.equals(frequency)||!monthWindowFrequency
                     ?nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor)
                     :nextUnoccupiedRecurringDueForNewFrequency(database,id,requestedNext,frequency,anchor);
             if(resolved!=null&&!resolved.trim().isEmpty()&&
