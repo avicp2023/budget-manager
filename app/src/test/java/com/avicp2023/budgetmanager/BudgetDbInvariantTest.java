@@ -1197,6 +1197,26 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void versionTwelveMigrationReportsHistoricalBimonthlyDuplicateWithoutPausingFutureRule() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",18500,category,"תשלום דו חודשי",
+                "כרטיס אשראי","BIMONTHLY",due.toString(),"","NONE",0);
+        assertTrue(db.processRecurring());
+        assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(LocalDate.now()));
+
+        db.addTransaction("EXPENSE",18500,category,"תשלום דו חודשי ידני",
+                due.toString(),"כרטיס אשראי");
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertTrue("a completed historical duplicate must not pause the future bimonthly instruction",
+                db.recurringRule(id).active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        assertTrue(db.getSetting("runtime_recurring_repair_review_details","")
+                .contains("נמצאה התאמה לחיוב שכבר נרשם"));
+        assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(LocalDate.now()));
+    }
+
     @Test public void reactivationPreviewShowsMissedSlotsAndRegistersOnlyUncoveredOnes() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate today=LocalDate.now();
