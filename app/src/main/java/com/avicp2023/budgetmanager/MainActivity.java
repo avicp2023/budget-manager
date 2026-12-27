@@ -1275,6 +1275,7 @@ public class MainActivity extends Activity {
         CheckBox recurringCheck=null;
         Spinner repeatFrequency=null;
         RecurrenceEndControls endControls=null;
+        CheckBox linkMatchingManual=null;
         if(existing==null||existing.recurringId==0) {
             recurringCheck=new CheckBox(this);
             recurringCheck.setText("הפוך את התנועה הזו למחזורית");
@@ -1290,6 +1291,18 @@ public class MainActivity extends Activity {
             recurrenceOptions.addView(fieldLabel("תדירות"));
             recurrenceOptions.addView(repeatFrequency);
             endControls=addRecurringEndControls(recurrenceOptions,date);
+            if(existing!=null&&existing.recurringId==0) {
+                linkMatchingManual=new CheckBox(this);
+                linkMatchingManual.setText("לשייך תנועות ידניות קיימות שמתאימות להוראה");
+                linkMatchingManual.setTextSize(12);
+                linkMatchingManual.setTextColor(Color.rgb(29,67,119));
+                linkMatchingManual.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
+                linkMatchingManual.setChecked(true);
+                recurrenceOptions.addView(linkMatchingManual,params(-1,-2,0,7,0,0));
+                recurrenceOptions.addView(text(
+                        "ישויכו רק תנועות מאותו סוג, קטגוריה וסכום שנמצאות בתקופת חיוב מתאימה. התאריך, התיאור ואמצעי התשלום שלהן יישמרו, כדי למנוע יצירת כפילויות.",
+                        10,Color.rgb(103,122,148),false),params(-1,-2,0,1,0,0));
+            }
             form.addView(recurrenceOptions);
             CheckBox toggle=recurringCheck;
             toggle.setOnCheckedChangeListener((button,checked)->
@@ -1312,6 +1325,7 @@ public class MainActivity extends Activity {
         CheckBox recurringToggle=recurringCheck;
         Spinner frequencyChoice=repeatFrequency;
         RecurrenceEndControls selectedEndControls=endControls;
+        CheckBox linkMatchingManualToggle=linkMatchingManual;
         showFormDialog(existing==null?("הוספת "+("INCOME".equals(type)?"הכנסה":"הוצאה")):"עריכת תנועה",
                 form,existing==null?"שמירה":"עדכון",()->{
             long value=parseMoney(amount.getText().toString());
@@ -1324,6 +1338,7 @@ public class MainActivity extends Activity {
             String description=note.getText().toString().trim();
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
+            boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
             if(existing!=null&&existing.recurringId>0&&!dt.equals(existing.date)&&
                     db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
                 date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
@@ -1355,7 +1370,7 @@ public class MainActivity extends Activity {
                 if(existing==null)db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
                         frequency,endDate,endMode,durationMonths);
                 else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
-                        frequency,endDate,endMode,durationMonths);
+                        frequency,endDate,endMode,durationMonths,linkManualTransactions);
                 processRecurringInBackground();
             } else if(existing==null)db.addTransaction(type,value,selected,description,dt,pay);
             else db.updateTransaction(existing.id,type,value,selected,description,dt,pay);
