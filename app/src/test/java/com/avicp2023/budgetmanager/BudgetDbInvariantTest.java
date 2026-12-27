@@ -908,6 +908,12 @@ public class BudgetDbInvariantTest {
         db.addTransaction("EXPENSE",10000,category,"שכירות",afterEnd.toString(),"כרטיס אשראי");
         assertEquals(1,db.previewMatchingManualOccurrences(firstId,"EXPENSE",10000,category.id,
                 first.toString(),"MONTHLY","שכירות",matchDate.toString()));
+        List<BudgetDb.ManualOccurrenceMatch> allCandidates=db.previewMatchingManualOccurrenceDetails(
+                firstId,"EXPENSE",10000,category.id,first.toString(),"MONTHLY",
+                "שכירות",matchDate.toString());
+        assertEquals("all candidate rows in the same billing month must be visible for user review",
+                2,allCandidates.size());
+        assertEquals(allCandidates.get(0).matchedDue,allCandidates.get(1).matchedDue);
         long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",10000,category,"שכירות",
                 first.toString(),"כרטיס אשראי","MONTHLY",matchDate.toString(),"DATE",0,true);
         try(Cursor c=db.getReadableDatabase().rawQuery(
@@ -1163,7 +1169,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void versionTwelveMigrationPausesRuleWhenManualDuplicateWasAlreadyPresent() {
+    @Test public void versionTwelveMigrationDoesNotPauseFutureRuleForHistoricManualDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(1);
         long id=db.addRecurring("EXPENSE",18500,category,"תשלום שנתי",
@@ -1174,13 +1180,19 @@ public class BudgetDbInvariantTest {
         assertTrue(afterCatchUp.active);
         assertTrue(LocalDate.parse(afterCatchUp.nextDue).isAfter(LocalDate.now()));
 
+        // A manual transaction matching a completed, historic slot must not pause
+        // the next annual charge, which is still in the future.
         db.addTransaction("EXPENSE",18500,category,"תשלום שנתי שהוזן ידנית",
                 due.toString(),"כרטיס אשראי");
         db.onUpgrade(db.getWritableDatabase(),11,12);
 
-        assertFalse("the rule must pause when the same due month has a manual record",
+        assertTrue("a duplicate in an old period must not pause a future occurrence",
                 db.recurringRule(id).active);
-        assertTrue(db.shouldPromptRecurringRepairReview());
+        assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(LocalDate.now()));
+        assertTrue("an already-created duplicate must be reported for review",
+                db.shouldPromptRecurringRepairReview());
+        assertTrue(db.getSetting("runtime_recurring_repair_review_details","")
+                .contains("נמצאה התאמה לחיוב שכבר נרשם"));
         try(Cursor linked=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(id)})) {
@@ -1192,6 +1204,126 @@ public class BudgetDbInvariantTest {
                 new String[]{due.toString(),"18500"})) {
             assertTrue(manual.moveToFirst());
             assertEquals(1,manual.getInt(0));
+        }
+    }
+
+    @Test public void versionTwelveMigrationReportsHistoricalBimonthlyDuplicateWithoutPausingFutureRule() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",18500,category,"תשלום דו חודשי",
+                "כרטיס אשראי","BIMONTHLY",due.toString(),"","NONE",0);
+        assertTrue(db.processRecurring());
+        assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(LocalDate.now()));
+
+        db.addTransaction("EXPENSE",18500,category,"תשלום דו חודשי ידני",
+                due.toString(),"כרטיס אשראי");
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertTrue("a completed historical duplicate must not pause the future bimonthly instruction",
+                db.recurringRule(id).active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        assertTrue(db.getSetting("runtime_recurring_repair_review_details","")
+                .contains("נמצאה התאמה לחיוב שכבר נרשם"));
+        assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(LocalDate.now()));
+    }
+
+    @Test public void reactivationPreviewShowsMissedSlotsAndRegistersOnlyUncoveredOnes() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusMonths(2).withDayOfMonth(1);
+        long id=db.addRecurring("EXPENSE",23000,category,"חיוב חודשי",
+                "כרטיס אשראי","MONTHLY",firstDue.toString(),"","NONE",0);
+        db.addTransaction("EXPENSE",23000,category,"חיוב ידני קיים",
+                firstDue.toString(),"כרטיס אשראי");
+        db.toggleRecurring(id,false);
+
+        BudgetDb.RecurringActivationPreview preview=db.previewRecurringActivation(id);
+        assertEquals(3,preview.overdueOccurrences);
+        assertEquals(2,preview.missingOccurrences);
+        assertEquals(1,preview.manualMatches.size());
+
+        BudgetDb.RecurringActivationResult result=db.reactivateRecurring(id,true);
+        assertEquals(3,result.overdueOccurrences);
+        assertEquals(2,result.createdOccurrences);
+        assertEquals(1,result.manualMatches);
+        assertTrue(db.recurringRule(id).active);
+        assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(today));
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals("only the two missing occurrences should be generated",2,rows.getInt(0));
+        }
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE note='חיוב ידני קיים'",
+                null)) {
+            assertTrue(manual.moveToFirst());
+            assertEquals("the existing manual transaction must remain intact",0L,manual.getLong(0));
+        }
+    }
+
+    @Test public void reactivationCanExplicitlySkipAllMissedDates() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusDays(3);
+        long id=db.addRecurring("EXPENSE",12000,category,"חיוב יומי",
+                "כרטיס אשראי","DAILY",firstDue.toString(),"","NONE",0);
+        db.toggleRecurring(id,false);
+
+        BudgetDb.RecurringActivationPreview preview=db.previewRecurringActivation(id);
+        assertEquals(4,preview.overdueOccurrences);
+        BudgetDb.RecurringActivationResult result=db.reactivateRecurring(id,false);
+
+        assertEquals(4,result.overdueOccurrences);
+        assertEquals(4,result.skippedOccurrences);
+        assertEquals(0,result.createdOccurrences);
+        assertEquals(today.plusDays(1).toString(),db.recurringRule(id).nextDue);
+        assertTrue(db.recurringRule(id).active);
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0,rows.getInt(0));
+        }
+    }
+
+    @Test public void weeklyManualLinkUsesTheUpcomingDueDateAndAllowsPerRowSelection() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDate=LocalDate.now().minusDays(24);
+        long firstId=db.addTransaction("EXPENSE",500000,category,"שכירות",
+                firstDate.toString(),"כרטיס אשראי");
+        LocalDate firstManualDate=firstDate.plusDays(6);
+        LocalDate secondManualDate=firstDate.plusDays(13);
+        long firstManualId=db.addTransaction("EXPENSE",500000,category,"שכירות",
+                firstManualDate.toString(),"כרטיס אשראי");
+        long secondManualId=db.addTransaction("EXPENSE",510000,category,"שכירות מעודכנת",
+                secondManualDate.toString(),"כרטיס אשראי");
+
+        List<BudgetDb.ManualOccurrenceMatch> matches=db.previewMatchingManualOccurrenceDetails(
+                firstId,"EXPENSE",500000,category.id,firstDate.toString(),"WEEKLY","","");
+        assertEquals(2,matches.size());
+        assertEquals(firstDate.plusWeeks(1).toString(),matches.get(0).matchedDue);
+        assertEquals(firstDate.plusWeeks(2).toString(),matches.get(1).matchedDue);
+        assertEquals(510000,matches.get(1).amount);
+
+        java.util.Set<Long> selected=new java.util.LinkedHashSet<>();
+        selected.add(secondManualId);
+        long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",500000,category,
+                "שכירות",firstDate.toString(),"כרטיס אשראי","WEEKLY","","NONE",0,selected);
+
+        try(Cursor linked=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(secondManualId)})) {
+            assertTrue(linked.moveToFirst());
+            assertEquals(ruleId,linked.getLong(0));
+            assertEquals(firstDate.plusWeeks(2).toString(),linked.getString(1));
+            assertEquals("the actual historical amount must be preserved",510000L,linked.getLong(2));
+        }
+        try(Cursor unlinked=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(firstManualId)})) {
+            assertTrue(unlinked.moveToFirst());
+            assertEquals("unselected candidate must remain a manual transaction",0L,unlinked.getLong(0));
         }
     }
 
