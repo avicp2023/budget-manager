@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private Uri pendingFileUri;
     private int pendingFileRequestCode=-1;
     private int pendingFileGrantFlags=0;
+    private String pendingImportedCategoryIcon;
     private String[] pendingCategoryIcon;
     private FrameLayout pendingCategoryIconPreview;
     private final String[] emojiOptions = {"🛒","🧺","🍽️","🍎","🥦","🍞","🥩","☕","🏠","🏢","🛋️","🛏️","🚿","🚰","🧹","💡","🔌","🚗","🚕","🚌","🚆","⛽","🚲","🅿️","✈️","🏨","🧳","🩺","💊","🦷","🏥","👕","👟","🧸","🐶","🐱","🐾","📚","🎓","💼","📱","💻","🌐","📞","🎧","🎮","🎨","🎵","⚽","🏋️","🏊","🎬","🎁","💐","🏦","💳","💸","📈","🛡️","📦","🛠️","🧰","📶"};
@@ -144,6 +145,19 @@ public class MainActivity extends Activity {
             pendingFileUri=state.getParcelable("pending_file_uri");
             pendingFileRequestCode=state.getInt("pending_file_request_code",-1);
             pendingFileGrantFlags=state.getInt("pending_file_grant_flags",0);
+            String monthStart=state.getString("pending_excel_month_start");
+            String monthEnd=state.getString("pending_excel_month_end");
+            String yearStart=state.getString("pending_excel_year_start");
+            String yearEnd=state.getString("pending_excel_year_end");
+            try {
+                if(monthStart!=null&&monthEnd!=null)
+                    pendingExcelMonthRange=new LocalDate[]{LocalDate.parse(monthStart),LocalDate.parse(monthEnd)};
+                if(yearStart!=null&&yearEnd!=null)
+                    pendingExcelYearRange=new LocalDate[]{LocalDate.parse(yearStart),LocalDate.parse(yearEnd)};
+            } catch(Exception invalidSavedRange) {
+                pendingExcelMonthRange=null;pendingExcelYearRange=null;
+            }
+            pendingImportedCategoryIcon=state.getString("pending_imported_category_icon");
         }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setStatusBarColor(Color.rgb(18,45,86));
@@ -169,6 +183,16 @@ public class MainActivity extends Activity {
             outState.putInt("pending_file_request_code",pendingFileRequestCode);
             outState.putInt("pending_file_grant_flags",pendingFileGrantFlags);
         }
+        if(pendingExcelMonthRange!=null&&pendingExcelMonthRange.length==2) {
+            outState.putString("pending_excel_month_start",pendingExcelMonthRange[0].toString());
+            outState.putString("pending_excel_month_end",pendingExcelMonthRange[1].toString());
+        }
+        if(pendingExcelYearRange!=null&&pendingExcelYearRange.length==2) {
+            outState.putString("pending_excel_year_start",pendingExcelYearRange[0].toString());
+            outState.putString("pending_excel_year_end",pendingExcelYearRange[1].toString());
+        }
+        if(pendingImportedCategoryIcon!=null)
+            outState.putString("pending_imported_category_icon",pendingImportedCategoryIcon);
         super.onSaveInstanceState(outState);
     }
 
@@ -2535,7 +2559,8 @@ public class MainActivity extends Activity {
         type.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,new String[]{"הוצאה","הכנסה"}){{
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         }});
-        String[] selectedIcon={existing==null?"🛒":existing.icon};
+        String[] selectedIcon={pendingImportedCategoryIcon!=null?pendingImportedCategoryIcon:
+                existing==null?"🛒":existing.icon};
         FrameLayout iconPreview=new FrameLayout(this);
         iconPreview.setBackground(rounded(Color.rgb(239,245,255),15));
         updateCategoryIconPreview(iconPreview,selectedIcon[0]);
@@ -2586,6 +2611,7 @@ public class MainActivity extends Activity {
             if(w<0){wb.setError("סכום לא תקין");return false;}
             if(y<0){yb.setError("סכום לא תקין");return false;}
             if(existing==null)db.addCategory(n,ic,t,m,w,y);else db.updateCategory(existing.id,n,ic,t,m,w,y);
+            pendingImportedCategoryIcon=null;
             toast("הקטגוריה נשמרה");render();return true;
         });
     }
@@ -2897,7 +2923,10 @@ public class MainActivity extends Activity {
                 if(pendingCategoryIcon!=null&&pendingCategoryIconPreview!=null) {
                     pendingCategoryIcon[0]=customIcon;updateCategoryIconPreview(pendingCategoryIconPreview,customIcon);
                     toast("האייקון יובא והומר ל־PNG");
-                } else toast("פתח עריכת קטגוריה ובחר שוב ייבוא אייקון");
+                } else {
+                    pendingImportedCategoryIcon=customIcon;
+                    toast("האייקון יובא. פתח עריכת קטגוריה כדי לשמור אותו.");
+                }
             } else if(requestCode==REQ_BACKUP) {
                 try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
