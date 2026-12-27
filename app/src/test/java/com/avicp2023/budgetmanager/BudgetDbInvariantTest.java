@@ -847,6 +847,38 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void monthlyDay28DoesNotShiftTo29WhenBudgetCycleStartsOn29() {
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusMonths(3).withDayOfMonth(28);
+        db.setSetting("budget_cycle_start_day","29");
+        db.setSetting("runtime_last_device_date",today.minusDays(1).toString());
+
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long recurringId=db.addRecurring("EXPENSE",10000,category,"חיוב ביום 28",
+                "כרטיס אשראי","MONTHLY",firstDue.toString(),"","NONE",0);
+
+        assertTrue("the overdue monthly occurrences should be processed",db.processRecurring());
+
+        List<String> expected=new java.util.ArrayList<>();
+        LocalDate expectedNext=firstDue;
+        while(!expectedNext.isAfter(today)) {
+            expected.add(expectedNext.toString());
+            expectedNext=expectedNext.plusMonths(1).withDayOfMonth(28);
+        }
+
+        List<String> actual=new java.util.ArrayList<>();
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_due FROM transactions WHERE recurring_id=? ORDER BY recurring_due",
+                new String[]{String.valueOf(recurringId)})) {
+            while(c.moveToNext())actual.add(c.getString(0));
+        }
+
+        assertEquals("the monthly schedule must stay on the 28th across February",
+                expected,actual);
+        assertEquals("the next scheduled date must also remain on the 28th",
+                expectedNext.toString(),db.recurringRule(recurringId).nextDue);
+    }
+
     @Test public void deletingRecurringInstructionPreservesLinkedManualTransactions() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate first=LocalDate.now().minusMonths(2);
