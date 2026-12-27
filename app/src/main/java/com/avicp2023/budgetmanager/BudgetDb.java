@@ -20,7 +20,7 @@ import java.util.Set;
 
 public class BudgetDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "budget_manager.db";
-    private static final int DB_VERSION = 8;
+    private static final int DB_VERSION = 9;
     private static final int MAX_RECURRENCE_ADVANCES_PER_RULE = 100_000;
     private static final int MAX_RECURRING_CATCH_UP_PER_RULE = 5_000;
 
@@ -30,7 +30,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE categories (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT NOT NULL, type TEXT NOT NULL, monthly_budget INTEGER NOT NULL DEFAULT 0, yearly_budget INTEGER NOT NULL DEFAULT 0, weekly_budget INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE transactions (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, date TEXT NOT NULL, payment TEXT, recurring_id INTEGER NOT NULL DEFAULT 0, recurring_due TEXT)");
         db.execSQL("CREATE UNIQUE INDEX idx_recurring_once ON transactions(recurring_id, recurring_due)");
-        db.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, frequency TEXT NOT NULL, next_due TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, anchor_date TEXT NOT NULL DEFAULT '', end_mode TEXT NOT NULL DEFAULT 'NONE', duration_months INTEGER NOT NULL DEFAULT 0, start_date TEXT NOT NULL DEFAULT '', payment TEXT NOT NULL DEFAULT 'הוראת קבע')");
+        db.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, frequency TEXT NOT NULL, next_due TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, anchor_date TEXT NOT NULL DEFAULT '', end_mode TEXT NOT NULL DEFAULT 'NONE', duration_months INTEGER NOT NULL DEFAULT 0, start_date TEXT NOT NULL DEFAULT '', payment TEXT NOT NULL DEFAULT 'הוראת קבע', schedule_start_date TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
         seed(db);
         putSetting(db, "opening_balance", "0");
@@ -98,6 +98,13 @@ public class BudgetDb extends SQLiteOpenHelper {
             // were always tagged as a standing order, so they must not hide a later
             // explicit choice such as credit card, cash or bank transfer.
             db.execSQL("UPDATE recurring SET payment=COALESCE((SELECT CASE WHEN transactions.payment='הוראה קבועה' THEN 'הוראת קבע' ELSE NULLIF(TRIM(transactions.payment),'') END FROM transactions WHERE transactions.recurring_id=recurring._id AND transactions.payment IS NOT NULL AND TRIM(transactions.payment)<>'' ORDER BY CASE WHEN transactions.payment='הוראת קבע' OR transactions.payment='הוראה קבועה' THEN 1 ELSE 0 END, transactions.date DESC, transactions._id DESC LIMIT 1),'הוראת קבע')");
+        }
+        if (oldVersion < 9) {
+            db.execSQL("ALTER TABLE recurring ADD COLUMN schedule_start_date TEXT NOT NULL DEFAULT ''");
+            // The next due slot marks the beginning of the unprocessed schedule.
+            // Older, already-recorded history must not suppress a newly selected
+            // frequency window after a rule is edited.
+            db.execSQL("UPDATE recurring SET schedule_start_date=COALESCE(NULLIF(next_due,''),NULLIF(start_date,''),NULLIF(anchor_date,'')) WHERE schedule_start_date IS NULL OR TRIM(schedule_start_date)=''");
         }
     }
 
@@ -292,6 +299,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("next_due", nextDue.toString());
             rule.put("anchor_date", firstDate.toString());
             rule.put("start_date", firstDate.toString());
+            rule.put("schedule_start_date",firstDate.toString());
             String normalizedEndMode = normalizeEndMode(endMode, endDate, durationMonths);
             validateRecurringEndDate(firstDate,endDate,normalizedEndMode,durationMonths);
             rule.put("end_date", resolvedEndDate(firstDate, endDate, normalizedEndMode, durationMonths));
@@ -351,6 +359,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("next_due", nextDue.toString());
             rule.put("anchor_date", anchorDate.toString());
             rule.put("start_date", anchorDate.toString());
+            rule.put("schedule_start_date",anchorDate.toString());
             String normalizedEndMode = normalizeEndMode(endMode, endDate, durationMonths);
             validateRecurringEndDate(anchorDate,endDate,normalizedEndMode,durationMonths);
             rule.put("end_date", resolvedEndDate(anchorDate, endDate, normalizedEndMode, durationMonths));
@@ -863,6 +872,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         v.put("payment", normalizeRecurringPayment(payment));
         v.put("frequency", frequency); v.put("next_due", nextDue); v.put("anchor_date", nextDue);
         v.put("start_date", nextDue);
+        v.put("schedule_start_date",nextDue);
         v.put("end_date", resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths));
         v.put("end_mode",normalizedEndMode);
         v.put("duration_months",normalizedEndMode.equals("DURATION")?durationMonths:0);
@@ -964,6 +974,15 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalArgumentException("תאריך הסיום אינו יכול להיות לפני מועד החיוב הבא");
 
             ContentValues v=new ContentValues();
+            if(!existing.frequency.equals(frequency)) {
+                v.put("schedule_start_date",requestedNext.toString());
+                ContentValues detached=new ContentValues();
+                detached.put("recurring_id",0);
+                detached.putNull("recurring_due");
+                database.update("transactions",detached,
+                        "recurring_id=? AND COALESCE(NULLIF(recurring_due,''),date)>?",
+                        new String[]{String.valueOf(id),requestedNext.toString()});
+            }
             v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
             v.put("category_name",category.name);v.put("category_icon",category.icon);
             v.put("note",note);v.put("payment",normalizeRecurringPayment(payment));
@@ -1389,10 +1408,12 @@ public class BudgetDb extends SQLiteOpenHelper {
         int cycleStartDay=budgetCycleStartDay(database);
         LocalDate start=RecurringDates.recurringPeriodStart(due,frequency,cycleStartDay);
         LocalDate end=RecurringDates.recurringPeriodEnd(due,frequency,cycleStartDay);
-        String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
+        String dueExpression="COALESCE(NULLIF(t.recurring_due,''),t.date)";
         try(Cursor c=database.rawQuery(
-                "SELECT 1 FROM transactions WHERE recurring_id=? AND "+dueExpression+">=? AND "+
-                        dueExpression+"<? AND _id<>? LIMIT 1",
+                "SELECT 1 FROM transactions t JOIN recurring r ON r._id=t.recurring_id " +
+                        "WHERE t.recurring_id=? AND "+dueExpression+">=? AND "+
+                        dueExpression+"<? AND "+dueExpression+">=COALESCE(NULLIF(r.schedule_start_date,''),r.next_due) " +
+                        "AND t._id<>? LIMIT 1",
                 new String[]{String.valueOf(recurringId),start.toString(),end.toString(),
                         String.valueOf(excludedTransactionId)})) {
             return c.moveToFirst();
@@ -1452,7 +1473,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         JSONArray rules = new JSONArray();
         try (Cursor c = database.rawQuery("SELECT * FROM recurring", null)) {
-            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", c.getString(5)); o.put("note", c.getString(6)); o.put("frequency", c.getString(7)); o.put("next_due", c.getString(8)); o.put("end_date", c.isNull(9) ? JSONObject.NULL : c.getString(9)); o.put("active", c.getInt(10)); o.put("anchor_date",c.getString(c.getColumnIndexOrThrow("anchor_date"))); o.put("start_date",c.getString(c.getColumnIndexOrThrow("start_date"))); o.put("end_mode",c.getString(c.getColumnIndexOrThrow("end_mode"))); o.put("duration_months",c.getInt(c.getColumnIndexOrThrow("duration_months"))); o.put("payment",c.getString(c.getColumnIndexOrThrow("payment"))); rules.put(o); }
+            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", c.getString(5)); o.put("note", c.getString(6)); o.put("frequency", c.getString(7)); o.put("next_due", c.getString(8)); o.put("end_date", c.isNull(9) ? JSONObject.NULL : c.getString(9)); o.put("active", c.getInt(10)); o.put("anchor_date",c.getString(c.getColumnIndexOrThrow("anchor_date"))); o.put("start_date",c.getString(c.getColumnIndexOrThrow("start_date"))); o.put("end_mode",c.getString(c.getColumnIndexOrThrow("end_mode"))); o.put("duration_months",c.getInt(c.getColumnIndexOrThrow("duration_months"))); o.put("payment",c.getString(c.getColumnIndexOrThrow("payment"))); o.put("schedule_start_date",c.getString(c.getColumnIndexOrThrow("schedule_start_date"))); rules.put(o); }
         }
         JSONObject settings = new JSONObject();
         try (Cursor c = database.rawQuery("SELECT key,value FROM settings", null)) { while (c.moveToNext()) settings.put(c.getString(0), c.getString(1)); }
@@ -1514,6 +1535,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                 if(anchor.trim().isEmpty())anchor=next;
                 String originalStart=o.optString("start_date","");
                 if(originalStart.trim().isEmpty())originalStart=anchor;
+                String scheduleStart=o.optString("schedule_start_date","");
+                if(scheduleStart.trim().isEmpty())scheduleStart=next;
                 if(LocalDate.parse(next).isBefore(LocalDate.parse(originalStart)))
                     originalStart=next;
                 String end=o.isNull("end_date")?null:o.optString("end_date","");
@@ -1528,6 +1551,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 v.put("category_name",o.getString("category_name"));v.put("category_icon",o.getString("category_icon"));
                 v.put("note",o.optString("note",""));v.put("frequency",o.getString("frequency"));
                 v.put("next_due",next);v.put("anchor_date",anchor);v.put("start_date",originalStart);
+                v.put("schedule_start_date",scheduleStart);
                 if(end==null)v.putNull("end_date");else v.put("end_date",end);
                 v.put("end_mode",safeMode);v.put("duration_months",safeMode.equals("DURATION")?months:0);
                 String rulePayment=o.isNull("payment")?"הוראת קבע":o.optString("payment","הוראת קבע");
