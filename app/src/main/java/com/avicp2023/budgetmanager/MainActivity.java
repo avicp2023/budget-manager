@@ -1389,7 +1389,7 @@ public class MainActivity extends Activity {
             } else if(makeRecurring) {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
                 LocalDate next=nextOccurrence(LocalDate.parse(dt),frequency);
-                String endDate=resolveRecurringEndDate(selectedEndControls,dt,next);
+                String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
                 if(endDate==null)return false;
                 String endMode=recurringEndMode(selectedEndControls);
                 int durationMonths=recurringDurationMonths(selectedEndControls);
