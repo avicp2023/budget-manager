@@ -77,14 +77,6 @@ public class MainActivity extends Activity {
     private interface AsyncFormSaveAction { void save(AsyncFormSaveCompletion completion); }
     private interface FileIoTask<T> { T run() throws Exception; }
     private interface FileIoCompletion<T> { void complete(T result); }
-    private static class RestorePreviewData {
-        final String json;
-        final String summary;
-        RestorePreviewData(String json,String summary) {
-            this.json=json;
-            this.summary=summary;
-        }
-    }
     private final List<Dialog> trackedDialogs = new ArrayList<>();
     private boolean restoreTrackedDialogsAfterUnlock = false;
     private final AtomicBoolean recurringProcessing = new AtomicBoolean(false);
