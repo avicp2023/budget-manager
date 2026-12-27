@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private boolean fileIoRunning=false;
     private Dialog fileIoProgressDialog;
     private String pendingFileOperationError;
+    private boolean pendingRenderAfterFileRestore=false;
     private String pendingImportedCategoryIcon;
     private String[] pendingCategoryIcon;
     private FrameLayout pendingCategoryIconPreview;
@@ -237,6 +238,10 @@ public class MainActivity extends Activity {
                 pinSecurity.clearBackgroundedAt();
             }
         }
+        if(activityReady&&!locked&&pendingRenderAfterFileRestore) {
+            pendingRenderAfterFileRestore=false;
+            render();
+        }
     }
 
     @Override public void onBackPressed() {
@@ -262,6 +267,7 @@ public class MainActivity extends Activity {
         }
         buildShell();
         render();
+        pendingRenderAfterFileRestore=false;
         restoreTrackedDialogsAfterUnlock();
         completePendingFileOperation();
         if(pendingFileOperationError!=null) {
@@ -3214,8 +3220,12 @@ public class MainActivity extends Activity {
             db.importJson(backupJson);
             return Boolean.TRUE;
         },ignored->{
-            if(!locked&&!lockOnResume)toast("הגיבוי שוחזר בהצלחה ונשמר עותק בטיחות פנימי");
-            render();
+            if(locked||lockOnResume) {
+                pendingRenderAfterFileRestore=true;
+            } else {
+                toast("הגיבוי שוחזר בהצלחה ונשמר עותק בטיחות פנימי");
+                render();
+            }
             processRecurringInBackground();
         });
     }
