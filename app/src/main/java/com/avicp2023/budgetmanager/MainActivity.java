@@ -1418,13 +1418,9 @@ public class MainActivity extends Activity {
             if(selectedEndControls!=null) {
                 selectedEndControls.endDate.addTextChangedListener(previewWatcher);
                 selectedEndControls.months.addTextChangedListener(previewWatcher);
-                selectedEndControls.mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-                    public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
-                        refreshDurationPreview(selectedEndControls,date,null,null);
-                        refreshLinkPreview.run();
-                    }
-                    public void onNothingSelected(AdapterView<?> parent){}
-                });
+                // Keep the original listener that reveals/hides the end-date fields.
+                // The link-preview callback must be composed, not installed as a replacement.
+                selectedEndControls.modeChanged=refreshLinkPreview;
             }
             cat.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
                 public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
@@ -1525,6 +1521,7 @@ public class MainActivity extends Activity {
 
     private class RecurrenceEndControls {
         Spinner mode;
+        Runnable modeChanged;
         EditText endDate;
         EditText months;
         TextView endDateLabel;
@@ -1567,6 +1564,7 @@ public class MainActivity extends Activity {
                 controls.months.setVisibility(position==2?View.VISIBLE:View.GONE);
                 controls.preview.setVisibility(position==2?View.VISIBLE:View.GONE);
                 refreshDurationPreview(controls,anchorDate,existing,frequencySpinner);
+                if(controls.modeChanged!=null)controls.modeChanged.run();
             }
             public void onNothingSelected(android.widget.AdapterView<?> p){}
         });
