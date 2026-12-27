@@ -575,6 +575,18 @@ public class BudgetDb extends SQLiteOpenHelper {
         return out;
     }
 
+    /** True when a category has enough prior non-recurring expenses for comparison. */
+    public boolean hasComparableExpenseHistory(long categoryId,String beforeDate,String lookbackStart) {
+        if(categoryId<=0)return false;
+        lookbackStart=clampToDataStart(lookbackStart);
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE type='EXPENSE' AND recurring_id=0 " +
+                        "AND category_id=? AND date>=? AND date<?",
+                new String[]{String.valueOf(categoryId),lookbackStart,beforeDate})) {
+            return c.moveToFirst()&&c.getInt(0)>=2;
+        }
+    }
+
     public List<TransactionRecord> unusualExpenses(String lookbackStart,int limit) {
         lookbackStart=clampToDataStart(lookbackStart);
         if(limit<=0)return new ArrayList<>();
