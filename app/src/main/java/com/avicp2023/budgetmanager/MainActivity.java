@@ -1329,6 +1329,7 @@ public class MainActivity extends Activity {
         RecurrenceEndControls endControls=null;
         CheckBox linkMatchingManual=null;
         TextView linkMatchingPreview=null;
+        LinearLayout recurrenceOptionsPanel=null;
         if(existing==null||existing.recurringId==0) {
             recurringCheck=new CheckBox(this);
             recurringCheck.setText("הפוך את התנועה הזו למחזורית");
@@ -1337,6 +1338,7 @@ public class MainActivity extends Activity {
             recurringCheck.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
             form.addView(recurringCheck,params(-1,-2,0,8,0,0));
             LinearLayout recurrenceOptions=new LinearLayout(this);
+            recurrenceOptionsPanel=recurrenceOptions;
             recurrenceOptions.setOrientation(LinearLayout.VERTICAL);
             recurrenceOptions.setVisibility(View.GONE);
             recurrenceOptions.setPadding(dp(8),dp(4),dp(8),dp(4));
@@ -1383,9 +1385,10 @@ public class MainActivity extends Activity {
         RecurrenceEndControls selectedEndControls=endControls;
         CheckBox linkMatchingManualToggle=linkMatchingManual;
         TextView manualLinkPreview=linkMatchingPreview;
+        LinearLayout recurringOptionsView=recurrenceOptionsPanel;
         if(manualLinkPreview!=null) {
             Runnable refreshLinkPreview=()->refreshManualRecurringLinkPreview(manualLinkPreview,
-                    amount,cat,date,frequencyChoice,linkMatchingManualToggle,recurringToggle,existing.id);
+                    amount,cat,date,frequencyChoice,linkMatchingManualToggle,recurringToggle,existing.id,type);
             android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 public void onTextChanged(CharSequence s,int start,int before,int count){refreshLinkPreview.run();}
@@ -1408,6 +1411,11 @@ public class MainActivity extends Activity {
                     });
             if(linkMatchingManualToggle!=null)
                 linkMatchingManualToggle.setOnCheckedChangeListener((button,checked)->refreshLinkPreview.run());
+            if(recurringToggle!=null)recurringToggle.setOnCheckedChangeListener((button,checked)->{
+                if(recurringOptionsView!=null)
+                    recurringOptionsView.setVisibility(checked?View.VISIBLE:View.GONE);
+                refreshLinkPreview.run();
+            });
             refreshLinkPreview.run();
         }
         showFormDialog(existing==null?("הוספת "+("INCOME".equals(type)?"הכנסה":"הוצאה")):"עריכת תנועה",
@@ -1469,7 +1477,7 @@ public class MainActivity extends Activity {
 
     private void refreshManualRecurringLinkPreview(TextView preview,EditText amount,Spinner category,
             EditText date,Spinner frequency,CheckBox linkMatchingManual,CheckBox recurringToggle,
-            long firstTransactionId) {
+            long firstTransactionId,String transactionType) {
         if(preview==null)return;
         if(recurringToggle!=null&&!recurringToggle.isChecked()) {
             preview.setText("הפעל את האפשרות המחזורית כדי לראות את מספר התנועות שיקושרו.");
@@ -1492,7 +1500,7 @@ public class MainActivity extends Activity {
         }
         try {
             String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
-            int count=db.previewMatchingManualOccurrences(firstTransactionId,"EXPENSE",cents,
+            int count=db.previewMatchingManualOccurrences(firstTransactionId,transactionType,cents,
                     selected.id,isoDate,frequencyCode);
             preview.setText(count==0
                     ?"לא נמצאו תנועות ידניות נוספות שמתאימות להוראה."
