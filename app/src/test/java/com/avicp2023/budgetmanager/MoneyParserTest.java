@@ -34,6 +34,13 @@ public class MoneyParserTest {
         assertNull(MoneyParser.parseCents("1,25.50"));
     }
 
+    @Test public void rejectsAmountsAboveTheSafeTransactionLimit() {
+        assertNull(MoneyParser.parseCents("100000000.01"));
+        assertNull(MoneyParser.parseCents("-100000000.01"));
+        assertEquals(Long.valueOf(MoneyParser.MAX_AMOUNT_CENTS),
+                MoneyParser.parseCents("100000000.00"));
+    }
+
     @Test public void parsesNormalAndFormattedAmountsToAgorot() {
         assertEquals(Long.valueOf(125050),MoneyParser.parseCents("1,250.50"));
         assertEquals(Long.valueOf(-1),MoneyParser.parseCents("-0.01"));
