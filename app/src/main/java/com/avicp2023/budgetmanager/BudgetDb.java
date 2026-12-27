@@ -508,8 +508,12 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate posted=LocalDate.parse(row.getAsString("date"));
             for(int i=0;i<MAX_RECURRENCE_ADVANCES_PER_RULE;i++) {
                 if(end!=null&&due.isAfter(end))break;
-                LocalDate start=RecurringDates.recurringPeriodStart(due,frequency);
-                LocalDate finish=RecurringDates.recurringPeriodEnd(due,frequency);
+                boolean monthBased="MONTHLY".equals(frequency)||"BIMONTHLY".equals(frequency)||
+                        "YEARLY".equals(frequency);
+                LocalDate start=monthBased?due.withDayOfMonth(1):
+                        RecurringDates.recurringPeriodStart(due,frequency);
+                LocalDate finish=monthBased?start.plusMonths(1):
+                        RecurringDates.recurringPeriodEnd(due,frequency);
                 if(posted.isBefore(start))break;
                 if(!posted.isBefore(finish)) {
                     LocalDate next=nextDate(due,frequency,firstDate);
