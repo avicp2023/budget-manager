@@ -434,6 +434,9 @@ public class BudgetDbInvariantTest {
                 oldMonthlyDue.toString(),oldMonthlyDue.toString());
         insertRecurringTransaction(id,10000,category,"חיוב חודשי עתידי",
                 oldFutureMonthlyDue.toString(),oldFutureMonthlyDue.toString());
+        LocalDate nextYearDue=requestedDue.plusYears(1);
+        insertRecurringTransaction(id,10000,category,"חיוב שנתי עתידי",
+                nextYearDue.toString(),nextYearDue.toString());
 
         db.updateRecurring(id,"EXPENSE",10000,category,"שכירות",
                 "כרטיס אשראי","YEARLY",requestedDue.toString(),"","NONE",0);
@@ -449,12 +452,28 @@ public class BudgetDbInvariantTest {
             assertTrue(c.isNull(1));
         }
 
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE note=?",
+                new String[]{"חיוב שנתי עתידי"})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("an existing row in the next yearly due month remains attached",
+                    id,c.getLong(0));
+            assertEquals(nextYearDue.toString(),c.getString(1));
+        }
+
         assertTrue(db.processRecurring());
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
                 new String[]{String.valueOf(id),requestedDue.toString()})) {
             assertTrue(c.moveToFirst());
             assertEquals("a monthly occurrence from the old schedule must not suppress the new yearly due",
+                    1,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(id),nextYearDue.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the already-entered annual occurrence must not be duplicated",
                     1,c.getInt(0));
         }
         try(Cursor c=db.getReadableDatabase().rawQuery(
