@@ -443,7 +443,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate firstNextDue=nextDate(anchor,frequency,anchor);
             for(ContentValues row:findMatchingManualOccurrences(getReadableDatabase(),id,type,amount,
                     category.id,anchor,firstNextDue,frequency,note,endDate))
-                selectedIds.add(row.getAsLong("_id"));
+                if(row.getAsLong("amount")==amount)selectedIds.add(row.getAsLong("_id"));
         }
         return updateTransactionWithRecurring(id,type,amount,category,note,date,payment,frequency,
                 endDate,endMode,durationMonths,selectedIds);
@@ -517,8 +517,11 @@ public class BudgetDb extends SQLiteOpenHelper {
     /** Counts matching manual transactions without modifying any data. */
     public int previewMatchingManualOccurrences(long firstTransactionId,String type,long amount,long categoryId,String firstDate,String frequency){return previewMatchingManualOccurrences(firstTransactionId,type,amount,categoryId,firstDate,frequency,null,null);}
     public int previewMatchingManualOccurrences(long firstTransactionId,String type,long amount,long categoryId,String firstDate,String frequency,String note,String endDate){
-        return previewMatchingManualOccurrenceDetails(firstTransactionId,type,amount,categoryId,
-                firstDate,frequency,note,endDate).size();
+        int count=0;
+        for(ManualOccurrenceMatch match:previewMatchingManualOccurrenceDetails(firstTransactionId,
+                type,amount,categoryId,firstDate,frequency,note,endDate))
+            if(match.amount==amount)count++;
+        return count;
     }
 
     /** Returns the exact candidate rows so the user can select each one before linking. */
@@ -565,11 +568,12 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate firstNextDue,String frequency,String note,String endDate) {
         List<ContentValues> candidates=new ArrayList<>();
         String sql="SELECT _id,date,amount,COALESCE(note,'') FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? "+
-                "AND amount=? AND category_id=? AND date>? ";
+                "AND category_id=? AND date>? ";
         List<String> args=new ArrayList<>();
-        args.add(String.valueOf(firstTransactionId));args.add(type);args.add(String.valueOf(amount));
+        args.add(String.valueOf(firstTransactionId));args.add(type);
         args.add(String.valueOf(categoryId));args.add(firstDate.toString());
-        // The UI lets the user inspect and accept each candidate individually.
+        // Amount is deliberately not a filter: a rent or bill may have changed.
+        // The UI shows each amount and requires an explicit per-row user selection.
         sql+="ORDER BY date,_id LIMIT 10000";
         try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
             while(c.moveToNext()) {
