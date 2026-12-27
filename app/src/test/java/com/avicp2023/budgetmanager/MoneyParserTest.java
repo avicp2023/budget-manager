@@ -20,6 +20,20 @@ public class MoneyParserTest {
         assertEquals(Long.valueOf(125050),MoneyParser.parseCents("1,250.50\u00A0\u200F"));
     }
 
+    @Test public void parsesDecimalCommaAndLocaleGroupedAmounts() {
+        assertEquals(Long.valueOf(1250),MoneyParser.parseCents("12,50"));
+        assertEquals(Long.valueOf(150),MoneyParser.parseCents("1,5"));
+        assertEquals(Long.valueOf(123450),MoneyParser.parseCents("1.234,50"));
+        assertEquals(Long.valueOf(123450),MoneyParser.parseCents("1,234.50"));
+        assertEquals(Long.valueOf(123400),MoneyParser.parseCents("1,234"));
+    }
+
+    @Test public void rejectsMalformedThousandsAndDecimalComma() {
+        assertNull(MoneyParser.parseCents("1,23,4"));
+        assertNull(MoneyParser.parseCents("12,3456"));
+        assertNull(MoneyParser.parseCents("1,25.50"));
+    }
+
     @Test public void parsesNormalAndFormattedAmountsToAgorot() {
         assertEquals(Long.valueOf(125050),MoneyParser.parseCents("1,250.50"));
         assertEquals(Long.valueOf(-1),MoneyParser.parseCents("-0.01"));
