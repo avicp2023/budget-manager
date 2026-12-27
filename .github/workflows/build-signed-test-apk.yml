@@ -17,7 +17,7 @@ on:
       source_ref:
         description: "Branch or commit to build"
         required: true
-        default: "fix/2.8.19-data-integrity"
+        default: "fix/2.8.20-upgrade-crash"
         type: string
 
 permissions:

@@ -223,7 +223,14 @@ public class BudgetDb extends SQLiteOpenHelper {
      * select a future baseline, so normalize this legacy value during upgrade/restore.
      */
     private void repairFutureDataStartDate(SQLiteDatabase database) {
-        String saved=getSetting("data_start_date","");
+        // onUpgrade runs while SQLiteOpenHelper is initializing. Do not call
+        // getSetting() here because it calls getReadableDatabase() recursively.
+        String saved="";
+        try(Cursor c=database.rawQuery(
+                "SELECT value FROM settings WHERE key=?",
+                new String[]{"data_start_date"})) {
+            if(c.moveToFirst())saved=c.getString(0);
+        }
         if(saved==null||saved.trim().isEmpty())return;
         try {
             LocalDate baseline=LocalDate.parse(saved);
