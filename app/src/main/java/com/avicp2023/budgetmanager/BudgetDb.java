@@ -180,6 +180,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public long addCategory(String name, String icon, String type, long monthly, long weekly, long yearly) {
+        requireValidBudget(monthly);requireValidBudget(weekly);requireValidBudget(yearly);
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
@@ -220,6 +221,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public void updateCategory(long id, String name, String icon, String type, long monthly, long weekly, long yearly) {
+        requireValidBudget(monthly);requireValidBudget(weekly);requireValidBudget(yearly);
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
@@ -285,6 +287,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         database.beginTransaction();
         try {
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+            requireValidAmount(amount);
             LocalDate firstDate = LocalDate.parse(date);
             LocalDate nextDue = nextDate(firstDate, frequency, firstDate);
             ContentValues rule = new ContentValues();
@@ -339,6 +342,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         database.beginTransaction();
         try {
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+            requireValidAmount(amount);
             try(Cursor existing=database.rawQuery(
                     "SELECT 1 FROM transactions WHERE _id=? AND recurring_id=0",
                     new String[]{String.valueOf(id)})) {
@@ -440,6 +444,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     private long addTransaction(String type, long amount, long categoryId, String categoryName, String categoryIcon, String note, String date, String payment, long recurringId, String recurringDue) {
+        requireValidAmount(amount);
         ContentValues v = new ContentValues();
         v.put("type", type); v.put("amount", amount); v.put("category_id", categoryId);
         v.put("category_name", categoryName); v.put("category_icon", categoryIcon);
@@ -454,6 +459,7 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public void updateTransaction(long id, String type, long amount, Category category, String note, String date, String payment) {
         if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+        requireValidAmount(amount);
         SQLiteDatabase database=getWritableDatabase();
         long recurringId=0;
         String previousDate=null;
@@ -864,6 +870,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                              String frequency, String nextDue, String endDate, String endMode,
                              int durationMonths) {
         if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+        requireValidAmount(amount);
+        requireValidBudget(monthly);requireValidBudget(weekly);requireValidBudget(yearly);
         LocalDate anchor=LocalDate.parse(nextDue);
         String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
         validateRecurringEndDate(anchor,endDate,normalizedEndMode,durationMonths);
@@ -933,6 +941,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         database.beginTransaction();
         try {
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+            requireValidAmount(amount);
             RecurringRule existing=recurringRule(id);
             if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
             LocalDate requestedNext=LocalDate.parse(nextDue);
@@ -1095,6 +1104,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         database.beginTransaction();
         try {
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
+            requireValidAmount(amount);
             String previousDue;
             String previousTransactionDate;
             try(Cursor current=database.rawQuery(
@@ -1277,6 +1287,18 @@ public class BudgetDb extends SQLiteOpenHelper {
             }
         }
         return anyChanged;
+    }
+
+    private static long requireValidAmount(long amount) {
+        if(amount<=0||amount>MoneyParser.MAX_AMOUNT_CENTS)
+            throw new IllegalArgumentException("הסכום חייב להיות גדול מאפס ולא לעלות על 100,000,000 ש״ח");
+        return amount;
+    }
+
+    private static long requireValidBudget(long amount) {
+        if(amount<0||amount>MoneyParser.MAX_AMOUNT_CENTS)
+            throw new IllegalArgumentException("התקציב חייב להיות בין אפס ל־100,000,000 ש״ח");
+        return amount;
     }
 
     private static String normalizeRecurringPayment(String payment) {
@@ -1505,16 +1527,16 @@ public class BudgetDb extends SQLiteOpenHelper {
                 ContentValues v=new ContentValues();
                 v.put("_id",backupLong(o,"id"));v.put("name",o.getString("name"));
                 v.put("icon",o.getString("icon"));v.put("type",o.getString("type"));
-                v.put("monthly_budget",backupNonNegative(o,"monthly_budget"));
-                v.put("yearly_budget",backupNonNegative(o,"yearly_budget"));
-                v.put("weekly_budget",backupNonNegative(o,"weekly_budget"));
+                v.put("monthly_budget",requireValidBudget(backupNonNegative(o,"monthly_budget")));
+                v.put("yearly_budget",requireValidBudget(backupNonNegative(o,"yearly_budget")));
+                v.put("weekly_budget",requireValidBudget(backupNonNegative(o,"weekly_budget")));
                 database.insertOrThrow("categories",null,v);
             }
             for(int i=0;i<txs.length();i++) {
                 JSONObject o=txs.getJSONObject(i);
                 ContentValues v=new ContentValues();
                 v.put("_id",backupLong(o,"id"));v.put("type",o.getString("type"));
-                v.put("amount",backupLong(o,"amount"));
+                v.put("amount",requireValidAmount(backupLong(o,"amount")));
                 long transactionCategoryId=backupNonNegative(o,"category_id");
                 if(transactionCategoryId<=0)v.putNull("category_id");
                 else v.put("category_id",transactionCategoryId);
