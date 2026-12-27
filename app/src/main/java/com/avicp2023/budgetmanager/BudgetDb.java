@@ -1566,7 +1566,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 int months=(int)backupNonNegative(o,"duration_months");
                 String safeMode=normalizeEndMode(mode,end,months);
                 v.put("_id",backupLong(o,"id"));v.put("type",o.getString("type"));
-                v.put("amount",backupLong(o,"amount"));
+                v.put("amount",requireValidAmount(backupLong(o,"amount")));
                 long recurringCategoryId=backupNonNegative(o,"category_id");
                 if(recurringCategoryId<=0)v.putNull("category_id");
                 else v.put("category_id",recurringCategoryId);
