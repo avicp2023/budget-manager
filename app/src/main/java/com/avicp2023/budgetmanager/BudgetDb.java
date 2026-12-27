@@ -441,9 +441,12 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(linkMatchingManualTransactions) {
             LocalDate anchor=LocalDate.parse(date);
             LocalDate firstNextDue=nextDate(anchor,frequency,anchor);
+            Set<String> selectedDueDates=new HashSet<>();
             for(ContentValues row:findMatchingManualOccurrences(getReadableDatabase(),id,type,amount,
                     category.id,anchor,firstNextDue,frequency,note,endDate))
-                if(row.getAsLong("amount")==amount)selectedIds.add(row.getAsLong("_id"));
+                if(row.getAsLong("amount")==amount&&
+                        selectedDueDates.add(row.getAsString("matched_due")))
+                    selectedIds.add(row.getAsLong("_id"));
         }
         return updateTransactionWithRecurring(id,type,amount,category,note,date,payment,frequency,
                 endDate,endMode,durationMonths,selectedIds);
@@ -517,11 +520,11 @@ public class BudgetDb extends SQLiteOpenHelper {
     /** Counts matching manual transactions without modifying any data. */
     public int previewMatchingManualOccurrences(long firstTransactionId,String type,long amount,long categoryId,String firstDate,String frequency){return previewMatchingManualOccurrences(firstTransactionId,type,amount,categoryId,firstDate,frequency,null,null);}
     public int previewMatchingManualOccurrences(long firstTransactionId,String type,long amount,long categoryId,String firstDate,String frequency,String note,String endDate){
-        int count=0;
+        Set<String> matchingDueDates=new HashSet<>();
         for(ManualOccurrenceMatch match:previewMatchingManualOccurrenceDetails(firstTransactionId,
                 type,amount,categoryId,firstDate,frequency,note,endDate))
-            if(match.amount==amount)count++;
-        return count;
+            if(match.amount==amount)matchingDueDates.add(match.matchedDue);
+        return matchingDueDates.size();
     }
 
     /** Returns the exact candidate rows so the user can select each one before linking. */
@@ -544,10 +547,13 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate firstNextDue,String frequency,String note,String endDate,Set<Long> selectedIds) {
         List<ContentValues> matches=findMatchingManualOccurrences(database,firstTransactionId,type,
                 amount,categoryId,firstDate,firstNextDue,frequency,note,endDate);
-        Set<Long> found=new HashSet<>();int linked=0;
+        Set<Long> found=new HashSet<>();Set<String> selectedDueDates=new HashSet<>();int linked=0;
         for(ContentValues row:matches) {
             long transactionId=row.getAsLong("_id");found.add(transactionId);
             if(!selectedIds.contains(transactionId))continue;
+            String dueDate=row.getAsString("matched_due");
+            if(!selectedDueDates.add(dueDate))
+                throw new IllegalArgumentException("אפשר לשייך תנועה אחת בלבד לכל מועד חיוב. בטל את הסימון של התנועה הנוספת.");
             ContentValues values=new ContentValues();
             values.put("recurring_id",recurringId);
             values.put("recurring_due",row.getAsString("matched_due"));
@@ -617,10 +623,10 @@ public class BudgetDb extends SQLiteOpenHelper {
                 match.put("amount",row.getAsLong("amount"));match.put("note",row.getAsString("note"));
                 match.put("matched_due",due.toString());
                 matches.add(match);
-                LocalDate next=nextDate(due,frequency,firstDate);
-                if(!next.isAfter(due))
-                    throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
-                previousDue=due;due=next;break;
+                // Keep the current due slot available for every other candidate in
+                // the same period. The caller displays all candidates and permits
+                // at most one explicit selection for this due date.
+                break;
             }
         }
         return matches;
