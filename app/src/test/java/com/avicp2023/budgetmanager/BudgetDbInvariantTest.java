@@ -1117,6 +1117,38 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void versionTwelveMigrationPausesRuleWhenManualDuplicateWasAlreadyPresent() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",18500,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",due.toString(),"","NONE",0);
+        assertTrue("2.8.18 would have generated the overdue recurring occurrence",
+                db.processRecurring());
+        BudgetDb.RecurringRule afterCatchUp=db.recurringRule(id);
+        assertTrue(afterCatchUp.active);
+        assertTrue(LocalDate.parse(afterCatchUp.nextDue).isAfter(LocalDate.now()));
+
+        db.addTransaction("EXPENSE",18500,category,"תשלום שנתי שהוזן ידנית",
+                due.toString(),"כרטיס אשראי");
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertFalse("the rule must pause when the same due month has a manual record",
+                db.recurringRule(id).active);
+        assertTrue(db.shouldPromptRecurringRepairReview());
+        try(Cursor linked=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(linked.moveToFirst());
+            assertEquals(1,linked.getInt(0));
+        }
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date=? AND amount=?",
+                new String[]{due.toString(),"18500"})) {
+            assertTrue(manual.moveToFirst());
+            assertEquals(1,manual.getInt(0));
+        }
+    }
+
     @Test public void restoreAcceptsOlderAmountsOutsideCurrentEntryLimit() throws Exception {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         long zeroId=db.addTransaction("EXPENSE",10000,category,"אפס",
