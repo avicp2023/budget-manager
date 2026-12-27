@@ -377,18 +377,47 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("renaming a category to an existing name must be rejected");
     }
 
-    @Test public void changingMonthlyRuleToYearlyIgnoresPreviousMonthHistory() {
+    @Test public void changingMonthlyRuleToYearlyIgnoresOldHistoryWhenProcessingSelectedDue() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate requestedDue=LocalDate.now().minusDays(1);
+        LocalDate oldMonthlyDue=requestedDue.minusDays(20);
+        LocalDate oldFutureMonthlyDue=requestedDue.plusDays(20);
         long id=db.addRecurring("EXPENSE",10000,category,"שכירות",
-                "כרטיס אשראי","MONTHLY","2027-01-10","","NONE",0);
-        insertRecurringTransaction(id,10000,category,"דצמבר","2026-12-10","2026-12-10");
+                "כרטיס אשראי","MONTHLY",oldMonthlyDue.toString(),"","NONE",0);
+        insertRecurringTransaction(id,10000,category,"חיוב חודשי ישן",
+                oldMonthlyDue.toString(),oldMonthlyDue.toString());
+        insertRecurringTransaction(id,10000,category,"חיוב חודשי עתידי",
+                oldFutureMonthlyDue.toString(),oldFutureMonthlyDue.toString());
 
         db.updateRecurring(id,"EXPENSE",10000,category,"שכירות",
-                "כרטיס אשראי","YEARLY","2027-01-10","","NONE",0);
+                "כרטיס אשראי","YEARLY",requestedDue.toString(),"","NONE",0);
 
-        assertEquals("2027-01-10",db.recurringRule(id).nextDue);
+        assertEquals(requestedDue.toString(),db.recurringRule(id).nextDue);
         assertEquals("YEARLY",db.recurringRule(id).frequency);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE note=?",
+                new String[]{"חיוב חודשי עתידי"})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("old future installment should remain as a standalone future transaction",
+                    0L,c.getLong(0));
+            assertTrue(c.isNull(1));
+        }
+
+        assertTrue(db.processRecurring());
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(id),requestedDue.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("a monthly occurrence from the old schedule must not suppress the new yearly due",
+                    1,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE note=?",
+                new String[]{"חיוב חודשי ישן"})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("historical transaction must be preserved",1,c.getInt(0));
+        }
     }
 
     @Test public void changingMonthlyRuleToBimonthlyChecksOnlyTheSelectedMonth() {
