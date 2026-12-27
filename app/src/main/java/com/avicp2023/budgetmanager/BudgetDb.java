@@ -20,7 +20,7 @@ import java.util.Set;
 
 public class BudgetDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "budget_manager.db";
-    private static final int DB_VERSION = 11;
+    private static final int DB_VERSION = 12;
     private static final int MAX_RECURRENCE_ADVANCES_PER_RULE = 100_000;
     private static final int MAX_RECURRING_CATCH_UP_PER_RULE = 5_000;
 
@@ -111,6 +111,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         if (oldVersion < 11 && newVersion >= 11) {
             repairLegacyRecurringFrequencyTransitions(db);
+        }
+        if (oldVersion < 12 && newVersion >= 12) {
+            pauseAmbiguousOverdueRecurringRules(db);
         }
     }
 
@@ -1333,6 +1336,71 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         if(repaired>0)Log.i("BudgetDb","Repaired "+repaired+" legacy annual/bimonthly recurring rule(s)");
     }
+    /**
+     * A repaired or restored annual/bimonthly rule may have overdue slots that the
+     * user already entered manually without linking them to the rule. Before the
+     * recurring processor can catch those slots up, pause any rule whose due periods
+     * contain a matching manual transaction and request an explicit review.
+     */
+    private void pauseAmbiguousOverdueRecurringRules(SQLiteDatabase database) {
+        LocalDate today=LocalDate.now();
+        List<ContentValues> candidates=new ArrayList<>();
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,type,amount,category_id,frequency,next_due,anchor_date,end_date " +
+                        "FROM recurring WHERE active=1 AND frequency IN ('YEARLY','BIMONTHLY') " +
+                        "AND next_due<=? ORDER BY _id",
+                new String[]{today.toString()})) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("id",c.getLong(0));row.put("type",c.getString(1));
+                row.put("amount",c.getLong(2));row.put("category_id",c.getLong(3));
+                row.put("frequency",c.getString(4));row.put("next_due",c.getString(5));
+                row.put("anchor_date",c.getString(6));row.put("end_date",c.getString(7));
+                candidates.add(row);
+            }
+        }
+        boolean reviewNeeded=false;
+        for(ContentValues row:candidates) {
+            long id=row.getAsLong("id");
+            String type=row.getAsString("type");
+            long amount=row.getAsLong("amount"),categoryId=row.getAsLong("category_id");
+            String frequency=row.getAsString("frequency");
+            LocalDate due,anchor;
+            try {
+                due=LocalDate.parse(row.getAsString("next_due"));
+                anchor=parseAnchor(row.getAsString("anchor_date"),row.getAsString("next_due"));
+            } catch(Exception invalid) { continue; }
+            String endText=row.getAsString("end_date");
+            LocalDate end=null;
+            try { if(endText!=null&&!endText.trim().isEmpty())end=LocalDate.parse(endText); }
+            catch(Exception invalid) { continue; }
+            boolean hasManualMatch=false;
+            for(int attempts=0;!due.isAfter(today)&&attempts<MAX_RECURRENCE_ADVANCES_PER_RULE;attempts++) {
+                if(end!=null&&due.isAfter(end))break;
+                LocalDate periodStart=due.withDayOfMonth(1);
+                LocalDate periodEnd=periodStart.plusMonths(1);
+                try(Cursor match=database.rawQuery(
+                        "SELECT 1 FROM transactions WHERE recurring_id=0 AND type=? AND amount=? " +
+                                "AND category_id=? AND date>=? AND date<? LIMIT 1",
+                        new String[]{type,String.valueOf(amount),String.valueOf(categoryId),
+                                periodStart.toString(),periodEnd.toString()})) {
+                    if(match.moveToFirst()) { hasManualMatch=true;break; }
+                }
+                LocalDate following=nextDate(due,frequency,anchor);
+                if(!following.isAfter(due))break;
+                due=following;
+            }
+            if(hasManualMatch) {
+                ContentValues pause=new ContentValues();pause.put("active",0);
+                database.update("recurring",pause,"_id=? AND active=1",
+                        new String[]{String.valueOf(id)});
+                reviewNeeded=true;
+                Log.w("BudgetDb","Paused overdue recurring rule with matching manual transactions; review required: "+id);
+            }
+        }
+        if(reviewNeeded)putSetting(database,"runtime_recurring_repair_review_pending","1");
+    }
+
     private boolean pauseForSuspiciousDeviceDate(SQLiteDatabase database,LocalDate today){
         if("1".equals(getSetting("runtime_recurring_clock_review_pending","")))return true;
         if(today.toString().equals(getSetting("runtime_recurring_clock_review_confirmed_date","")))return false;
@@ -1836,6 +1904,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             // Restored older backups need the same legacy date repair as an app upgrade.
             repairLegacyMonthlyToYearlyTransitions(database);
             repairLegacyRecurringFrequencyTransitions(database);
+            pauseAmbiguousOverdueRecurringRules(database);
             reserveAutoincrementSequence(database,"transactions",
                     "SELECT _id AS i FROM transactions");
             reserveAutoincrementSequence(database,"recurring",
