@@ -774,14 +774,19 @@ public class MainActivity extends Activity {
     }
 
     private void renderWeeklySummary(LinearLayout parent,LocalDate today) {
-        LocalDate weekStart=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay())[0];
-        long income=db.sum("INCOME",weekStart.toString(),today.toString());
-        long expense=db.sum("EXPENSE",weekStart.toString(),today.toString());
-        List<BudgetDb.CategoryTotal> categories=db.categoryTotals(
-                weekStart.toString(),today.toString(),"EXPENSE");
+        LocalDate[] week=StatisticsPeriods.range(today,StatisticsPeriods.WEEK,budgetCycleStartDay());
+        LocalDate weekStart=week[0],weekEnd=week[1];
+        FinanceInsights.PeriodBreakdown incomeBreakdown=db.periodBreakdown(
+                "INCOME",weekStart.toString(),weekEnd.toString());
+        FinanceInsights.PeriodBreakdown expenseBreakdown=db.periodBreakdown(
+                "EXPENSE",weekStart.toString(),weekEnd.toString());
+        long income=incomeBreakdown.total;
+        long expense=expenseBreakdown.total;
+        List<BudgetDb.CategoryTotal> categories=db.categoryTotalsIncludingRecurringForecast(
+                weekStart.toString(),weekEnd.toString(),"EXPENSE");
         LinearLayout c=card();
-        c.addView(text("הסיכום השבועי שלך",15,Color.rgb(20,48,91),true));
-        c.addView(text(DateFormats.display(weekStart.toString())+" – "+DateFormats.display(today.toString()),
+        c.addView(text("הסיכום השבועי שלך · כולל תחזית",15,Color.rgb(20,48,91),true));
+        c.addView(text(DateFormats.display(weekStart.toString())+" – "+DateFormats.display(weekEnd.toString()),
                 10,Color.rgb(103,122,148),false));
         View weeklyIncomeCard=summaryCard("הכנסות השבוע",income,"↗",Color.rgb(35,145,112));
         View weeklyExpenseCard=summaryCard("הוצאות השבוע",expense,"↘",Color.rgb(190,74,91));
@@ -793,6 +798,8 @@ public class MainActivity extends Activity {
                 net>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true);
         weeklyNet.setOnClickListener(v->showAggregateDetailsForPeriod("ALL",StatisticsPeriods.WEEK));
         c.addView(weeklyNet);
+        c.addView(text("הסכומים כוללים תנועות שנרשמו, תנועות עתידיות שהוזנו מראש והוראות מחזוריות שטרם נרשמו.",
+                10,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,0));
         if(!categories.isEmpty()){
             BudgetDb.CategoryTotal top=categories.get(0);
             c.addView(text("הקטגוריה המובילה בהוצאות: "+categoryIconLabel(top.icon)+" "+top.name+" · "+money(top.total),
