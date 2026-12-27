@@ -20,6 +20,17 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### אמינות הוראות, גיבוי ואבטחה — גרסה 2.8.15
+- בחירת קובץ לגיבוי, שחזור, CSV, Excel או ייבוא אייקון נשמרת בזמן פתיחת נעילת PIN, והפעולה ממשיכה לאחר פתיחת הנעילה.
+- נתוני פעולת הקובץ וטווחי דוחות Excel נשמרים גם כאשר Android יוצר מחדש את מסך האפליקציה.
+- תיקון מעבר מתדירות חודשית לדו־חודשית או שנתית, כך שחיובים ישנים אינם דוחים את מועד החיוב החדש. תנועות עתידיות מתאימות נשמרות; אחרות נשארות כתנועות עצמאיות.
+- עריכת הוראה שהסתיימה מאפשרת שינוי פרטים בלי להאריך אוטומטית את תאריך הסיום.
+- ניתן לשייך תנועות ידניות קיימות להוראה חדשה כדי למנוע כפילויות.
+- נוספו הגנות נגד חיובים כפולים, קטגוריות כפולות וסכומים או תקציבים חריגים; נתמכים פסיקים עשרוניים ומפרידי אלפים תקינים.
+- תקציבי קטגוריות, סיכום שבועי, מאזן כולל ותוויות סטטיסטיקה מציגים נתונים באופן עקבי יותר.
+- שופרו שמירת מצב החיפוש והסינון, התראות על הוצאות גבוהות והגנת צילום מסך כאשר PIN פעיל.
+- מסד הנתונים שודרג לגרסה 9, תוך תמיכה בנתונים ובגיבויים קיימים.
+
 ### יציבות הוראות, PIN ותקציב שנתי — גרסה 2.8.14
 - תיקון שמירת יום העוגן בהוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, כדי למנוע סחיפת מועדים.
 - עריכת תנועה מחזורית ישנה אינה מזיזה את לוח ההוראה המקורי; שדות עתידיים מתעדכנים רק אם עדיין לא נערכו ידנית.
@@ -145,6 +156,17 @@
 ---
 
 ## English
+
+### Recurring schedules, backup and security reliability — version 2.8.15
+- File selection for backup, restore, CSV, Excel or category-icon import is retained during PIN unlock, and the operation resumes afterward.
+- Pending file-operation data and Excel date ranges survive Android Activity recreation.
+- Fixed monthly-to-bimonthly and monthly-to-yearly schedule changes so old monthly charges cannot push the new due date forward. Future rows matching the new schedule are retained; other rows remain as standalone transactions.
+- Expired recurring instructions can have their details edited without silently extending the end date.
+- Existing manual transactions can be linked to a new recurring instruction to avoid duplicates.
+- Added protection against duplicate recurring charges, duplicate category names and oversized transaction/budget amounts; valid decimal commas and thousands separators are supported.
+- Improved category-budget meters, weekly summaries, aggregate balance details and statistics labels.
+- Improved transaction search/filter state retention, high-expense notices and screenshot protection while PIN is enabled.
+- Database schema version 9 preserves compatibility with existing data and backups.
 
 ### Recurring schedule, PIN and annual budget reliability — version 2.8.14
 - Fixed recurring anchor-date drift for budget cycles starting on days 29, 30 or 31.
