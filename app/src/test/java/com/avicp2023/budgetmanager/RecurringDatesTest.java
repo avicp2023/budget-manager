@@ -12,16 +12,6 @@ public class RecurringDatesTest {
         LocalDate march=RecurringDates.next(february,"MONTHLY",anchor);
         assertEquals(LocalDate.of(2027,3,31),march);
         assertEquals(LocalDate.of(2027,4,30),RecurringDates.next(march,"MONTHLY",anchor));
-        @Test public void monthlyAnchorRestoresDaysTwentyNineThirtyAndThirtyOneAfterFebruary() {
-        for(int day=29;day<=31;day++) {
-            LocalDate anchor=LocalDate.of(2027,1,day);
-            LocalDate february=RecurringDates.next(anchor,"MONTHLY",anchor);
-            assertEquals(LocalDate.of(2027,2,28),february);
-            LocalDate march=RecurringDates.next(february,"MONTHLY",anchor);
-            assertEquals(LocalDate.of(2027,3,day),march);
-        }
-    }
-
 }    @Test public void bimonthlyEndOfMonthKeepsTheOriginalAnchor() {
         LocalDate anchor=LocalDate.of(2027,12,31);
         LocalDate february=RecurringDates.next(anchor,"BIMONTHLY",anchor);
@@ -352,4 +342,14 @@ public class RecurringDatesTest {
                 ()->RecurringDates.advanceToOnOrAfter(LocalDate.of(2026,12,1),
                         LocalDate.of(2026,12,4),"DAILY",LocalDate.of(2026,12,1),-1));
     }
+    @Test public void monthlyAnchorRestoresDaysTwentyNineThirtyAndThirtyOneAfterFebruary() {
+        for(int day=29;day<=31;day++) {
+            LocalDate anchor=LocalDate.of(2027,1,day);
+            LocalDate february=RecurringDates.next(anchor,"MONTHLY",anchor);
+            assertEquals(LocalDate.of(2027,2,28),february);
+            LocalDate march=RecurringDates.next(february,"MONTHLY",anchor);
+            assertEquals(LocalDate.of(2027,3,day),march);
+        }
+    }
+
 }
