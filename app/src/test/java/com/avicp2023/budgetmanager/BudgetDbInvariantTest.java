@@ -101,6 +101,29 @@ public class BudgetDbInvariantTest {
         assertFalse("a second pass with no work should not request a screen refresh",db.processRecurring());
     }
 
+    @Test public void databaseRejectsAmountsAndBudgetsAboveSafeLimit() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long tooLarge=MoneyParser.MAX_AMOUNT_CENTS+1;
+        try {
+            db.addTransaction("EXPENSE",tooLarge,category,"גבוה מדי",
+                    LocalDate.now().toString(),"מזומן");
+        } catch(IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("100,000,000"));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE note='גבוה מדי'",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(0,c.getInt(0));
+        }
+        try {
+            db.addCategory("תקציב גדול מדי","📦","EXPENSE",tooLarge,0,0);
+        } catch(IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("100,000,000"));
+            return;
+        }
+        throw new AssertionError("an oversized category budget must be rejected");
+    }
+
     @Test public void versionNineMigrationInitializesRecurringScheduleEpoch() {
         android.database.sqlite.SQLiteDatabase legacy=context.openOrCreateDatabase("legacy_v8.db",0,null);
         try {
