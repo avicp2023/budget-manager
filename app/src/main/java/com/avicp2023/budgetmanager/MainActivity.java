@@ -926,9 +926,12 @@ public class MainActivity extends Activity {
 
     private void addCategoryBudgetMeter(LinearLayout parent,BudgetDb.Category category,String periodLabel,
                                         long budget,LocalDate start,LocalDate end,int statisticsPeriod) {
-        long recorded=db.sumCategory(category.id,"EXPENSE",start.toString(),end.toString());
-        long futureRecurring=db.sumFutureRecurringForCategory("EXPENSE",category.id,start.toString(),end.toString());
-        long planned=recorded+futureRecurring;
+        FinanceInsights.PeriodBreakdown breakdown=db.categoryPeriodBreakdown(
+                category.id,"EXPENSE",start.toString(),end.toString());
+        long recorded=breakdown.recordedThroughToday;
+        long futureEntered=breakdown.enteredForFutureDates;
+        long futureRecurring=breakdown.unpostedRecurring;
+        long planned=breakdown.total;
         int exactPercent=budget<=0?0:(int)Math.max(0,Math.round(planned*100.0/budget));
         int progress=Math.max(0,Math.min(100,exactPercent));
 
@@ -952,13 +955,14 @@ public class MainActivity extends Activity {
         bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(222,235,252)));
         meter.addView(bar,params(-1,7,0,6,0,5));
 
-        meter.addView(text("תנועות שנרשמו במחזור: "+money(recorded)+
-                "   ·   חיובים מחזוריים שעוד צפויים: "+money(futureRecurring),
+        meter.addView(text("תנועות עד היום: "+money(recorded)+
+                "   ·   תנועות עתידיות שהוזנו: "+money(futureEntered)+
+                "   ·   חיובים מחזוריים שטרם נרשמו: "+money(futureRecurring),
                 10,Color.rgb(103,122,148),false));
         String status;
-        if(recorded>budget)status="חריגה בתנועות שנרשמו: "+money(recorded-budget);
-        else if(planned>budget)status="צפויה חריגה של "+money(planned-budget)+" כולל החיובים המחזוריים";
-        else if(planned==budget)status="התקציב נוצל במלואו";
+        if(recorded>budget)status="חריגה בפועל: "+money(recorded-budget);
+        else if(planned>budget)status="צפויה חריגה של "+money(planned-budget)+" כולל התנועות והחיובים העתידיים";
+        else if(planned==budget)status="התקציב נוצל במלואו לפי התכנון";
         else status="נותרו לפי התכנון "+money(budget-planned);
         String percentLabel=String.format(Locale.US,"%.2f%%",planned*100.0/budget);
         meter.addView(text("שימוש צפוי: "+money(planned)+" מתוך "+money(budget)+
@@ -2091,13 +2095,20 @@ public class MainActivity extends Activity {
             totalIncludingForecast=breakdown.total;
         }
         boolean income="INCOME".equals(categoryDetailType);
+        boolean allAggregate=detailAggregateTypeMode&&"ALL".equals(categoryDetailType);
+        long headlineTotal=totalIncludingForecast;
         String totalLabel=detailPaymentMethod!=null?"סה״כ לפי אמצעי תשלום":
-                detailAggregateTypeMode?("ALL".equals(categoryDetailType)?"סיכום כל התנועות":"סה״כ במחזור"):
-                "סה״כ בקטגוריה";
+                allAggregate?(categoryDetailPeriod==4?"יתרה כוללת · כולל יתרת פתיחה":"מאזן התקופה"):
+                detailAggregateTypeMode?"סה״כ בתקופה":"סה״כ בקטגוריה";
+        if(allAggregate) {
+            headlineTotal=categoryDetailPeriod==4?db.balance():
+                    incomeBreakdown.total-expenseBreakdown.total;
+        }
+        int headlineColor=(income||((allAggregate)&&headlineTotal>=0))?
+                Color.rgb(35,145,112):Color.rgb(190,74,91);
         LinearLayout summary=card();
         summary.addView(text(totalLabel,12,Color.rgb(103,122,148),false));
-        summary.addView(text(money(totalIncludingForecast),25,
-                income?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
+        summary.addView(text(money(headlineTotal),25,headlineColor,true));
         if(detailPaymentMethod==null){
             summary.addView(text("נרשם עד היום: "+money(breakdown.recordedThroughToday),
                     11,Color.rgb(45,92,158),true));
@@ -2109,12 +2120,15 @@ public class MainActivity extends Activity {
             summary.addView(text("סכום התנועות לפי אמצעי התשלום: "+money(entered),
                     11,Color.rgb(45,92,158),true));
         }
-        if(detailAggregateTypeMode&&"ALL".equals(categoryDetailType)){
+        if(allAggregate){
             long periodNet=incomeBreakdown.total-expenseBreakdown.total;
             summary.addView(text("הכנסות: "+money(incomeBreakdown.total)+"  ·  הוצאות: "+
                     money(expenseBreakdown.total),11,Color.rgb(45,92,158),true));
-            summary.addView(text("מאזן התקופה: "+money(periodNet),12,
+            summary.addView(text("מאזן התנועות בתקופה: "+money(periodNet),12,
                     periodNet>=0?Color.rgb(35,145,112):Color.rgb(190,74,91),true));
+            if(categoryDetailPeriod==4)
+                summary.addView(text("היתרה כוללת גם את יתרת הפתיחה שהוגדרה בהגדרות.",10,
+                        Color.rgb(103,122,148),false));
         }
         b.addView(summary,params(-1,-2,0,0,0,11));
 
