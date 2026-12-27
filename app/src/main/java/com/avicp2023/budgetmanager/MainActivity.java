@@ -85,28 +85,45 @@ public class MainActivity extends Activity {
     private void processRecurringInBackground() {
         if(db==null||!recurringProcessing.compareAndSet(false,true))return;
         Thread worker=new Thread(()->{
-            boolean changed=false;
-            try {
-                changed=db.processRecurring();
-            } catch(Exception error) {
-                android.util.Log.e("BudgetManager","Background recurring processing failed",error);
-            } finally {
+            try { db.processRecurring(); }
+            catch(Exception error) { android.util.Log.e("BudgetManager","Background recurring processing failed",error); }
+            finally {
                 recurringProcessing.set(false);
-                final boolean refreshNeeded=changed;
+                final boolean reviewPending=db!=null&&db.shouldPromptRecurringClockReview();
                 runOnUiThread(()->{
-                    if(refreshNeeded&&!isFinishing()&&!isDestroyed()&&!locked&&root!=null&&currentTab!=3)
-                        render();
+                    if(isFinishing()||isDestroyed()||locked)return;
+                    if(root!=null)render();
+                    if(reviewPending)showRecurringClockReviewDialog();
                 });
             }
         },"budget-recurring-processing");
         worker.start();
     }
 
-    private void trackDialog(Dialog dialog) {
+    private boolean clockReviewDialogVisible=false;
+    private void showRecurringClockReviewDialog() {
+        if(clockReviewDialogVisible||locked||isFinishing()||isDestroyed()||db==null||
+                !db.shouldPromptRecurringClockReview())return;
+        clockReviewDialogVisible=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("בדיקת תאריך המכשיר")
+                .setMessage(db.recurringClockReviewMessage())
+                .setNegativeButton("לא עכשיו",(d,w)->db.dismissRecurringClockReviewForToday())
+                .setPositiveButton("התאריך נכון — המשך",(d,w)->{
+                    db.confirmRecurringClockReview();processRecurringInBackground();
+                }).create();
+        trackDialog(dialog,()->clockReviewDialogVisible=false);
+        dialog.show();
+    }
+
+    private void trackDialog(Dialog dialog) { trackDialog(dialog,null); }
+    private void trackDialog(Dialog dialog,Runnable afterDismiss) {
         if(pinSecurity!=null&&pinSecurity.isEnabled()&&dialog.getWindow()!=null)
             dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(!trackedDialogs.contains(dialog))trackedDialogs.add(dialog);
-        dialog.setOnDismissListener(ignored->trackedDialogs.remove(dialog));
+        dialog.setOnDismissListener(ignored->{
+            trackedDialogs.remove(dialog);
+            if(afterDismiss!=null)afterDismiss.run();
+        });
     }
 
     private void showTrackedAlert(AlertDialog dialog) {
@@ -1278,9 +1295,9 @@ public class MainActivity extends Activity {
                                 toast("התנועה נמחקה; ההוראה המחזורית נשארה פעילה");
                                 render();
                             })
-                            .setPositiveButton("מחיקת ההוראה וכל התנועות",(x,y)->{
+                            .setPositiveButton("מחיקת ההוראה ושמירת כל התנועות",(x,y)->{
                                 db.deleteRecurringAndTransactions(t.recurringId);
-                                toast("ההוראה המחזורית וכל התנועות שנוצרו ממנה נמחקו");
+                                toast("ההוראה נמחקה; כל התנועות נשמרו");
                                 render();
                             }).create());
                 } else showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת תנועה")
@@ -1307,7 +1324,7 @@ public class MainActivity extends Activity {
         amount.setTextDirection(View.TEXT_DIRECTION_LTR);
         amount.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
         EditText note=edit("תיאור / הערות (לא חובה)",InputType.TYPE_CLASS_TEXT);
-        EditText date=edit("תאריך DD/MM/YY או DD/MM (השנה הנוכחית)",InputType.TYPE_CLASS_TEXT);
+        EditText date=edit("תאריך DD/MM/YY או DD/MM (התאריך הקרוב ביותר)",InputType.TYPE_CLASS_TEXT);
         date.setText(DateFormats.display(LocalDate.now().toString()));date.setTextDirection(View.TEXT_DIRECTION_LTR);
         Spinner cat=spinner(cats.toArray(new BudgetDb.Category[0]));
         if(existing==null){
@@ -1352,10 +1369,10 @@ public class MainActivity extends Activity {
                 linkMatchingManual.setTextSize(12);
                 linkMatchingManual.setTextColor(Color.rgb(29,67,119));
                 linkMatchingManual.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
-                linkMatchingManual.setChecked(true);
+                linkMatchingManual.setChecked(false);
                 recurrenceOptions.addView(linkMatchingManual,params(-1,-2,0,7,0,0));
                 recurrenceOptions.addView(text(
-                        "ישויכו רק תנועות מאותו סוג, קטגוריה וסכום שנמצאות בתקופת חיוב מתאימה. התאריך, התיאור ואמצעי התשלום שלהן יישמרו, כדי למנוע יצירת כפילויות.",
+                        "ברירת המחדל היא לא לשייך תנועות קיימות. בהפעלה, ייבדקו רק תנועות עם אותו סוג, קטגוריה, סכום ותיאור, ועד תאריך הסיום. בדוק את הסיכום לפני השמירה.",
                         10,Color.rgb(103,122,148),false),params(-1,-2,0,1,0,0));
                 linkMatchingPreview=text("מחשב כמה תנועות קיימות ניתן לשייך...",10,
                         Color.rgb(45,92,158),true);
@@ -1388,14 +1405,27 @@ public class MainActivity extends Activity {
         LinearLayout recurringOptionsView=recurrenceOptionsPanel;
         if(manualLinkPreview!=null) {
             Runnable refreshLinkPreview=()->refreshManualRecurringLinkPreview(manualLinkPreview,
-                    amount,cat,date,frequencyChoice,linkMatchingManualToggle,recurringToggle,existing.id,type);
+                    amount,note,cat,date,frequencyChoice,selectedEndControls,
+                    linkMatchingManualToggle,recurringToggle,existing.id,type);
             android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 public void onTextChanged(CharSequence s,int start,int before,int count){refreshLinkPreview.run();}
                 public void afterTextChanged(android.text.Editable s){}
             };
             amount.addTextChangedListener(previewWatcher);
+            note.addTextChangedListener(previewWatcher);
             date.addTextChangedListener(previewWatcher);
+            if(selectedEndControls!=null) {
+                selectedEndControls.endDate.addTextChangedListener(previewWatcher);
+                selectedEndControls.months.addTextChangedListener(previewWatcher);
+                selectedEndControls.mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+                    public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                        refreshDurationPreview(selectedEndControls,date,null,null);
+                        refreshLinkPreview.run();
+                    }
+                    public void onNothingSelected(AdapterView<?> parent){}
+                });
+            }
             cat.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
                 public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
                     refreshLinkPreview.run();
@@ -1405,6 +1435,7 @@ public class MainActivity extends Activity {
             if(frequencyChoice!=null)frequencyChoice.setOnItemSelectedListener(
                     new AdapterView.OnItemSelectedListener(){
                         public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                            refreshDurationPreview(selectedEndControls,date,null,null);
                             refreshLinkPreview.run();
                         }
                         public void onNothingSelected(AdapterView<?> parent){}
@@ -1431,11 +1462,6 @@ public class MainActivity extends Activity {
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
-            if(existing!=null&&existing.recurringId>0&&!dt.equals(existing.date)&&
-                    db.hasRecurringOccurrence(existing.recurringId,dt,existing.id)) {
-                date.setError("כבר קיים חיוב של ההוראה בתקופת החיוב הזו");
-                return false;
-            }
             if(existing!=null&&existing.recurringId>0&&applyToFuture) {
                 BudgetDb.RecurringRule rule=db.recurringRule(existing.recurringId);
                 if(rule==null){toast("ההוראה המחזורית כבר אינה קיימת");return false;}
@@ -1475,39 +1501,26 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void refreshManualRecurringLinkPreview(TextView preview,EditText amount,Spinner category,
-            EditText date,Spinner frequency,CheckBox linkMatchingManual,CheckBox recurringToggle,
-            long firstTransactionId,String transactionType) {
+    private void refreshManualRecurringLinkPreview(TextView preview,EditText amount,EditText note,
+            Spinner category,EditText date,Spinner frequency,RecurrenceEndControls endControls,
+            CheckBox linkMatchingManual,CheckBox recurringToggle,long firstTransactionId,String transactionType) {
         if(preview==null)return;
-        if(recurringToggle!=null&&!recurringToggle.isChecked()) {
-            preview.setText("הפעל את האפשרות המחזורית כדי לראות את מספר התנועות שיקושרו.");
-            return;
-        }
-        if(linkMatchingManual==null||!linkMatchingManual.isChecked()) {
-            preview.setText("התנועות הידניות הקיימות לא ישויכו. אם כבר הזנת חיובים לחודשים הבאים, עלולות להיווצר כפילויות.");
-            return;
-        }
+        if(recurringToggle!=null&&!recurringToggle.isChecked()){preview.setText("הפעל את האפשרות המחזורית כדי לראות כמה תנועות ניתן לשייך.");return;}
+        if(linkMatchingManual==null||!linkMatchingManual.isChecked()){preview.setText("לא ישויכו תנועות קיימות. זו ברירת המחדל הבטוחה.");return;}
         BudgetDb.Category selected=(BudgetDb.Category)category.getSelectedItem();
-        if(selected==null||frequency==null||frequency.getSelectedItemPosition()<0) {
-            preview.setText("בחר קטגוריה ותדירות כדי לחשב את השיוך.");
-            return;
-        }
+        if(selected==null||frequency==null||frequency.getSelectedItemPosition()<0){preview.setText("בחר קטגוריה ותדירות כדי לחשב את השיוך.");return;}
         Long cents=MoneyParser.parseCents(amount.getText().toString());
         String isoDate=DateFormats.toIso(date.getText().toString().trim());
-        if(cents==null||cents<=0||isoDate==null) {
-            preview.setText("הזן סכום ותאריך תקינים כדי לחשב את השיוך.");
-            return;
-        }
-        try {
+        if(cents==null||cents<=0||isoDate==null){preview.setText("הזן סכום ותאריך תקינים כדי לחשב את השיוך.");return;}
+        try{
             String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
-            int count=db.previewMatchingManualOccurrences(firstTransactionId,transactionType,cents,
-                    selected.id,isoDate,frequencyCode);
-            preview.setText(count==0
-                    ?"לא נמצאו תנועות ידניות נוספות שמתאימות להוראה."
-                    :"נמצאו "+count+" תנועות ידניות מתאימות. הן ישויכו להוראה במקום ליצור עבורן חיובים כפולים.");
-        } catch(Exception error) {
-            preview.setText("לא ניתן לחשב כרגע את מספר התנועות המתאימות. הנתונים לא שונו.");
-        }
+            String resolvedEnd=resolveRecurringEndDate(endControls,isoDate,LocalDate.parse(isoDate));
+            if(resolvedEnd==null){preview.setText("בדוק את תאריך הסיום או את משך ההוראה.");return;}
+            int count=db.previewMatchingManualOccurrences(firstTransactionId,transactionType,cents,selected.id,isoDate,
+                    frequencyCode,note.getText().toString().trim(),resolvedEnd);
+            preview.setText(count==0?"לא נמצאו תנועות ידניות נוספות שתואמות גם לתיאור ולתקופת ההוראה."
+                    :"נמצאו "+count+" תנועות ידניות שתואמות לסוג, לקטגוריה, לסכום, לתיאור ולתקופת ההוראה.");
+        }catch(Exception error){preview.setText("לא ניתן לחשב כרגע את מספר התנועות המתאימות. הנתונים לא שונו.");}
     }
 
     private class RecurrenceEndControls {
@@ -1527,7 +1540,7 @@ public class MainActivity extends Activity {
             BudgetDb.RecurringRule existing,Spinner frequencySpinner) {
         RecurrenceEndControls controls=new RecurrenceEndControls();
         controls.mode=spinner(new String[]{"ללא תאריך סיום","בחירת תאריך סיום","משך בחודשים"});
-        controls.endDate=edit("תאריך סיום DD/MM/YY או DD/MM",InputType.TYPE_CLASS_TEXT);
+        controls.endDate=edit("תאריך סיום DD/MM/YY או DD/MM (התאריך הקרוב ביותר)",InputType.TYPE_CLASS_TEXT);
         controls.endDate.setTextDirection(View.TEXT_DIRECTION_LTR);
         controls.months=edit("משך כולל מתחילת ההוראה (למשל 6)",InputType.TYPE_CLASS_NUMBER);
         controls.months.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -1713,6 +1726,10 @@ public class MainActivity extends Activity {
     }
 
     private void showFormDialog(String title,LinearLayout form,String saveLabel,FormSaveAction saveAction) {
+        showFormDialog(title,form,saveLabel,saveAction,null);
+    }
+    private void showFormDialog(String title,LinearLayout form,String saveLabel,
+            FormSaveAction saveAction,Runnable afterDismiss) {
         Dialog dialog=new Dialog(this);
         LinearLayout shell=new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -1757,7 +1774,7 @@ public class MainActivity extends Activity {
         dialog.setContentView(shell);
         dialog.setCancelable(true);
         dialog.setCanceledOnTouchOutside(false);
-        trackDialog(dialog);
+        trackDialog(dialog,afterDismiss);
         dialog.show();
         Window window=dialog.getWindow();
         if(window!=null) {
@@ -2688,6 +2705,10 @@ public class MainActivity extends Activity {
             if(existing==null)db.addCategory(n,ic,t,m,w,y);else db.updateCategory(existing.id,n,ic,t,m,w,y);
             pendingImportedCategoryIcon=null;
             toast("הקטגוריה נשמרה");render();return true;
+        },()->{
+            pendingImportedCategoryIcon=null;
+            pendingCategoryIcon=null;
+            pendingCategoryIconPreview=null;
         });
     }
 
@@ -3003,9 +3024,11 @@ public class MainActivity extends Activity {
                     toast("האייקון יובא. פתח עריכת קטגוריה כדי לשמור אותו.");
                 }
             } else if(requestCode==REQ_BACKUP) {
+                String backupJson=db.exportJson();
+                db.previewBackup(backupJson);
                 try(OutputStream out=getContentResolver().openOutputStream(uri)) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
-                    out.write(db.exportJson().getBytes(StandardCharsets.UTF_8));
+                    out.write(backupJson.getBytes(StandardCharsets.UTF_8));out.flush();
                 }
                 toast("הגיבוי נוצר בהצלחה");
             } else if(requestCode==REQ_CSV) {
@@ -3026,14 +3049,45 @@ public class MainActivity extends Activity {
                 pendingExcelMonthRange=null;pendingExcelYearRange=null;
                 toast("דוח Excel חודשי ושנתי נשמר בהצלחה");
             } else if(requestCode==REQ_RESTORE) {
+                String backupJson;
                 try(InputStream in=getContentResolver().openInputStream(uri)) {
-                    db.importJson(BackupJsonReader.readUtf8(in));
+                    if(in==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לקריאה");
+                    backupJson=BackupJsonReader.readUtf8(in);
                 }
-                processRecurringInBackground();toast("הגיבוי שוחזר בהצלחה");render();
+                showRestorePreview(backupJson);
             }
         } catch(Exception e) {
             showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")
                     .setMessage(e.getMessage()==null?"שגיאה בקריאת הקובץ":e.getMessage())
+                    .setPositiveButton("אישור",null).create());
+        }
+    }
+
+    private void showRestorePreview(String backupJson) {
+        try {
+            String summary=db.previewBackup(backupJson);
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("בדיקת הגיבוי לפני שחזור")
+                    .setMessage("הקובץ עבר בדיקת תקינות:\n"+summary+
+                            "\n\nהשחזור יחליף את הנתונים הקיימים. לפני השחזור יישמר עותק בטיחות פנימי.")
+                    .setNegativeButton("ביטול",null)
+                    .setPositiveButton("שחזור",(d,w)->{
+                        try {
+                            String safetyBackup=db.exportJson();db.previewBackup(safetyBackup);
+                            try(OutputStream out=openFileOutput("before-restore-"+System.currentTimeMillis()+".json",MODE_PRIVATE)) {
+                                out.write(safetyBackup.getBytes(StandardCharsets.UTF_8));out.flush();
+                            }
+                            db.importJson(backupJson);processRecurringInBackground();
+                            toast("הגיבוי שוחזר בהצלחה ונשמר עותק בטיחות פנימי");render();
+                        }catch(Exception error){
+                            showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשחזר את הגיבוי")
+                                    .setMessage(error.getMessage()==null?"השחזור נכשל; הנתונים הקיימים לא הוחלפו.":error.getMessage())
+                                    .setPositiveButton("אישור",null).create());
+                        }
+                    }).create();
+            showTrackedAlert(dialog);
+        }catch(Exception error){
+            showTrackedAlert(new AlertDialog.Builder(this).setTitle("קובץ גיבוי לא תקין")
+                    .setMessage(error.getMessage()==null?"לא ניתן לאמת את קובץ הגיבוי.":error.getMessage())
                     .setPositiveButton("אישור",null).create());
         }
     }
