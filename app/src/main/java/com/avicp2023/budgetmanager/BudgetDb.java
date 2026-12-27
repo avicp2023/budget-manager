@@ -1777,7 +1777,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             long id=backupLong(o,"id");
             if(id<=0||!categoryIds.add(id))throw new Exception("מזהה קטגוריה לא תקין או כפול");
             String normalized=backupText(o,"name").trim().toLowerCase(java.util.Locale.ROOT);
-            String categoryType=backupType(backupText(o,"type"));
+            String categoryType=backupText(o,"type");backupType(categoryType);
             if(!categoryNames.add(categoryType+"|"+normalized))throw new Exception("נמצאה קטגוריה כפולה בשם זהה מאותו סוג");
             backupText(o,"icon");backupNonNegative(o,"monthly_budget");backupNonNegative(o,"weekly_budget");backupNonNegative(o,"yearly_budget");
         }
