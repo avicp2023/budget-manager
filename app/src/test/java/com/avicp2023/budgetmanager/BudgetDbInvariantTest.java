@@ -908,6 +908,12 @@ public class BudgetDbInvariantTest {
         db.addTransaction("EXPENSE",10000,category,"שכירות",afterEnd.toString(),"כרטיס אשראי");
         assertEquals(1,db.previewMatchingManualOccurrences(firstId,"EXPENSE",10000,category.id,
                 first.toString(),"MONTHLY","שכירות",matchDate.toString()));
+        List<BudgetDb.ManualOccurrenceMatch> allCandidates=db.previewMatchingManualOccurrenceDetails(
+                firstId,"EXPENSE",10000,category.id,first.toString(),"MONTHLY",
+                "שכירות",matchDate.toString());
+        assertEquals("all candidate rows in the same billing month must be visible for user review",
+                2,allCandidates.size());
+        assertEquals(allCandidates.get(0).matchedDue,allCandidates.get(1).matchedDue);
         long ruleId=db.updateTransactionWithRecurring(firstId,"EXPENSE",10000,category,"שכירות",
                 first.toString(),"כרטיס אשראי","MONTHLY",matchDate.toString(),"DATE",0,true);
         try(Cursor c=db.getReadableDatabase().rawQuery(
