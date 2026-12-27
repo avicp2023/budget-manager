@@ -173,10 +173,29 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public long addCategory(String name, String icon, String type, long monthly, long weekly, long yearly) {
-        ContentValues v = new ContentValues();
-        v.put("name", name); v.put("icon", icon); v.put("type", type);
-        v.put("monthly_budget", monthly); v.put("weekly_budget", weekly); v.put("yearly_budget", yearly);
-        return getWritableDatabase().insert("categories", null, v);
+        SQLiteDatabase database=getWritableDatabase();
+        database.beginTransaction();
+        try {
+            ensureCategoryNameAvailable(database,name,type,-1);
+            ContentValues v = new ContentValues();
+            v.put("name", name.trim()); v.put("icon", icon); v.put("type", type);
+            v.put("monthly_budget", monthly); v.put("weekly_budget", weekly); v.put("yearly_budget", yearly);
+            long id=database.insertOrThrow("categories", null, v);
+            database.setTransactionSuccessful();
+            return id;
+        } finally {
+            database.endTransaction();
+        }
+    }
+
+    private void ensureCategoryNameAvailable(SQLiteDatabase database,String name,String type,long excludedId) {
+        String normalized=name==null?"":name.trim();
+        if(normalized.isEmpty())throw new IllegalArgumentException("נדרש שם קטגוריה");
+        try(Cursor c=database.rawQuery(
+                "SELECT 1 FROM categories WHERE type=? AND LOWER(TRIM(name))=LOWER(?) AND _id<>? LIMIT 1",
+                new String[]{type,normalized,String.valueOf(excludedId)})) {
+            if(c.moveToFirst())throw new IllegalArgumentException("כבר קיימת קטגוריה בשם הזה מאותו סוג");
+        }
     }
 
     public long addCategory(String name, String icon, String type, long monthly, long yearly) {
@@ -205,8 +224,9 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(storedType!=null&&!storedType.equals(type)&&categoryHasUsage(id))
                 throw new IllegalArgumentException(
                         "לא ניתן לשנות את סוג הקטגוריה לאחר ששויכו אליה תנועות או הוראות. יש ליצור קטגוריה חדשה.");
+            ensureCategoryNameAvailable(database,name,type,id);
             ContentValues v = new ContentValues();
-            v.put("name", name); v.put("icon", icon); v.put("type", type);
+            v.put("name", name.trim()); v.put("icon", icon); v.put("type", type);
             v.put("monthly_budget", monthly); v.put("weekly_budget", weekly); v.put("yearly_budget", yearly);
             String[] args = {String.valueOf(id)};
             database.update("categories", v, "_id=?", args);
@@ -273,7 +293,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("anchor_date", firstDate.toString());
             rule.put("start_date", firstDate.toString());
             String normalizedEndMode = normalizeEndMode(endMode, endDate, durationMonths);
-            validateRecurringEndDate(nextDue,endDate,normalizedEndMode,durationMonths);
+            validateRecurringEndDate(firstDate,endDate,normalizedEndMode,durationMonths);
             rule.put("end_date", resolvedEndDate(firstDate, endDate, normalizedEndMode, durationMonths));
             rule.put("end_mode", normalizedEndMode);
             rule.put("duration_months", normalizedEndMode.equals("DURATION") ? durationMonths : 0);
@@ -318,7 +338,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("anchor_date", anchorDate.toString());
             rule.put("start_date", anchorDate.toString());
             String normalizedEndMode = normalizeEndMode(endMode, endDate, durationMonths);
-            validateRecurringEndDate(nextDue,endDate,normalizedEndMode,durationMonths);
+            validateRecurringEndDate(anchorDate,endDate,normalizedEndMode,durationMonths);
             rule.put("end_date", resolvedEndDate(anchorDate, endDate, normalizedEndMode, durationMonths));
             rule.put("end_mode", normalizedEndMode);
             rule.put("duration_months", normalizedEndMode.equals("DURATION") ? durationMonths : 0);
@@ -391,7 +411,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public List<TransactionRecord> transactions(String query,String filter,String start,String end) {
-        if(start!=null)start=clampToDataStart(start);
+        start=(start==null||start.trim().isEmpty())?dataStartDate():clampToDataStart(start);
         List<TransactionRecord> out = new ArrayList<>();
         StringBuilder sql = new StringBuilder("SELECT * FROM transactions WHERE 1=1");
         List<String> args = new ArrayList<>();
@@ -823,6 +843,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
+            if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
             RecurringRule existing=recurringRule(id);
             if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
             LocalDate requestedNext=LocalDate.parse(nextDue);
@@ -834,10 +855,30 @@ public class BudgetDb extends SQLiteOpenHelper {
             // Moving the next due date before the original start also moves the start boundary.
             if(requestedNext.isBefore(originalStart))originalStart=requestedNext;
             String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
-            LocalDate effectiveNext=nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor);
             String resolved="DURATION".equals(normalizedEndMode)
                     ?RecurringDates.endDateForTotalDuration(originalStart,durationMonths).toString()
                     :resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths);
+            boolean sameEndSchedule=existing.endMode.equals(normalizedEndMode)
+                    &&sameNullableText(existing.endDate,resolved)
+                    &&existing.durationMonths==(normalizedEndMode.equals("DURATION")?durationMonths:0);
+            boolean scheduleUnchanged=existing.frequency.equals(frequency)
+                    &&existing.nextDue.equals(nextDue)&&sameEndSchedule;
+            boolean alreadyEnded=!existing.active&&existing.endDate!=null&&!existing.endDate.trim().isEmpty()
+                    &&LocalDate.parse(existing.nextDue).isAfter(LocalDate.parse(existing.endDate));
+            if(alreadyEnded&&scheduleUnchanged) {
+                ContentValues details=new ContentValues();
+                details.put("type",type);details.put("amount",amount);details.put("category_id",category.id);
+                details.put("category_name",category.name);details.put("category_icon",category.icon);
+                details.put("note",note);details.put("payment",normalizeRecurringPayment(payment));
+                database.update("recurring",details,"_id=?",new String[]{String.valueOf(id)});
+                updateFollowingTransactions(database,id,LocalDate.now().toString(),-1,existing,
+                        type,amount,category,note,normalizeRecurringPayment(payment));
+                database.setTransactionSuccessful();
+                return;
+            }
+            LocalDate effectiveNext=existing.frequency.equals(frequency)
+                    ?nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor)
+                    :nextUnoccupiedRecurringDueForNewFrequency(database,id,requestedNext,frequency,anchor);
             if(resolved!=null&&!resolved.trim().isEmpty()&&
                     LocalDate.parse(resolved).isBefore(effectiveNext))
                 throw new IllegalArgumentException("תאריך הסיום אינו יכול להיות לפני מועד החיוב הבא");
@@ -1196,6 +1237,39 @@ public class BudgetDb extends SQLiteOpenHelper {
                     excludedTransactionId))remaining++;
         }
         return RecurringDates.endDateAfterOccurrences(newNext,newFrequency,newAnchor,remaining).toString();
+    }
+
+    /**
+     * When the user changes a rule to a bimonthly or yearly schedule, old monthly
+     * charges from earlier months must not push the requested due date into the
+     * next two-month/year window. Only a charge in the selected due month blocks it.
+     */
+    private LocalDate nextUnoccupiedRecurringDueForNewFrequency(SQLiteDatabase database,long recurringId,
+            LocalDate candidate,String frequency,LocalDate anchor) {
+        for(int attempts=0;attempts<100000;attempts++) {
+            if(!hasChargeInSelectedMonth(database,recurringId,candidate))return candidate;
+            LocalDate following=nextDate(candidate,frequency,anchor);
+            if(!following.isAfter(candidate))
+                throw new IllegalStateException("Recurring schedule did not advance");
+            candidate=following;
+        }
+        throw new IllegalStateException("Recurring schedule search exceeded its safety limit");
+    }
+
+    private boolean hasChargeInSelectedMonth(SQLiteDatabase database,long recurringId,LocalDate due) {
+        LocalDate start=due.withDayOfMonth(1),end=start.plusMonths(1);
+        String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
+        try(Cursor c=database.rawQuery(
+                "SELECT 1 FROM transactions WHERE recurring_id=? AND "+dueExpression+">=? AND "+
+                        dueExpression+"<? LIMIT 1",
+                new String[]{String.valueOf(recurringId),start.toString(),end.toString()})) {
+            return c.moveToFirst();
+        }
+    }
+
+    private static boolean sameNullableText(String first,String second) {
+        String a=first==null?"":first.trim(),b=second==null?"":second.trim();
+        return a.equals(b);
     }
 
     /** Finds the first recurrence slot not already occupied by another charge from this rule. */
