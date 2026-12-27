@@ -416,8 +416,16 @@ public class BudgetDb extends SQLiteOpenHelper {
         for(ContentValues row:candidates) {
             LocalDate recordedDate=LocalDate.parse(row.getAsString("date"));
             for(int advances=0;advances<MAX_RECURRENCE_ADVANCES_PER_RULE;advances++) {
-                LocalDate periodStart=RecurringDates.recurringPeriodStart(due,frequency,cycleStartDay);
-                LocalDate periodEnd=RecurringDates.recurringPeriodEnd(due,frequency,cycleStartDay);
+                LocalDate periodStart,periodEnd;
+                if("BIMONTHLY".equals(frequency)||"YEARLY".equals(frequency)) {
+                    // A manual occurrence in the month before a bimonthly/yearly
+                    // due date belongs to the old monthly pattern, not this slot.
+                    periodStart=due.withDayOfMonth(1);
+                    periodEnd=periodStart.plusMonths(1);
+                } else {
+                    periodStart=RecurringDates.recurringPeriodStart(due,frequency,cycleStartDay);
+                    periodEnd=RecurringDates.recurringPeriodEnd(due,frequency,cycleStartDay);
+                }
                 if(recordedDate.isBefore(periodStart))break;
                 if(!recordedDate.isBefore(periodEnd)) {
                     LocalDate following=nextDate(due,frequency,firstDate);
