@@ -1218,7 +1218,26 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
-    public void deleteRecurring(long id) { getWritableDatabase().delete("recurring", "_id=?", new String[]{String.valueOf(id)}); }
+    /**
+     * Delete the recurring instruction but preserve its recorded occurrences as
+     * ordinary transactions. This keeps the financial history while allowing a
+     * former occurrence to be converted into a new recurring instruction.
+     */
+    public void deleteRecurring(long id) {
+        SQLiteDatabase database=getWritableDatabase();
+        database.beginTransaction();
+        try {
+            ContentValues detached=new ContentValues();
+            detached.put("recurring_id",0);
+            detached.putNull("recurring_due");
+            database.update("transactions",detached,"recurring_id=?",
+                    new String[]{String.valueOf(id)});
+            database.delete("recurring","_id=?",new String[]{String.valueOf(id)});
+            database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+    }
 
     public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
