@@ -1065,6 +1065,30 @@ public class BudgetDbInvariantTest {
         assertEquals(today.toString(),db.dataStartDate());
     }
 
+    @Test public void openingVersionElevenDatabaseUpgradesWithoutReopeningDuringMigration() {
+        LocalDate today=LocalDate.now();
+        String future=today.plusDays(20).toString();
+        db.setSetting("data_start_date",future);
+        db.close();
+
+        SQLiteDatabase legacy=context.openOrCreateDatabase("budget_manager.db",0,null);
+        try {
+            // Keep the current complete schema, but mark it as an installed v2.8.18
+            // database so opening BudgetDb must execute the real v11 -> v12 upgrade.
+            legacy.setVersion(11);
+        } finally {
+            legacy.close();
+        }
+
+        db=new BudgetDb(context);
+        SQLiteDatabase upgraded=db.getWritableDatabase();
+
+        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v12",
+                12,upgraded.getVersion());
+        assertEquals("the migration must clamp the stored future data baseline",
+                today.toString(),db.getSetting("data_start_date",""));
+    }
+
     @Test public void restoringBackupRepairsLegacyFutureDataStartDate() throws Exception {
         LocalDate today=LocalDate.now();
         BudgetDb.Category category=db.categories("INCOME").get(0);
