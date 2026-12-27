@@ -871,7 +871,6 @@ public class BudgetDb extends SQLiteOpenHelper {
                              int durationMonths) {
         if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
         requireValidAmount(amount);
-        requireValidBudget(monthly);requireValidBudget(weekly);requireValidBudget(yearly);
         LocalDate anchor=LocalDate.parse(nextDue);
         String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
         validateRecurringEndDate(anchor,endDate,normalizedEndMode,durationMonths);
