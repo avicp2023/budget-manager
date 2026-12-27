@@ -468,6 +468,70 @@ public class BudgetDbInvariantTest {
     }
 
 
+
+    @Test public void versionTenMigrationRepairsLegacyAnnualDateDriftAndPreservesTransactions() {
+        android.database.sqlite.SQLiteDatabase legacy=context.openOrCreateDatabase("legacy_v9_annual.db",0,null);
+        try {
+            legacy.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY, frequency TEXT NOT NULL, " +
+                    "start_date TEXT NOT NULL, anchor_date TEXT NOT NULL, next_due TEXT NOT NULL, " +
+                    "schedule_start_date TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL)");
+            legacy.execSQL("CREATE TABLE transactions (_id INTEGER PRIMARY KEY, recurring_id INTEGER NOT NULL, " +
+                    "recurring_due TEXT, date TEXT NOT NULL)");
+            legacy.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            ContentValues setting=new ContentValues();
+            setting.put("key","budget_cycle_start_day");setting.put("value","15");
+            legacy.insertOrThrow("settings",null,setting);
+
+            LocalDate originalDue=LocalDate.now();
+            LocalDate oldMonthlyNext=RecurringDates.nextInBudgetCycle(
+                    originalDue,"MONTHLY",originalDue,15);
+            LocalDate expectedAnnualNext=originalDue.plusYears(1);
+            ContentValues rule=new ContentValues();
+            rule.put("_id",41);rule.put("frequency","YEARLY");
+            rule.put("start_date",originalDue.toString());
+            rule.put("anchor_date",oldMonthlyNext.toString());
+            rule.put("next_due",oldMonthlyNext.toString());
+            rule.put("schedule_start_date",oldMonthlyNext.toString());
+            rule.put("end_date","");rule.put("active",1);
+            legacy.insertOrThrow("recurring",null,rule);
+
+            ContentValues recorded=new ContentValues();
+            recorded.put("_id",1);recorded.put("recurring_id",41);
+            recorded.put("recurring_due",originalDue.toString());
+            recorded.put("date",originalDue.toString());
+            legacy.insertOrThrow("transactions",null,recorded);
+            ContentValues oldFutureMonthly=new ContentValues();
+            oldFutureMonthly.put("_id",2);oldFutureMonthly.put("recurring_id",41);
+            oldFutureMonthly.put("recurring_due",oldMonthlyNext.toString());
+            oldFutureMonthly.put("date",oldMonthlyNext.toString());
+            legacy.insertOrThrow("transactions",null,oldFutureMonthly);
+
+            db.onUpgrade(legacy,9,10);
+
+            try(Cursor c=legacy.rawQuery(
+                    "SELECT anchor_date,next_due,schedule_start_date FROM recurring WHERE _id=41",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals(originalDue.toString(),c.getString(0));
+                assertEquals(expectedAnnualNext.toString(),c.getString(1));
+                assertEquals(expectedAnnualNext.toString(),c.getString(2));
+            }
+            try(Cursor c=legacy.rawQuery(
+                    "SELECT recurring_id,recurring_due FROM transactions WHERE _id=2",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("the old monthly row must remain as an ordinary future transaction",
+                        0L,c.getLong(0));
+                assertTrue(c.isNull(1));
+            }
+            try(Cursor c=legacy.rawQuery("SELECT COUNT(*) FROM transactions",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("migration must preserve both transaction records",2,c.getInt(0));
+            }
+        } finally {
+            legacy.close();
+            context.deleteDatabase("legacy_v9_annual.db");
+        }
+    }
+
     @Test public void changingMonthlyRuleToYearlyWithoutEditingNextDateKeepsOriginalAnniversary() {
         db.setSetting("budget_cycle_start_day","1");
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
