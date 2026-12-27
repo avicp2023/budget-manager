@@ -1517,7 +1517,9 @@ public class MainActivity extends Activity {
                         labels[i]=DateFormats.display(match.date)+" · "+
                                 String.format(Locale.US,"%.2f ₪",match.amount/100.0)+
                                 " · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
-                        selected[i]=true;
+                        // Exact-amount matches remain preselected for compatibility;
+                        // changed amounts require an explicit tap to avoid false linking.
+                        selected[i]=match.amount==value;
                     }
                     showTrackedAlert(new AlertDialog.Builder(this)
                             .setTitle("בחירת תנועות לשיוך")
