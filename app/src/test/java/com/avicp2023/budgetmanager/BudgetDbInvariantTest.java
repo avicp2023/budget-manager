@@ -847,6 +847,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    /** Regression for January 28 -> February 28 -> March 28 with cycle day 29. */
     @Test public void monthlyDay28DoesNotShiftTo29WhenBudgetCycleStartsOn29() {
         LocalDate today=LocalDate.now();
         LocalDate firstDue=today.minusMonths(3).withDayOfMonth(28);
