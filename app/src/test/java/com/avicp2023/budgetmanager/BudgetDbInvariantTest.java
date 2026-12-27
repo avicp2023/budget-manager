@@ -89,7 +89,7 @@ public class BudgetDbInvariantTest {
         long recurringId=db.addRecurring("EXPENSE",12000,category,"חיוב ראשון",
                 "כרטיס אשראי","DAILY",firstDue.toString(),"","NONE",0);
 
-        db.processRecurring();
+        assertTrue(db.processRecurring());
 
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due<=?",
@@ -98,6 +98,7 @@ public class BudgetDbInvariantTest {
             assertTrue("the first overdue due date must be recorded",c.getInt(0)>=1);
         }
         assertFalse(db.getSetting("data_start_date","").trim().isEmpty());
+        assertFalse("a second pass with no work should not request a screen refresh",db.processRecurring());
     }
 
     @Test public void movingNextDueEarlierKeepsBackupRestorable() throws Exception {
