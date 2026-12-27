@@ -492,8 +492,40 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
+    /** Counts matching manual transactions without modifying any data. */
+    public int previewMatchingManualOccurrences(long firstTransactionId,String type,long amount,
+            long categoryId,String firstDate,String frequency) {
+        if(firstTransactionId<=0||categoryId<=0||amount<=0)
+            throw new IllegalArgumentException("נתוני התנועה אינם תקינים");
+        LocalDate anchor=LocalDate.parse(firstDate);
+        LocalDate firstNextDue=nextDate(anchor,frequency,anchor);
+        return findMatchingManualOccurrences(getReadableDatabase(),firstTransactionId,type,amount,
+                categoryId,anchor,firstNextDue,frequency).size();
+    }
+
     private int linkMatchingManualOccurrences(SQLiteDatabase database,long recurringId,long firstTransactionId,
             String type,long amount,long categoryId,LocalDate firstDate,LocalDate firstNextDue,String frequency) {
+        List<ContentValues> matches=findMatchingManualOccurrences(database,firstTransactionId,type,amount,
+                categoryId,firstDate,firstNextDue,frequency);
+        int linked=0;
+        for(ContentValues match:matches) {
+            ContentValues link=new ContentValues();
+            link.put("recurring_id",recurringId);
+            link.put("recurring_due",match.getAsString("matched_due"));
+            if(database.update("transactions",link,"_id=? AND recurring_id=0",
+                    new String[]{String.valueOf(match.getAsLong("_id"))})==1)linked++;
+        }
+        return linked;
+    }
+
+    /**
+     * Shared matching logic for the preview and the actual linking operation. Each
+     * manual transaction can occupy at most one occurrence period, preventing a
+     * preview from promising links that the save operation would not perform.
+     */
+    private List<ContentValues> findMatchingManualOccurrences(SQLiteDatabase database,
+            long firstTransactionId,String type,long amount,long categoryId,LocalDate firstDate,
+            LocalDate firstNextDue,String frequency) {
         List<ContentValues> candidates=new ArrayList<>();
         try(Cursor c=database.rawQuery(
                 "SELECT _id,date FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? " +
@@ -502,12 +534,13 @@ public class BudgetDb extends SQLiteOpenHelper {
                         String.valueOf(categoryId),firstDate.toString()})) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();
-                row.put("_id",c.getLong(0));row.put("date",c.getString(1));
+                row.put("_id",c.getLong(0));
+                row.put("date",c.getString(1));
                 candidates.add(row);
             }
         }
+        List<ContentValues> matches=new ArrayList<>();
         LocalDate due=firstNextDue;
-        int linked=0;
         int cycleStartDay=budgetCycleStartDay(database);
         for(ContentValues row:candidates) {
             LocalDate recordedDate=LocalDate.parse(row.getAsString("date"));
@@ -530,21 +563,18 @@ public class BudgetDb extends SQLiteOpenHelper {
                     due=following;
                     continue;
                 }
-                ContentValues link=new ContentValues();
-                link.put("recurring_id",recurringId);
-                link.put("recurring_due",due.toString());
-                if(database.update("transactions",link,"_id=? AND recurring_id=0",
-                        new String[]{String.valueOf(row.getAsLong("_id"))})==1) {
-                    linked++;
-                    LocalDate following=nextDate(due,frequency,firstDate);
-                    if(!following.isAfter(due))
-                        throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
-                    due=following;
-                }
+                ContentValues match=new ContentValues();
+                match.put("_id",row.getAsLong("_id"));
+                match.put("matched_due",due.toString());
+                matches.add(match);
+                LocalDate following=nextDate(due,frequency,firstDate);
+                if(!following.isAfter(due))
+                    throw new IllegalStateException("Recurring schedule did not advance while linking existing transactions");
+                due=following;
                 break;
             }
         }
-        return linked;
+        return matches;
     }
 
     private long addTransaction(String type, long amount, long categoryId, String categoryName, String categoryIcon, String note, String date, String payment, long recurringId, String recurringDue) {
