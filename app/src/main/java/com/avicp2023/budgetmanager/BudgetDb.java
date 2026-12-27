@@ -1705,9 +1705,9 @@ public class BudgetDb extends SQLiteOpenHelper {
     public boolean shouldPromptRecurringRepairReview(){return "1".equals(getSetting("runtime_recurring_repair_review_pending",""));}
     public String recurringRepairReviewMessage(){
         String details=getSetting("runtime_recurring_repair_review_details","");
-        return "נמצאה הוראה שמועד החיוב שלה כבר הגיע, אך קיימת תנועה ידנית תואמת באותו סוג, סכום, קטגוריה ותקופת חיוב. ההוראה הושהתה כדי למנוע חיוב כפול. בדוק את הפרטים לפני הפעלה מחדש."+
-                (details==null||details.trim().isEmpty()?"":"\n\nהוראות לבדיקה:\n"+details)+
-                "\n\nלאחר הבדיקה אפשר להפעיל את ההוראה מחדש.";
+        return "נמצאו הוראות מחזוריות שדורשות בדיקה. הוראה עשויה להיות מושהית כאשר מועד שהגיע טרם נרשם ונמצאה תנועה ידנית תואמת. אם חיוב מחזורי ותנועה ידנית כבר קיימים לאותו חודש, ההוראה לא הושהתה — אך ייתכן שכבר נוצרה כפילות. ההערה ליד כל שורה מפרטת מה נמצא."+
+                (details==null||details.trim().isEmpty()?"":"\n\nפרטים לבדיקה:\n"+details)+
+                "\n\nבדוק את התנועות לפני הפעלה מחדש או שינוי של ההוראה.";
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");}
 
