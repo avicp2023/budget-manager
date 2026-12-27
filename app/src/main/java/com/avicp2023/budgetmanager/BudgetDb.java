@@ -1319,7 +1319,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     private boolean hasMatchingManualMonthEntry(SQLiteDatabase database,RecurringRule rule,
             LocalDate due) {
         return !findManualTransactionsForDue(database,rule.type,rule.amount,rule.categoryId,
-                due,rule.frequency).isEmpty();
+                rule.categoryName,due,rule.frequency).isEmpty();
     }
 
     /**
@@ -1329,7 +1329,7 @@ public class BudgetDb extends SQLiteOpenHelper {
      * to that upcoming occurrence rather than the following one.
      */
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,
-            String type,long amount,long categoryId,LocalDate due,String frequency) {
+            String type,long amount,long categoryId,String categoryName,LocalDate due,String frequency) {
         LocalDate start,finish;
         if("WEEKLY".equals(frequency)) {
             start=due.minusWeeks(1);finish=due.plusDays(1);
@@ -1347,7 +1347,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             args.add(String.valueOf(categoryId));
         } else {
             sql+="category_name=? ";
-            args.add("");
+            args.add(categoryName==null?"":categoryName);
         }
         sql+="ORDER BY date,_id LIMIT 100";
         List<ContentValues> matches=new ArrayList<>();
@@ -1397,7 +1397,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 alreadyRecorded++;
             } else {
                 List<ContentValues> matches=findManualTransactionsForDue(database,rule.type,
-                        rule.amount,rule.categoryId,due,rule.frequency);
+                        rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency);
                 if(matches.isEmpty())missing++;
                 else for(ContentValues match:matches)
                     manualMatches.add(new ManualOccurrenceMatch(
@@ -1430,7 +1430,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate end=rule.endDate==null||rule.endDate.trim().isEmpty()
                     ?null:LocalDate.parse(rule.endDate);
             String savedStart=getSetting("data_start_date","");
-            LocalDate dataStart=(savedStart==null||savedStart.trim().isEmpty()&&!hasAnyTransaction(database))
+            LocalDate dataStart=(savedStart==null||savedStart.trim().isEmpty())&&!hasAnyTransaction(database)
                     ?LocalDate.MIN:LocalDate.parse(dataStartDate());
             int skippedBeforeStart=0;
             while(due.isBefore(dataStart)) {
@@ -1448,7 +1448,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     alreadyRecorded++;
                 } else {
                     List<ContentValues> matches=findManualTransactionsForDue(database,rule.type,
-                            rule.amount,rule.categoryId,due,rule.frequency);
+                            rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency);
                     if(!matches.isEmpty()) {
                         manualMatches++;
                     } else if(registerMissing) {
@@ -1616,7 +1616,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                     attempts<MAX_RECURRENCE_ADVANCES_PER_RULE;attempts++) {
                 if(end!=null&&due.isAfter(end))break;
                 if(!hasRecurringChargeInPeriod(database,id,due,frequency,-1) &&
-                        !findManualTransactionsForDue(database,type,amount,categoryId,due,frequency).isEmpty()) {
+                        !findManualTransactionsForDue(database,type,amount,categoryId,
+                                row.getAsString("category_name"),due,frequency).isEmpty()) {
                     hasOverdueAmbiguousSlot=true;
                     break;
                 }
