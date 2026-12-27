@@ -1248,9 +1248,32 @@ public class BudgetDb extends SQLiteOpenHelper {
         return transaction;
     }
 
-    public void toggleRecurring(long id, boolean active) {
+    private boolean hasMatchingManualMonthEntry(SQLiteDatabase database,RecurringRule rule,
+            LocalDate due) {
+        if(!"YEARLY".equals(rule.frequency)&&!"BIMONTHLY".equals(rule.frequency))return false;
+        LocalDate start=due.withDayOfMonth(1),finish=start.plusMonths(1);
+        String sql="SELECT 1 FROM transactions WHERE recurring_id=0 AND type=? AND amount=? " +
+                "AND date>=? AND date<? AND ";
+        List<String> args=new ArrayList<>();
+        args.add(rule.type);args.add(String.valueOf(rule.amount));
+        args.add(start.toString());args.add(finish.toString());
+        if(rule.categoryId>0) {
+            sql+="category_id=? ";
+            args.add(String.valueOf(rule.categoryId));
+        } else {
+            sql+="category_name=? ";
+            args.add(rule.categoryName==null?"":rule.categoryName);
+        }
+        sql+="LIMIT 1";
+        try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
+            return c.moveToFirst();
+        }
+    }
+
+    public boolean toggleRecurring(long id, boolean active) {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
+        boolean skippedManualDue=false;
         try {
         ContentValues v = new ContentValues(); v.put("active", active ? 1 : 0);
         if(active) {
@@ -1272,6 +1295,13 @@ public class BudgetDb extends SQLiteOpenHelper {
                         throw new IllegalStateException("Recurring schedule did not advance");
                     due=following;
                 }
+                if(due.equals(today)&&hasMatchingManualMonthEntry(database,rule,due)) {
+                    LocalDate following=nextDate(due,rule.frequency,anchor);
+                    if(!following.isAfter(due))
+                        throw new IllegalStateException("Recurring schedule did not advance");
+                    due=following;
+                    skippedManualDue=true;
+                }
                 if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
                     throw new IllegalStateException("לא נותר מועד חיוב לפני תאריך הסיום. יש לערוך את ההוראה.");
                 v.put("next_due",due.toString());
@@ -1279,6 +1309,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         database.update("recurring", v, "_id=?", new String[]{String.valueOf(id)});
         database.setTransactionSuccessful();
+        return skippedManualDue;
         } finally {
             database.endTransaction();
         }
