@@ -1373,8 +1373,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         try(Cursor c=database.rawQuery(
                 "SELECT _id,type,amount,category_id,frequency,next_due,anchor_date,end_date " +
                         "FROM recurring WHERE active=1 AND frequency IN ('YEARLY','BIMONTHLY') " +
-                        "AND next_due<=? ORDER BY _id",
-                new String[]{today.toString()})) {
+                        "ORDER BY _id",
+                null)) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();
                 row.put("id",c.getLong(0));row.put("type",c.getString(1));
@@ -1400,7 +1400,19 @@ public class BudgetDb extends SQLiteOpenHelper {
             try { if(endText!=null&&!endText.trim().isEmpty())end=LocalDate.parse(endText); }
             catch(Exception invalid) { continue; }
             boolean hasManualMatch=false;
-            for(int attempts=0;!due.isAfter(today)&&attempts<MAX_RECURRENCE_ADVANCES_PER_RULE;attempts++) {
+            // Also detect duplicates that were already generated after upgrading to
+            // v2.8.18: a recurring row and a manually-entered row in the same due month.
+            try(Cursor match=database.rawQuery(
+                    "SELECT 1 FROM transactions generated JOIN transactions manual ON " +
+                            "manual.recurring_id=0 AND manual.type=generated.type AND " +
+                            "manual.amount=generated.amount AND manual.category_id=generated.category_id AND " +
+                            "substr(manual.date,1,7)=substr(COALESCE(NULLIF(generated.recurring_due,''),generated.date),1,7) " +
+                            "WHERE generated.recurring_id=? LIMIT 1",
+                    new String[]{String.valueOf(id)})) {
+                hasManualMatch=match.moveToFirst();
+            }
+            for(int attempts=0;!hasManualMatch&&!due.isAfter(today)&&
+                    attempts<MAX_RECURRENCE_ADVANCES_PER_RULE;attempts++) {
                 if(end!=null&&due.isAfter(end))break;
                 LocalDate periodStart=due.withDayOfMonth(1);
                 LocalDate periodEnd=periodStart.plusMonths(1);
