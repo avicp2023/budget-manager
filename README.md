@@ -20,6 +20,14 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+### יציבות הוראות, PIN ותקציב שנתי — גרסה 2.8.14
+- תיקון שמירת יום העוגן בהוראות מחזוריות במחזורי תקציב שמתחילים ב־29, 30 או 31, כדי למנוע סחיפת מועדים.
+- עריכת תנועה מחזורית ישנה אינה מזיזה את לוח ההוראה המקורי; שדות עתידיים מתעדכנים רק אם עדיין לא נערכו ידנית.
+- שיפור אימות תאריכי סיום, שיוך תנועות, גיבוי JSON ושחזור נתונים היסטוריים ללא מזהה קטגוריה.
+- נעילת PIN משתמשת בשעון מונוטוני ומטפלת גם באתחול המכשיר כאשר מונה האתחולים אינו זמין.
+- נוספו במסך הראשי הפרדה בין הוצאות שנתיות בפועל לתחזית עד סוף השנה, ומעקב אחר תקציבים שנתיים של קטגוריות.
+- שופר החיפוש לפי אמצעי תשלום ותווים מיוחדים, טיפול בסימני כיווניות, ביצועי הצגת תנועות וחישוב הוצאות חריגות, וקריאות דוחות Excel.
+
 ### שלמות נתונים והוראות מחזוריות — גרסה 2.8.13
 - שחזור גיבוי משמר את רציפות מוני המזהים, גם כאשר נשארו תנועות היסטוריות שמפנות לקטגוריה או להוראה שנמחקו.
 - הוראה שמועד החיוב שלה כבר הגיע מעובדת גם כאשר עדיין לא הוזנו תנועות אחרות באפליקציה.
@@ -137,6 +145,14 @@
 ---
 
 ## English
+
+### Recurring schedule, PIN and annual budget reliability — version 2.8.14
+- Fixed recurring anchor-date drift for budget cycles starting on days 29, 30 or 31.
+- Editing an older recurring occurrence no longer moves the instruction's schedule; future generated rows are updated only when their values still match the previous rule.
+- Improved recurring end-date validation, transaction association, JSON backup consistency and restore support for historical transactions without a category ID.
+- PIN lockout timing now uses a monotonic clock and handles device reboots even when Android's boot counter is unavailable.
+- Added separate actual and forecast annual expenses on the home screen, plus annual category-budget tracking and alerts.
+- Improved payment-method and special-character search, bidirectional-text handling, transaction-list performance, unusual-expense analysis and Excel report readability.
 
 ### Recurring payment, backup and stability fixes — version 2.8.11
 - Each recurring instruction now stores its selected payment method. Newly generated transactions use that same method, and the method can be changed when editing the instruction.
