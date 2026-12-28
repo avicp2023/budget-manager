@@ -20,6 +20,12 @@
 - גיבוי ושחזור JSON, ייצוא CSV ודוחות Excel חודשיים ושנתיים עם סיכומים ותרשימים.
 - ממשק בהיר בגווני כחול, כרטיסי סיכום והתאמה למסכים צרים.
 
+
+### שיפור קריאות דוח Excel — גרסה 2.8.26
+- גיליונות פירוט התנועות מסודרים מהתנועה הישנה ביותר למעלה ועד החדשה ביותר למטה.
+- נוסף מקרא צבעים ליד טבלת ההוצאות לפי קטגוריה: הצבע בכל שורה תואם לצבע הפרוסה בתרשים העוגה.
+- צבעי התרשים מוגדרים במפורש כדי לשמור על התאמה גם ב־LibreOffice וגם ב־Excel.
+
 ### אמינות הוראות מחזוריות וקישור תנועות ידניות — גרסה 2.8.21
 - שדרוג ושחזור אינם משהים הוראות שנתיות או דו־חודשיות בגלל תנועה ידנית ישנה מתקופה שכבר הושלמה. השהיה לצורך בדיקה מתבצעת רק כאשר מועד חיוב הגיע, טרם נרשם עבורו חיוב מחזורי, ונמצאה תנועה ידנית תואמת.
 - הפעלה מחדש של הוראה מושהית מציגה את המועדים שהוחמצו ומאפשרת לבחור בין רישום החיובים החסרים לבין דילוג מפורש על כל המועדים. תנועות ידניות תואמות אינן נרשמות שוב.
@@ -192,6 +198,11 @@
 ---
 
 ## English
+
+### Excel report readability — version 2.8.26
+- Transaction detail sheets are now ordered chronologically, from the oldest transaction at the top to the newest at the bottom.
+- Added a color-key column beside the expense-category table. Each swatch uses the exact color of its matching pie-chart slice.
+- Pie-slice colors are explicitly defined to preserve the key across LibreOffice and Excel.
 
 ### Recurring schedules, backup and security reliability — version 2.8.15
 - File selection for backup, restore, CSV, Excel or category-icon import is retained during PIN unlock, and the operation resumes afterward.
