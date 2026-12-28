@@ -58,6 +58,19 @@ public class DateFormatsTest {
         assertEquals("2026-12-09",DateFormats.toIso("9/12",2026));
         assertEquals("2026-12-09",DateFormats.toIso("09.12",2026));
     }
+    @Test public void currentYearParserDoesNotRollYearlessDatesIntoNextYear() {
+        assertEquals("2026-05-15",DateFormats.toIso("15/05",2026));
+        assertEquals("2026-12-31",DateFormats.toIso("31/12",2026));
+    }
+    @Test public void detectsWhetherDateIncludesAnExplicitYear() {
+        org.junit.Assert.assertFalse(DateFormats.hasExplicitYear("15/05"));
+        org.junit.Assert.assertTrue(DateFormats.hasExplicitYear("15/05/26"));
+        org.junit.Assert.assertTrue(DateFormats.hasExplicitYear("2026-05-15"));
+    }
+    @Test public void yearlessEndDateMovesForwardFromTheNextDueDate() {
+        assertEquals("2027-06-30",DateFormats.toIsoForward("30/06",
+                LocalDate.of(2027,1,7)));
+    }
     @Test public void acceptsDateWithoutYearUsingSystemCurrentYear() {
         String expected=java.time.LocalDate.of(java.time.LocalDate.now().getYear(),12,9).toString();
         assertEquals(expected,DateFormats.toIso("09/12"));
