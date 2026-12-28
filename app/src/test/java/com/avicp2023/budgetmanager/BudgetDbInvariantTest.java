@@ -259,13 +259,24 @@ public class BudgetDbInvariantTest {
         db.importJson(backup);
 
         try(Cursor c=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM transactions WHERE category_id=? AND category_icon=?",
-                new String[]{String.valueOf(categoryId),image})) {
+                "SELECT COUNT(*),COUNT(DISTINCT category_icon),MIN(category_icon) "+
+                        "FROM transactions WHERE category_id=?",
+                new String[]{String.valueOf(categoryId)})) {
             assertTrue(c.moveToFirst());
             assertEquals("all historical transaction icons must be restored",80,c.getInt(0));
+            assertEquals("all historical rows should point to one shared image",1,c.getInt(1));
+            assertTrue(c.getString(2).startsWith("IMGREF:"));
         }
         assertEquals("the category image itself must also be restored",image,
                 findCategory(categoryId).icon);
+        List<BudgetDb.TransactionRecord> restoredRows=db.transactions(null,"ALL");
+        assertEquals(80,restoredRows.size());
+        for(BudgetDb.TransactionRecord row:restoredRows)
+            assertEquals(image,row.categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
     }
 
     @Test public void versionedCurrentBackupDoesNotRunLegacyYearlyScheduleRepair() throws Exception {
@@ -1358,7 +1369,7 @@ public class BudgetDbInvariantTest {
         SQLiteDatabase legacy=context.openOrCreateDatabase("budget_manager.db",0,null);
         try {
             // Keep the current complete schema, but mark it as an installed v2.8.18
-            // database so opening BudgetDb must execute the real v11 -> v12 upgrade.
+            // database so opening BudgetDb must execute the v11 -> v13 upgrades.
             legacy.setVersion(11);
         } finally {
             legacy.close();
@@ -1367,8 +1378,8 @@ public class BudgetDbInvariantTest {
         db=new BudgetDb(context);
         SQLiteDatabase upgraded=db.getWritableDatabase();
 
-        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v12",
-                12,upgraded.getVersion());
+        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v13",
+                13,upgraded.getVersion());
         assertEquals("the migration must clamp the stored future data baseline",
                 today.toString(),db.getSetting("data_start_date",""));
     }
@@ -1686,8 +1697,9 @@ public class BudgetDbInvariantTest {
                 new String[]{dataStart.toString(),String.valueOf(ruleId)})) {
             assertTrue(c.moveToFirst());
             assertEquals(0,c.getInt(1));
-            assertEquals(RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,
-                    "MONTHLY",firstDue),c.getInt(0));
+            assertEquals("only due dates on or after the data-start boundary should be generated",
+                    RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,
+                            "MONTHLY",firstDue),c.getInt(0));
         }
         assertTrue("the data-start boundary must be explained to the user",
                 db.shouldPromptRecurringDataStartReview());
