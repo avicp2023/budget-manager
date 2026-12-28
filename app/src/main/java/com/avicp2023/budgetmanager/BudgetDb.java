@@ -340,13 +340,8 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     private void migrateLegacyAutomaticPauseReasons(SQLiteDatabase database) {
-        String details="";
-        try(Cursor c=database.rawQuery("SELECT value FROM settings WHERE key='runtime_recurring_repair_review_details'",null)) {
-            if(c.moveToFirst())details=c.getString(0);
-        }
-        if(details==null||details.trim().isEmpty())return;
         // Some migration tests and older installation states may expose only a
-        // partial schema. Do not assume that ancillary tables/columns exist.
+        // partial schema. Check for the ancillary table/columns before querying them.
         if(!hasColumn(database,"recurring","active")||
                 !hasColumn(database,"recurring","category_name")||
                 !hasColumn(database,"recurring","amount")||
@@ -355,6 +350,11 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'",null)) {
             if(!settingsTable.moveToFirst())return;
         }
+        String details="";
+        try(Cursor c=database.rawQuery("SELECT value FROM settings WHERE key='runtime_recurring_repair_review_details'",null)) {
+            if(c.moveToFirst())details=c.getString(0);
+        }
+        if(details==null||details.trim().isEmpty())return;
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery("SELECT _id,category_name,amount,next_due FROM recurring WHERE active=0 AND pause_reason='USER'",null)) {
             while(c.moveToNext()) {
@@ -374,8 +374,6 @@ public class BudgetDb extends SQLiteOpenHelper {
                 if((candidateName==null?"הוראה מחזורית":candidateName).equals(name==null?"הוראה מחזורית":name)
                         &&candidateAmount.equals(amount)&&due.equals(candidate.getAsString("next_due")))same++;
             }
-            // Old review records did not store rule IDs. Never guess if multiple
-            // paused rules have the same amount/category/date.
             if(same!=1)continue;
             long id=row.getAsLong("_id");
             ContentValues update=new ContentValues();update.put("pause_reason","REVIEW");
