@@ -3065,6 +3065,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         public String type,categoryName,categoryIcon,note,payment,frequency,nextDue,endDate,anchorDate,startDate,endMode;
         public int durationMonths;
         public boolean active;
+        public String pauseReason="NONE";
         public RecurringRule(long id,String type,long amount,long categoryId,String name,String icon,String note,
                              String payment,String frequency,String nextDue,String endDate,String anchorDate,
                              String endMode,int durationMonths,boolean active) {
