@@ -1323,6 +1323,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
+            if(hasPendingRecurringReviews(id))
+                throw new IllegalStateException("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
             requireValidAmount(amount);
             RecurringRule existing=recurringRule(id);
@@ -1775,6 +1777,12 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
     public int pendingRecurringReviewCount() {
         try(Cursor c=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM recurring_pending_reviews",null)){return c.moveToFirst()?c.getInt(0):0;}
+    }
+
+    public boolean hasPendingRecurringReviews(long recurringId) {
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
+                new String[]{String.valueOf(recurringId)})) { return c.moveToFirst(); }
     }
     public List<ManualOccurrenceMatch> previewManualTransactionsForDue(long recurringId,String dueText) {
         RecurringRule rule=recurringRule(recurringId);if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
