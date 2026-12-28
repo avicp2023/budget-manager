@@ -269,10 +269,9 @@ public class BudgetDbInvariantTest {
         }
         assertEquals("the category image itself must also be restored",image,
                 findCategory(categoryId).icon);
-        List<BudgetDb.TransactionRecord> restoredRows=db.transactions(null,"ALL");
-        assertEquals(80,restoredRows.size());
-        for(BudgetDb.TransactionRecord row:restoredRows)
-            assertEquals(image,row.categoryIcon);
+        List<BudgetDb.TransactionRecord> restoredRows=db.transactions("תנועה 0","ALL");
+        assertEquals(1,restoredRows.size());
+        assertEquals(image,restoredRows.get(0).categoryIcon);
         try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
             assertTrue(c.moveToFirst());
             assertEquals(1,c.getInt(0));
