@@ -1349,7 +1349,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             start=due.withDayOfMonth(1);finish=start.plusMonths(1);
         }
         boolean intervalEndsAtDue="WEEKLY".equals(frequency)||"DAILY".equals(frequency);
-        String sql="SELECT _id,date,amount,COALESCE(note,'') FROM transactions " +
+        String sql="SELECT _id,date,amount,COALESCE(note,''),COALESCE(payment,'') FROM transactions " +
                 "WHERE recurring_id=0 AND type=? AND amount=? AND date"+
                 (intervalEndsAtDue?">":">=")+"? AND date<? AND ";
         List<String> args=new ArrayList<>();
@@ -1368,6 +1368,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 ContentValues row=new ContentValues();
                 row.put("_id",c.getLong(0));row.put("date",c.getString(1));
                 row.put("amount",c.getLong(2));row.put("note",c.getString(3));
+                row.put("payment",c.getString(4));
                 matches.add(row);
             }
         }
@@ -1454,7 +1455,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 out.add(new ManualOccurrenceMatch(transactionId,row.getAsString("date"),
                         row.getAsLong("amount"),row.getAsString("note"),due.toString(),
                         !occupied.isEmpty(),replaceId,existingDate,existingNote,occupied.size(),
-                        existingAmount,existingPayment));
+                        existingAmount,existingPayment,row.getAsString("payment")));
             }
         }
         return out;
@@ -2686,15 +2687,15 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
     public static class ManualOccurrenceMatch {
         public final long transactionId,amount,existingTransactionId,existingAmount;
-        public final String date,note,matchedDue,existingDate,existingNote,existingPayment;
+        public final String date,note,matchedDue,existingDate,existingNote,existingPayment,manualPayment;
         public final boolean occupied;
         public final int existingTransactionCount;
         public ManualOccurrenceMatch(long transactionId,String date,long amount,String note,String matchedDue) {
-            this(transactionId,date,amount,note,matchedDue,false,0,"","",0,0,"");
+            this(transactionId,date,amount,note,matchedDue,false,0,"","",0,0,"","");
         }
         public ManualOccurrenceMatch(long transactionId,String date,long amount,String note,String matchedDue,
                 boolean occupied,long existingTransactionId,String existingDate,String existingNote,
-                int existingTransactionCount,long existingAmount,String existingPayment) {
+                int existingTransactionCount,long existingAmount,String existingPayment,String manualPayment) {
             this.transactionId=transactionId;this.date=date;this.amount=amount;
             this.note=note==null?"":note;this.matchedDue=matchedDue;
             this.occupied=occupied;this.existingTransactionId=existingTransactionId;
@@ -2703,6 +2704,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             this.existingTransactionCount=existingTransactionCount;
             this.existingAmount=existingAmount;
             this.existingPayment=existingPayment==null?"":existingPayment;
+            this.manualPayment=manualPayment==null?"":manualPayment;
         }
     }
     public static class RecurringActivationPreview {
