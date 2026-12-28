@@ -1381,8 +1381,12 @@ public class BudgetDb extends SQLiteOpenHelper {
      */
     private List<ContentValues> findRecurringTransactionsForDue(SQLiteDatabase database,
             long recurringId,LocalDate due,String frequency) {
-        LocalDate start=RecurringDates.recurringPeriodStart(due,frequency);
-        LocalDate finish=RecurringDates.recurringPeriodEnd(due,frequency);
+        boolean monthBased="MONTHLY".equals(frequency)||"BIMONTHLY".equals(frequency)||
+                "YEARLY".equals(frequency);
+        LocalDate start=monthBased?due.withDayOfMonth(1):
+                RecurringDates.recurringPeriodStart(due,frequency);
+        LocalDate finish=monthBased?start.plusMonths(1):
+                RecurringDates.recurringPeriodEnd(due,frequency);
         String expr="COALESCE(NULLIF(recurring_due,''),date)";
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery(
