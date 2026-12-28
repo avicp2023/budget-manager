@@ -1368,7 +1368,7 @@ public class MainActivity extends Activity {
         amount.setTextDirection(View.TEXT_DIRECTION_LTR);
         amount.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
         EditText note=edit("תיאור / הערות (לא חובה)",InputType.TYPE_CLASS_TEXT);
-        EditText date=edit("תאריך DD/MM/YY או DD/MM (התאריך הקרוב ביותר)",InputType.TYPE_CLASS_TEXT);
+        EditText date=edit("תאריך DD/MM/YY או DD/MM (ללא שנה = השנה הנוכחית)",InputType.TYPE_CLASS_TEXT);
         date.setText(DateFormats.display(LocalDate.now().toString()));date.setTextDirection(View.TEXT_DIRECTION_LTR);
         Spinner cat=spinner(cats.toArray(new BudgetDb.Category[0]));
         if(existing==null){
@@ -1448,7 +1448,15 @@ public class MainActivity extends Activity {
         TextView manualLinkPreview=linkMatchingPreview;
         LinearLayout recurringOptionsView=recurrenceOptionsPanel;
         boolean[] linkConfirmationAccepted={false};
+        boolean[] futureDateConfirmed={false};
         java.util.Set<Long> selectedManualTransactionIds=new java.util.LinkedHashSet<>();
+        date.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                futureDateConfirmed[0]=false;
+            }
+            public void afterTextChanged(android.text.Editable s){}
+        });
         if(manualLinkPreview!=null) {
             Runnable refreshLinkPreview=()->{
                 linkConfirmationAccepted[0]=false;
@@ -1498,9 +1506,24 @@ public class MainActivity extends Activity {
         showFormDialog(existing==null?("הוספת "+("INCOME".equals(type)?"הכנסה":"הוצאה")):"עריכת תנועה",
                 form,existing==null?"שמירה":"עדכון",()->{
             long value=parseMoney(amount.getText().toString());
-            String dt=DateFormats.toIso(date.getText().toString().trim());
+            String rawDate=date.getText().toString().trim();
+            String dt=DateFormats.toIso(rawDate,LocalDate.now().getYear());
             if(value<=0){amount.setError("הזן סכום תקין");return false;}
             if(dt==null){date.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
+            if(!DateFormats.hasExplicitYear(rawDate)&&LocalDate.parse(dt).isAfter(LocalDate.now())&&
+                    !futureDateConfirmed[0]) {
+                String interpreted=DateFormats.display(dt);
+                showTrackedAlert(new AlertDialog.Builder(this)
+                        .setTitle("אישור תאריך עתידי")
+                        .setMessage("לא הוזנה שנה. התאריך פורש לשנה הנוכחית: "+interpreted+
+                                ". הוא נמצא בעתיד. האם לשמור אותו כך?")
+                        .setNegativeButton("חזרה לתיקון",null)
+                        .setPositiveButton("כן, זה התאריך הנכון",(dialog,which)->{
+                            futureDateConfirmed[0]=true;
+                            toast("התאריך העתידי אושר. לחץ שוב על שמירה להשלמת הפעולה.");
+                        }).create());
+                return false;
+            }
             if(rejectDateBeforeDataStart(dt,existing==null?null:existing.date,date))return false;
             BudgetDb.Category selected=(BudgetDb.Category)cat.getSelectedItem();
             if(selected==null){toast("בחר קטגוריה");return false;}
@@ -1607,7 +1630,7 @@ public class MainActivity extends Activity {
         BudgetDb.Category selected=(BudgetDb.Category)category.getSelectedItem();
         if(selected==null||frequency==null||frequency.getSelectedItemPosition()<0){preview.setText("בחר קטגוריה ותדירות כדי לחשב את השיוך.");return;}
         Long cents=MoneyParser.parseCents(amount.getText().toString());
-        String isoDate=DateFormats.toIso(date.getText().toString().trim());
+        String isoDate=DateFormats.toIso(date.getText().toString().trim(),LocalDate.now().getYear());
         if(cents==null||cents<=0||isoDate==null){preview.setText("הזן סכום ותאריך תקינים כדי לחשב את השיוך.");return;}
         try{
             String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
@@ -1763,8 +1786,9 @@ public class MainActivity extends Activity {
         int mode=controls.mode.getSelectedItemPosition();
         if(mode==0)return "";
         if(mode==1){
-            String value=DateFormats.toIso(controls.endDate.getText().toString().trim());
-            if(value==null){controls.endDate.setError("הזן תאריך סיום בפורמט DD/MM/YY");return null;}
+            String value=DateFormats.toIsoForward(
+                    controls.endDate.getText().toString().trim(),firstDue);
+            if(value==null){controls.endDate.setError("הזן תאריך סיום תקין בפורמט DD/MM/YY");return null;}
             if(!allowAlreadyEndedRule&&LocalDate.parse(value).isBefore(firstDue)){
                 controls.endDate.setError("תאריך הסיום חייב להיות ביום החיוב הראשון או אחריו");return null;
             }
@@ -2866,8 +2890,18 @@ public class MainActivity extends Activity {
                             String oldDescription=selected.existingNote==null||
                                     selected.existingNote.trim().isEmpty()
                                     ?"ללא תיאור":selected.existingNote.trim();
-                            message+="\n\nכבר קיימת תנועה של ההוראה מ־"+
-                                    DateFormats.display(selected.existingDate)+" ("+oldDescription+")."+
+                            String oldPayment=selected.existingPayment==null||
+                                    selected.existingPayment.trim().isEmpty()
+                                    ?"לא צוין":selected.existingPayment.trim();
+                            String manualPayment=selected.manualPayment==null||
+                                    selected.manualPayment.trim().isEmpty()
+                                    ?"לא צוין":selected.manualPayment.trim();
+                            message+="\n\nהתנועה המחזורית הקיימת שתוסר:\n"+
+                                    DateFormats.display(selected.existingDate)+" · "+
+                                    money(selected.existingAmount)+" · "+oldPayment+" · "+oldDescription+
+                                    "\n\nהתנועה הידנית שתישמר:\n"+
+                                    DateFormats.display(selected.date)+" · "+money(selected.amount)+
+                                    " · "+manualPayment+" · "+description+
                                     "\n\nאישור ההחלפה יסיר את התנועה הקיימת וישמור את התנועה הידנית במקומה. "+
                                     "יש לאשר זאת רק כאשר שתי התנועות מתעדות את אותו חיוב.";
                         }
@@ -3216,6 +3250,7 @@ public class MainActivity extends Activity {
         form.addView(fieldLabel("תדירות"));form.addView(freq);
         form.addView(fieldLabel(existing==null?"תאריך חיוב ראשון":"תאריך החיוב הבא"));form.addView(next);
         RecurrenceEndControls endControls=addRecurringEndControls(form,next,existing,freq);
+        boolean[] endBeforeNextConfirmed={false};
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
@@ -3233,6 +3268,13 @@ public class MainActivity extends Activity {
                 endControls.mode.setSelection(0);
             }
         }
+        if(endControls!=null)endControls.endDate.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                endBeforeNextConfirmed[0]=false;
+            }
+            public void afterTextChanged(android.text.Editable s){}
+        });
         refreshDurationPreview(endControls,next,existing,freq);
         showFormDialog(existing==null?"הוספת הוראה מחזורית":"עריכת הוראה מחזורית",
                 form,existing==null?"שמירה":"שמירת שינויים",()->{
@@ -3243,6 +3285,21 @@ public class MainActivity extends Activity {
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
             String endDate=resolveRecurringEndDate(endControls,n,LocalDate.parse(n),existing!=null);
             if(endDate==null)return false;
+            if(endDate!=null&&!endDate.trim().isEmpty()&&
+                    LocalDate.parse(endDate).isBefore(LocalDate.parse(n))&&
+                    !endBeforeNextConfirmed[0]) {
+                showTrackedAlert(new AlertDialog.Builder(this)
+                        .setTitle("אישור סיום ההוראה")
+                        .setMessage("תאריך הסיום "+DateFormats.display(endDate)+
+                                " קודם למועד החיוב הבא "+DateFormats.display(n)+
+                                ". ההוראה תסתיים ולא ייווצרו ממנה חיובים נוספים. האם זה מכוון?")
+                        .setNegativeButton("חזרה לעריכה",null)
+                        .setPositiveButton("כן, לסיים את ההוראה",(dialog,which)->{
+                            endBeforeNextConfirmed[0]=true;
+                            toast("תאריך הסיום אושר. לחץ שוב על שמירת שינויים.");
+                        }).create());
+                return false;
+            }
             BudgetDb.Category selected=(BudgetDb.Category)cat.getSelectedItem();
             if(selected==null){toast("בחר קטגוריה");return false;}
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
@@ -3407,6 +3464,11 @@ public class MainActivity extends Activity {
             Exception failure=null;
             try {
                 result=task.run();
+            } catch(OutOfMemoryError memoryFailure) {
+                System.gc();
+                failure=new IllegalStateException(
+                        "אין די זיכרון להשלמת פעולת הקובץ. הגיבוי לא שוחזר; נסה שוב לאחר סגירת יישומים אחרים.",
+                        memoryFailure);
             } catch(Exception error) {
                 failure=error;
             }
@@ -3569,7 +3631,7 @@ public class MainActivity extends Activity {
                 try(InputStream in=openFileInput(candidate)) {
                     String json=BackupJsonReader.readUtf8(in);
                     String summary=db.previewBackup(json);
-                    return new RestorePreviewData(json,summary+"\\nעותק בטיחות: "+candidate);
+                    return new RestorePreviewData(json,summary+"\nעותק בטיחות: "+candidate);
                 } catch(Exception invalidCopy) {
                     lastFailure=invalidCopy;
                 }
