@@ -346,17 +346,30 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(details==null||details.trim().isEmpty())return;
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery("SELECT _id,category_name,amount,next_due FROM recurring WHERE active=0 AND pause_reason='USER'",null)) {
-            while(c.moveToNext()) { ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
-                row.put("category_name",c.getString(1));row.put("amount",c.getLong(2));row.put("next_due",c.getString(3));rows.add(row); }
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
+                row.put("category_name",c.getString(1));row.put("amount",c.getLong(2));row.put("next_due",c.getString(3));rows.add(row);
+            }
         }
         for(ContentValues row:rows) {
             String name=row.getAsString("category_name"),due=row.getAsString("next_due");
             String amount=String.format(java.util.Locale.US,"%.2f",row.getAsLong("amount")/100.0);
             String prefix=(name==null?"הוראה מחזורית":name)+" — "+amount+" ₪ — ";
-            if(details.contains(prefix+"מועד "+due)||details.contains(prefix+"מועד לבדיקה: "+due)) {
-                ContentValues update=new ContentValues();update.put("pause_reason","REVIEW");
-                database.update("recurring",update,"_id=?",new String[]{String.valueOf(row.getAsLong("_id"))});
+            if(!(details.contains(prefix+"מועד "+due)||details.contains(prefix+"מועד לבדיקה: "+due)))continue;
+            int same=0;
+            for(ContentValues candidate:rows) {
+                String candidateName=candidate.getAsString("category_name");
+                String candidateAmount=String.format(java.util.Locale.US,"%.2f",candidate.getAsLong("amount")/100.0);
+                if((candidateName==null?"הוראה מחזורית":candidateName).equals(name==null?"הוראה מחזורית":name)
+                        &&candidateAmount.equals(amount)&&due.equals(candidate.getAsString("next_due")))same++;
             }
+            // Old review records did not store rule IDs. Never guess if multiple
+            // paused rules have the same amount/category/date.
+            if(same!=1)continue;
+            long id=row.getAsLong("_id");
+            ContentValues update=new ContentValues();update.put("pause_reason","REVIEW");
+            database.update("recurring",update,"_id=?",new String[]{String.valueOf(id)});
+            addPendingRecurringReview(database,id,LocalDate.parse(due),1);
         }
     }
 
@@ -536,7 +549,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("end_date", resolvedEndDate(firstDate, endDate, normalizedEndMode, durationMonths));
             rule.put("end_mode", normalizedEndMode);
             rule.put("duration_months", normalizedEndMode.equals("DURATION") ? durationMonths : 0);
-            rule.put("active", 1);
+            rule.put("active", 1);rule.put("pause_reason","NONE");
             long ruleId = database.insertOrThrow("recurring", null, rule);
             long transactionId;
             if(existingManualTransactionId>0) {
@@ -643,7 +656,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("end_date", resolvedEndDate(anchorDate, endDate, normalizedEndMode, durationMonths));
             rule.put("end_mode", normalizedEndMode);
             rule.put("duration_months", normalizedEndMode.equals("DURATION") ? durationMonths : 0);
-            rule.put("active", 1);
+            rule.put("active", 1);rule.put("pause_reason","NONE");
             long ruleId = database.insertOrThrow("recurring", null, rule);
             ContentValues transaction = new ContentValues();
             transaction.put("type", type);
@@ -1362,7 +1375,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 LocalDate previousEnd=existing.endDate==null||existing.endDate.trim().isEmpty()?null:LocalDate.parse(existing.endDate);
                 LocalDate newEnd=resolved==null||resolved.trim().isEmpty()?null:LocalDate.parse(resolved);
                 if(RecurringDates.shouldReactivateAfterEndExtension(false,LocalDate.parse(existing.nextDue),previousEnd,newEnd,effectiveNext))
-                    v.put("active",1);
+                    v.put("active",1);v.put("pause_reason","NONE");
             }
             database.update("recurring",v,"_id=?",new String[]{String.valueOf(id)});
             updateFollowingTransactions(database,id,LocalDate.now().toString(),-1,existing,
@@ -1533,7 +1546,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
             String categoryName,LocalDate due,String frequency,LocalDate scheduleAnchor) {
-        LocalDate start="DAILY".equals(frequency)?due.minusDays(1):previousRecurringDue(due,frequency,scheduleAnchor).plusDays(1);
+        LocalDate start=previousRecurringDue(due,frequency,scheduleAnchor).plusDays(1);
         LocalDate finish=due.plusDays(1);long tolerance=manualOccurrenceAmountTolerance(amount);
         long minAmount=Math.max(1,amount-tolerance),maxAmount=amount+tolerance;
         String sql="SELECT _id,date,amount,COALESCE(note,''),COALESCE(payment,'') FROM transactions " +
@@ -2159,7 +2172,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                             generated<MAX_RECURRING_CATCH_UP_PER_RULE) {
                         if(!hasRecurringChargeInPeriod(db,id,due,frequency,-1)) {
                             List<ContentValues> manualMatches=findManualTransactionsForDue(
-                                    db,type,amount,categoryId,categoryName,due,frequency);
+                                    db,type,amount,categoryId,categoryName,due,frequency,anchor);
                             if(hasPendingRecurringReview(db,id,due)) {
                                 changedThisRule=true;
                             } else if(!manualMatches.isEmpty()) {
