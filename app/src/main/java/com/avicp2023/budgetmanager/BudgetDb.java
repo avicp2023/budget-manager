@@ -382,6 +382,18 @@ public class BudgetDb extends SQLiteOpenHelper {
     public long addTransactionWithRecurring(String type, long amount, Category category, String note,
                                             String date, String payment, String frequency, String endDate,
                                             String endMode, int durationMonths) {
+        return addTransactionWithRecurring(type,amount,category,note,date,payment,frequency,
+                endDate,endMode,durationMonths,0);
+    }
+
+    /**
+     * Creates a recurring rule and either creates its first occurrence or links an
+     * already-entered manual transaction as that first occurrence. Linking is atomic
+     * and never creates a second row for the same payment.
+     */
+    public long addTransactionWithRecurring(String type, long amount, Category category, String note,
+                                            String date, String payment, String frequency, String endDate,
+                                            String endMode, int durationMonths,long existingManualTransactionId) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
@@ -409,9 +421,34 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("duration_months", normalizedEndMode.equals("DURATION") ? durationMonths : 0);
             rule.put("active", 1);
             long ruleId = database.insertOrThrow("recurring", null, rule);
-            long transactionId = addTransaction(type, amount, category.id, category.name, category.icon,
-                    note, date, payment, ruleId, date);
-            if (transactionId <= 0) throw new IllegalStateException("לא ניתן לשמור את התנועה");
+            long transactionId;
+            if(existingManualTransactionId>0) {
+                boolean matchingManualFound=false;
+                for(ContentValues match:findManualTransactionsForDue(database,type,amount,
+                        category.id,category.name,firstDate,frequency)) {
+                    if(match.getAsLong("_id")==existingManualTransactionId) {
+                        matchingManualFound=true;
+                        break;
+                    }
+                }
+                if(!matchingManualFound)
+                    throw new IllegalStateException(
+                            "התנועה הידנית שנבחרה כבר אינה מתאימה למועד הראשון. לא בוצעו שינויים.");
+                ContentValues linked=new ContentValues();
+                linked.put("recurring_id",ruleId);
+                linked.put("recurring_due",firstDate.toString());
+                int changed=database.update("transactions",linked,
+                        "_id=? AND recurring_id=0",
+                        new String[]{String.valueOf(existingManualTransactionId)});
+                if(changed!=1)
+                    throw new IllegalStateException(
+                            "התנועה הידנית כבר שויכה או השתנתה. לא נוצרה תנועה נוספת.");
+                transactionId=existingManualTransactionId;
+            } else {
+                transactionId = addTransaction(type, amount, category.id, category.name, category.icon,
+                        note, date, payment, ruleId, date);
+                if (transactionId <= 0) throw new IllegalStateException("לא ניתן לשמור את התנועה");
+            }
             database.setTransactionSuccessful();
             return transactionId;
         } finally {
@@ -538,6 +575,25 @@ public class BudgetDb extends SQLiteOpenHelper {
                 type,amount,categoryId,anchor,next,frequency,note,endDate)) {
             out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),
                     row.getAsLong("amount"),row.getAsString("note"),row.getAsString("matched_due")));
+        }
+        return out;
+    }
+
+    /**
+     * Finds manual transactions that could serve as the first occurrence of a new rule.
+     * Unlike conversion of an existing transaction, the current form has not inserted
+     * a seed row yet, so the first due period itself is included in the search.
+     */
+    public List<ManualOccurrenceMatch> previewManualTransactionsForNewRecurring(
+            String type,long amount,Category category,String firstDate,String frequency) {
+        if(category==null||amount<=0)
+            throw new IllegalArgumentException("נתוני ההוראה אינם תקינים");
+        LocalDate due=LocalDate.parse(firstDate);
+        List<ManualOccurrenceMatch> out=new ArrayList<>();
+        for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),type,amount,
+                category.id,category.name,due,frequency)) {
+            out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),
+                    row.getAsLong("amount"),row.getAsString("note"),due.toString()));
         }
         return out;
     }
