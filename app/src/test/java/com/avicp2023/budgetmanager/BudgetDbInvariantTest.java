@@ -56,7 +56,7 @@ public class BudgetDbInvariantTest {
         assertEquals(firstDue.toString(),matches.get(0).matchedDue);
 
         long returnedTransactionId=db.addTransactionWithRecurring("EXPENSE",123,category,
-                "תשלום חודשי","", "כרטיס אשראי","MONTHLY","","NONE",0,manualId);
+                "תשלום חודשי",firstDue.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,manualId);
         assertEquals("linking should reuse the existing transaction ID",manualId,returnedTransactionId);
 
         long ruleId;
