@@ -360,7 +360,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void recurringProcessingPausesInsteadOfDuplicatingMatchingManualTransaction() {
+    @Test public void recurringProcessingQueuesManualMatchWithoutPausingInstruction() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
         long manualId=db.addTransaction("EXPENSE",137,category,
@@ -370,10 +370,10 @@ public class BudgetDbInvariantTest {
 
         db.processRecurring();
 
-        assertFalse("the rule must pause for review instead of adding a second charge",
-                db.recurringRule(ruleId).active);
-        assertEquals("the unresolved due date must not advance",due.toString(),
-                db.recurringRule(ruleId).nextDue);
+        assertTrue("a matching manual row must not pause the entire instruction",db.recurringRule(ruleId).active);
+        assertEquals("the next period can proceed while this due waits for review",
+                due.plusMonths(1).toString(),db.recurringRule(ruleId).nextDue);
+        assertEquals(1,db.pendingRecurringReviewCount());
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(ruleId)})) {
@@ -383,13 +383,10 @@ public class BudgetDbInvariantTest {
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE _id=?",
                 new String[]{String.valueOf(manualId)})) {
-            assertTrue(c.moveToFirst());
-            assertEquals(1,c.getInt(0));
+            assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0));
         }
-        assertTrue("the user should receive a review notice",db.shouldPromptRecurringRepairReview());
-        List<BudgetDb.ManualOccurrenceMatch> candidates=
-                db.previewManualTransactionsForRecurring(ruleId);
-        assertEquals("the matching manual row remains available for linking",1,candidates.size());
+        List<BudgetDb.ManualOccurrenceMatch> candidates=db.previewManualTransactionsForRecurring(ruleId);
+        assertEquals("the pending manual row remains available for linking",1,candidates.size());
         assertEquals(manualId,candidates.get(0).transactionId);
     }
 
@@ -1582,7 +1579,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void versionTwelveMigrationPausesOverdueAnnualRuleWithMatchingManualPayment() {
+    @Test public void versionTwelveMigrationQueuesOverdueAnnualMatchWithoutPausingFutureRule() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(1);
         long id=db.addRecurring("EXPENSE",17500,category,"תשלום שנתי",
@@ -1592,9 +1589,13 @@ public class BudgetDbInvariantTest {
 
         db.onUpgrade(db.getWritableDatabase(),11,12);
 
-        assertFalse(db.recurringRule(id).active);
+        assertTrue("a possible manual match is not a reason to pause the full rule",
+                db.recurringRule(id).active);
+        assertEquals(1,db.pendingRecurringReviewCount());
         assertTrue(db.shouldPromptRecurringRepairReview());
         db.processRecurring();
+        assertEquals("the recurring calendar continues after the pending decision",
+                due.plusYears(1).toString(),db.recurringRule(id).nextDue);
         try(Cursor linked=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(id)})) {
@@ -1605,8 +1606,7 @@ public class BudgetDbInvariantTest {
         try(Cursor manual=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=0 AND date=? AND amount=?",
                 new String[]{due.toString(),"17500"})) {
-            assertTrue(manual.moveToFirst());
-            assertEquals(1,manual.getInt(0));
+            assertTrue(manual.moveToFirst());assertEquals(1,manual.getInt(0));
         }
     }
 
