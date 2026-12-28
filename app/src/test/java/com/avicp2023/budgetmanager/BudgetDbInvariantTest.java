@@ -75,6 +75,63 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void replacesRecordedWeeklyOccurrenceWithMatchingManualTransaction() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(6);
+        long ruleId=db.addRecurring("EXPENSE",137,category,"בדיקת החלפה",
+                "כרטיס אשראי","WEEKLY",due.toString(),"","NONE",0);
+        LocalDate manualDate=due.minusDays(3);
+        long manualId=db.addTransaction("EXPENSE",137,category,
+                "התנועה הידנית לבדיקה",manualDate.toString(),"כרטיס אשראי");
+
+        // The regular processor creates its recurring row and advances next_due.
+        db.processRecurring();
+        assertEquals(due.plusWeeks(1).toString(),db.recurringRule(ruleId).nextDue);
+
+        List<BudgetDb.ManualOccurrenceMatch> matches=
+                db.previewManualTransactionsForRecurring(ruleId);
+        BudgetDb.ManualOccurrenceMatch found=null;
+        for(BudgetDb.ManualOccurrenceMatch match:matches) {
+            if(match.transactionId==manualId)found=match;
+        }
+        assertTrue("the earlier manual transaction must be offered",found!=null);
+        assertEquals(due.toString(),found.matchedDue);
+        assertTrue("the previous occurrence is already occupied",found.occupied);
+        assertTrue("exactly one existing recurring row can be replaced",
+                found.existingTransactionId>0);
+
+        long generatedId=found.existingTransactionId;
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId);
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(ruleId,c.getLong(0));
+            assertEquals(due.toString(),c.getString(1));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(generatedId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the replaced generated row must be removed",0,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("only the selected manual row remains for the rule",1,c.getInt(0));
+        }
+
+        db.processRecurring();
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("processing again must not recreate the replaced occurrence",1,c.getInt(0));
+        }
+    }
+
     @Test public void restoreDoesNotReuseIdsReferencedByHistoricalRows() throws Exception {
         BudgetDb.Category base=db.categories("EXPENSE").get(0);
         long oldCategoryId=db.addCategory("קטגוריה זמנית","📦","EXPENSE",0,0,0);

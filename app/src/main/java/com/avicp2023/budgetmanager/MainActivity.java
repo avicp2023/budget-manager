@@ -2834,8 +2834,7 @@ public class MainActivity extends Activity {
             List<BudgetDb.ManualOccurrenceMatch> matches=
                     db.previewManualTransactionsForRecurring(rule.id);
             if(matches.isEmpty()) {
-                toast("לא נמצאו תנועות רגילות תואמות למועד החיוב הבא ("+
-                        displayEndDate(rule.nextDue)+").");
+                toast("לא נמצאו תנועות רגילות תואמות למועדי החיוב של ההוראה.");
                 return;
             }
             String[] labels=new String[matches.size()];
@@ -2843,8 +2842,11 @@ public class MainActivity extends Activity {
                 BudgetDb.ManualOccurrenceMatch match=matches.get(i);
                 String description=match.note==null||match.note.trim().isEmpty()
                         ?"ללא תיאור":match.note.trim();
+                String occupancy=match.occupied
+                        ?" · כבר רשומה תנועה להוראה במועד הזה"
+                        :"";
                 labels[i]=DateFormats.display(match.date)+" · "+money(match.amount)+" · "+description+
-                        " · חיוב "+DateFormats.display(match.matchedDue);
+                        " · חיוב "+DateFormats.display(match.matchedDue)+occupancy;
             }
             showTrackedAlert(new AlertDialog.Builder(this)
                     .setTitle("בחירת תנועה לקישור להוראה")
@@ -2852,17 +2854,35 @@ public class MainActivity extends Activity {
                         BudgetDb.ManualOccurrenceMatch selected=matches.get(which);
                         String description=selected.note==null||selected.note.trim().isEmpty()
                                 ?"ללא תיאור":selected.note.trim();
+                        if(selected.occupied&&selected.existingTransactionId<=0) {
+                            toast("נמצאו כמה תנועות המשויכות למועד הזה. לא ניתן לבצע החלפה אוטומטית.");
+                            return;
+                        }
+                        boolean replacing=selected.existingTransactionId>0;
+                        String message="התנועה הידנית מ־"+DateFormats.display(selected.date)+
+                                " בסך "+money(selected.amount)+" ("+description+") תשויך למועד "+
+                                DateFormats.display(selected.matchedDue)+" של ההוראה.";
+                        if(replacing) {
+                            String oldDescription=selected.existingNote==null||
+                                    selected.existingNote.trim().isEmpty()
+                                    ?"ללא תיאור":selected.existingNote.trim();
+                            message+="\n\nכבר קיימת תנועה של ההוראה מ־"+
+                                    DateFormats.display(selected.existingDate)+" ("+oldDescription+")."+
+                                    "\n\nאישור ההחלפה יסיר את התנועה הקיימת וישמור את התנועה הידנית במקומה. "+
+                                    "יש לאשר זאת רק כאשר שתי התנועות מתעדות את אותו חיוב.";
+                        }
                         showTrackedAlert(new AlertDialog.Builder(this)
-                                .setTitle("אישור קישור")
-                                .setMessage("לקשר את התנועה מ־"+DateFormats.display(selected.date)+
-                                        " בסך "+money(selected.amount)+" ("+description+") למועד "+
-                                        DateFormats.display(selected.matchedDue)+" של ההוראה?")
+                                .setTitle(replacing?"אישור החלפת תנועה וקישור":"אישור קישור")
+                                .setMessage(message)
                                 .setNegativeButton("ביטול",null)
-                                .setPositiveButton("קישור",(confirm,choice)->{
+                                .setPositiveButton(replacing?"החלפה וקישור":"קישור",(confirm,choice)->{
                                     try {
                                         db.linkManualTransactionToRecurring(rule.id,
-                                                selected.transactionId,selected.matchedDue);
-                                        toast("התנועה קושרה להוראה. לא ייווצר חיוב כפול לאותו מועד.");
+                                                selected.transactionId,selected.matchedDue,
+                                                selected.existingTransactionId);
+                                        toast(replacing
+                                                ?"התנועה הידנית נשמרה במקום התנועה המחזורית הקודמת."
+                                                :"התנועה קושרה להוראה. לא ייווצר חיוב כפול לאותו מועד.");
                                         processRecurringInBackground();
                                         render();
                                     } catch(Exception error) {

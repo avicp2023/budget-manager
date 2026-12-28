@@ -1375,33 +1375,94 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     /**
-     * Returns unlinked manual transactions that match the next scheduled occurrence
-     * of an existing instruction. Matching uses the same type, amount, category and
-     * recurrence-period boundaries as the catch-up protection code.
+     * Finds matching manual transactions for the next due date and for earlier due
+     * dates that already have a recorded recurring row. Earlier matches are returned
+     * as explicit replacement candidates, never as ordinary links.
+     */
+    private List<ContentValues> findRecurringTransactionsForDue(SQLiteDatabase database,
+            long recurringId,LocalDate due,String frequency) {
+        LocalDate start=RecurringDates.recurringPeriodStart(due,frequency);
+        LocalDate finish=RecurringDates.recurringPeriodEnd(due,frequency);
+        String expr="COALESCE(NULLIF(recurring_due,''),date)";
+        List<ContentValues> rows=new ArrayList<>();
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,date,COALESCE(note,''),"+expr+" AS slot FROM transactions " +
+                        "WHERE recurring_id=? AND "+expr+">=? AND "+expr+"<? ORDER BY date,_id",
+                new String[]{String.valueOf(recurringId),start.toString(),finish.toString()})) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("_id",c.getLong(0));row.put("date",c.getString(1));
+                row.put("note",c.getString(2));row.put("slot",c.getString(3));
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * Shows manual matches for the next occurrence and already-recorded earlier
+     * occurrences. A previous occurrence is replaceable only when exactly one
+     * existing row is linked to that exact due date.
      */
     public List<ManualOccurrenceMatch> previewManualTransactionsForRecurring(long recurringId) {
+        SQLiteDatabase database=getReadableDatabase();
         RecurringRule rule=recurringRule(recurringId);
         if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
-        LocalDate due=LocalDate.parse(rule.nextDue);
-        if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
-            return new ArrayList<>();
-        if(hasRecurringChargeInPeriod(getReadableDatabase(),recurringId,due,rule.frequency,-1))
-            return new ArrayList<>();
+        LocalDate nextDue=LocalDate.parse(rule.nextDue);
+        LocalDate end=rule.endDate==null||rule.endDate.trim().isEmpty()
+                ?null:LocalDate.parse(rule.endDate);
+
+        java.util.SortedSet<LocalDate> dueDates=new java.util.TreeSet<>();
+        String dueExpression="COALESCE(NULLIF(recurring_due,''),date)";
+        try(Cursor c=database.rawQuery(
+                "SELECT DISTINCT "+dueExpression+" FROM transactions WHERE recurring_id=? ORDER BY "+dueExpression,
+                new String[]{String.valueOf(recurringId)})) {
+            while(c.moveToNext()) {
+                try {
+                    LocalDate recordedDue=LocalDate.parse(c.getString(0));
+                    if(!recordedDue.isAfter(nextDue))dueDates.add(recordedDue);
+                } catch(Exception invalidDate) {
+                    Log.w("BudgetDb","Ignoring invalid linked recurring date for rule "+recurringId,invalidDate);
+                }
+            }
+        }
+        dueDates.add(nextDue);
+
         List<ManualOccurrenceMatch> out=new ArrayList<>();
-        for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),rule.type,
-                rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency)) {
-            out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),
-                    row.getAsLong("amount"),row.getAsString("note"),due.toString()));
+        java.util.Set<Long> seenTransactions=new java.util.HashSet<>();
+        for(LocalDate due:dueDates) {
+            if(end!=null&&due.isAfter(end))continue;
+            List<ContentValues> occupied=findRecurringTransactionsForDue(database,recurringId,due,rule.frequency);
+            long replaceId=0;
+            String existingDate="",existingNote="";
+            if(occupied.size()==1 && due.toString().equals(occupied.get(0).getAsString("slot"))) {
+                replaceId=occupied.get(0).getAsLong("_id");
+                existingDate=occupied.get(0).getAsString("date");
+                existingNote=occupied.get(0).getAsString("note");
+            }
+            for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
+                    rule.categoryId,rule.categoryName,due,rule.frequency)) {
+                long transactionId=row.getAsLong("_id");
+                if(!seenTransactions.add(transactionId))continue;
+                out.add(new ManualOccurrenceMatch(transactionId,row.getAsString("date"),
+                        row.getAsLong("amount"),row.getAsString("note"),due.toString(),
+                        !occupied.isEmpty(),replaceId,existingDate,existingNote,occupied.size()));
+            }
         }
         return out;
     }
 
     /**
-     * Links one existing manual transaction to the rule's next due occurrence.
-     * The transaction, due date and recurrence occupancy are revalidated in one
-     * database transaction so a stale screen cannot create a duplicate link.
+     * Links a manual transaction to the next occurrence, or explicitly replaces
+     * the single already-recorded occurrence for a previous due date. The old row
+     * is removed only after the caller confirms the replacement in the UI.
      */
     public void linkManualTransactionToRecurring(long recurringId,long transactionId,String dueDate) {
+        linkManualTransactionToRecurring(recurringId,transactionId,dueDate,0);
+    }
+
+    public void linkManualTransactionToRecurring(long recurringId,long transactionId,String dueDate,
+            long replaceTransactionId) {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
@@ -1410,12 +1471,26 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate due;
             try { due=LocalDate.parse(dueDate); }
             catch(Exception invalid) { throw new IllegalArgumentException("מועד החיוב אינו תקין"); }
-            if(!due.toString().equals(rule.nextDue))
+            LocalDate nextDue=LocalDate.parse(rule.nextDue);
+            if(!due.equals(nextDue) && (replaceTransactionId<=0 || due.isAfter(nextDue)))
                 throw new IllegalStateException("מועד החיוב השתנה. רענן את הרשימה ונסה שוב.");
             if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
                 throw new IllegalStateException("ההוראה הסתיימה לפני מועד החיוב שנבחר.");
-            if(hasRecurringChargeInPeriod(database,recurringId,due,rule.frequency,-1))
-                throw new IllegalStateException("כבר קיים חיוב משויך למועד הזה.");
+
+            List<ContentValues> occupied=findRecurringTransactionsForDue(
+                    database,recurringId,due,rule.frequency);
+            if(replaceTransactionId>0) {
+                if(occupied.size()!=1 ||
+                        occupied.get(0).getAsLong("_id")!=replaceTransactionId ||
+                        !due.toString().equals(occupied.get(0).getAsString("slot")))
+                    throw new IllegalStateException("התנועה המחזורית הקיימת השתנתה או שמספר תנועות משויכות לאותו מועד. לא בוצעו שינויים.");
+                if(hasRecurringChargeInPeriod(database,recurringId,due,rule.frequency,replaceTransactionId))
+                    throw new IllegalStateException("קיימת יותר מתנועה מחזורית אחת בתקופה הזו. לא בוצעו שינויים.");
+            } else if(!occupied.isEmpty() ||
+                    hasRecurringChargeInPeriod(database,recurringId,due,rule.frequency,-1)) {
+                throw new IllegalStateException("כבר קיים חיוב משויך למועד הזה. כדי למנוע כפילות, יש לבחור במפורש החלפה של התנועה הקיימת.");
+            }
+
             boolean candidateFound=false;
             for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
                     rule.categoryId,rule.categoryName,due,rule.frequency)) {
@@ -1426,6 +1501,14 @@ public class BudgetDb extends SQLiteOpenHelper {
             }
             if(!candidateFound)
                 throw new IllegalStateException("התנועה אינה מתאימה עוד למועד החיוב. בדוק את הסכום, הקטגוריה והתאריך.");
+
+            if(replaceTransactionId>0) {
+                int removed=database.delete("transactions","_id=? AND recurring_id=?",
+                        new String[]{String.valueOf(replaceTransactionId),String.valueOf(recurringId)});
+                if(removed!=1)
+                    throw new IllegalStateException("לא ניתן להחליף את התנועה המחזורית הקיימת. לא בוצעו שינויים.");
+            }
+
             ContentValues link=new ContentValues();
             link.put("recurring_id",recurringId);
             link.put("recurring_due",due.toString());
@@ -2485,11 +2568,22 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
     public static class ManualOccurrenceMatch {
-        public final long transactionId,amount;
-        public final String date,note,matchedDue;
+        public final long transactionId,amount,existingTransactionId;
+        public final String date,note,matchedDue,existingDate,existingNote;
+        public final boolean occupied;
+        public final int existingTransactionCount;
         public ManualOccurrenceMatch(long transactionId,String date,long amount,String note,String matchedDue) {
+            this(transactionId,date,amount,note,matchedDue,false,0,"","",0);
+        }
+        public ManualOccurrenceMatch(long transactionId,String date,long amount,String note,String matchedDue,
+                boolean occupied,long existingTransactionId,String existingDate,String existingNote,
+                int existingTransactionCount) {
             this.transactionId=transactionId;this.date=date;this.amount=amount;
             this.note=note==null?"":note;this.matchedDue=matchedDue;
+            this.occupied=occupied;this.existingTransactionId=existingTransactionId;
+            this.existingDate=existingDate==null?"":existingDate;
+            this.existingNote=existingNote==null?"":existingNote;
+            this.existingTransactionCount=existingTransactionCount;
         }
     }
     public static class RecurringActivationPreview {
