@@ -343,8 +343,8 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     private void migrateLegacyAutomaticPauseReasons(SQLiteDatabase database) {
-        // Some migration tests and older installation states may expose only a
-        // partial schema. Check for the ancillary table/columns before querying them.
+        // Older review entries used either the category name or the instruction
+        // note as their label. Preserve both shapes, but only migrate a unique match.
         if(!hasColumn(database,"recurring","active")||
                 !hasColumn(database,"recurring","category_name")||
                 !hasColumn(database,"recurring","amount")||
@@ -359,23 +359,50 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         if(details==null||details.trim().isEmpty())return;
         List<ContentValues> rows=new ArrayList<>();
-        try(Cursor c=database.rawQuery("SELECT _id,category_name,amount,next_due FROM recurring WHERE active=0 AND pause_reason='USER'",null)) {
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,category_name,amount,next_due,COALESCE(note,''),frequency,start_date,anchor_date,schedule_start_date " +
+                        "FROM recurring WHERE active=0 AND pause_reason='USER'",null)) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
-                row.put("category_name",c.getString(1));row.put("amount",c.getLong(2));row.put("next_due",c.getString(3));rows.add(row);
+                row.put("category_name",c.getString(1));row.put("amount",c.getLong(2));
+                row.put("next_due",c.getString(3));row.put("note",c.getString(4));
+                row.put("frequency",c.getString(5));row.put("start_date",c.getString(6));
+                row.put("anchor_date",c.getString(7));row.put("schedule_start_date",c.getString(8));
+                rows.add(row);
             }
         }
         for(ContentValues row:rows) {
-            String name=row.getAsString("category_name"),due=row.getAsString("next_due");
+            String category=row.getAsString("category_name"),note=row.getAsString("note"),due=row.getAsString("next_due");
             String amount=String.format(java.util.Locale.US,"%.2f",row.getAsLong("amount")/100.0);
-            String prefix=(name==null?"הוראה מחזורית":name)+" — "+amount+" ₪ — ";
-            if(!(details.contains(prefix+"מועד "+due)||details.contains(prefix+"מועד לבדיקה: "+due)))continue;
+            String categoryLabel=category==null?"הוראה מחזורית":category;
+            String noteLabel=note==null||note.trim().isEmpty()?categoryLabel:note.trim();
+            boolean categoryDetail=details.contains(categoryLabel+" — "+amount+" ₪ — מועד "+due);
+            boolean noteDetail=details.contains(noteLabel+" — "+amount+" ₪ — מועד לבדיקה: "+due);
+            boolean matched=categoryDetail||noteDetail;
+
+            // One older migration paused an overdue annual/bimonthly slot without
+            // writing a detail line. Its exact signature is a moved anchor after the
+            // original start, next_due == schedule_start_date == anchor_date, plus a
+            // prior recorded occurrence and an empty corrected slot.
+            if(!matched)matched=isUnambiguousLegacyFrequencyPause(database,row);
+
+            if(!matched)continue;
             int same=0;
             for(ContentValues candidate:rows) {
-                String candidateName=candidate.getAsString("category_name");
+                String candidateCategory=candidate.getAsString("category_name");
+                String candidateNote=candidate.getAsString("note");
+                String candidateDue=candidate.getAsString("next_due");
                 String candidateAmount=String.format(java.util.Locale.US,"%.2f",candidate.getAsLong("amount")/100.0);
-                if((candidateName==null?"הוראה מחזורית":candidateName).equals(name==null?"הוראה מחזורית":name)
-                        &&candidateAmount.equals(amount)&&due.equals(candidate.getAsString("next_due")))same++;
+                String candidateCategoryLabel=candidateCategory==null?"הוראה מחזורית":candidateCategory;
+                String candidateNoteLabel=candidateNote==null||candidateNote.trim().isEmpty()?candidateCategoryLabel:candidateNote.trim();
+                boolean sameCategory=categoryDetail&&candidateCategoryLabel.equals(categoryLabel);
+                boolean sameNote=noteDetail&&candidateNoteLabel.equals(noteLabel);
+                boolean sameLegacy=!categoryDetail&&!noteDetail&&
+                        candidate.getAsString("frequency").equals(row.getAsString("frequency"))&&
+                        sameText(candidate.getAsString("start_date"),row.getAsString("start_date"))&&
+                        sameText(candidate.getAsString("anchor_date"),row.getAsString("anchor_date"))&&
+                        sameText(candidate.getAsString("schedule_start_date"),row.getAsString("schedule_start_date"));
+                if((sameCategory||sameNote||sameLegacy)&&candidateAmount.equals(amount)&&due.equals(candidateDue))same++;
             }
             if(same!=1)continue;
             long id=row.getAsLong("_id");
@@ -383,6 +410,34 @@ public class BudgetDb extends SQLiteOpenHelper {
             database.update("recurring",update,"_id=?",new String[]{String.valueOf(id)});
             addPendingRecurringReview(database,id,LocalDate.parse(due),1);
         }
+    }
+
+    private boolean isUnambiguousLegacyFrequencyPause(SQLiteDatabase database,ContentValues row) {
+        String frequency=row.getAsString("frequency");
+        if(!"YEARLY".equals(frequency)&&!"BIMONTHLY".equals(frequency))return false;
+        String startText=row.getAsString("start_date"),anchorText=row.getAsString("anchor_date");
+        String nextText=row.getAsString("next_due"),scheduleText=row.getAsString("schedule_start_date");
+        if(startText==null||anchorText==null||nextText==null||scheduleText==null||
+                !nextText.equals(anchorText)||!nextText.equals(scheduleText))return false;
+        try {
+            LocalDate start=LocalDate.parse(startText),anchor=LocalDate.parse(anchorText),due=LocalDate.parse(nextText);
+            if(!anchor.isAfter(start)||due.isAfter(LocalDate.now()))return false;
+            String expression="COALESCE(NULLIF(recurring_due,''),date)";
+            try(Cursor prior=database.rawQuery(
+                    "SELECT 1 FROM transactions WHERE recurring_id=? AND "+expression+"<? AND "+expression+"<=? LIMIT 1",
+                    new String[]{String.valueOf(row.getAsLong("_id")),anchor.toString(),LocalDate.now().toString()})) {
+                if(!prior.moveToFirst())return false;
+            }
+            try(Cursor occupied=database.rawQuery(
+                    "SELECT 1 FROM transactions WHERE recurring_id=? AND "+expression+"=? LIMIT 1",
+                    new String[]{String.valueOf(row.getAsLong("_id")),anchor.toString()})) {
+                return !occupied.moveToFirst();
+            }
+        } catch(Exception invalid) { return false; }
+    }
+
+    private static boolean sameText(String first,String second) {
+        return (first==null?"":first).equals(second==null?"":second);
     }
 
     private void ensureSeed(SQLiteDatabase db, String name, String icon, String type) {
