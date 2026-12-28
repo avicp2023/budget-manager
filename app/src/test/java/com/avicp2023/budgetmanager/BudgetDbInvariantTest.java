@@ -1760,6 +1760,94 @@ public class BudgetDbInvariantTest {
         }
     }
 
+
+    @Test public void deletingUnusedCustomImageCategoryRemovesItsUnreferencedBlob() {
+        String image="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{9,8,7,6},android.util.Base64.NO_WRAP);
+        long id=db.addCategory("קטגוריה למחיקת תמונה",image,"EXPENSE",0,0,0);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
+        db.deleteCategory(id);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(0,c.getInt(0));
+        }
+    }
+
+    @Test public void upgradingVersion12MigratesRepeatedImageCopiesWithoutLosingThem() {
+        db.close();
+        db=null;
+        context.deleteDatabase("budget_manager.db");
+        String image="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{11,12,13,14,15},android.util.Base64.NO_WRAP);
+        LocalDate today=LocalDate.now();
+        LegacyV12Database legacy=new LegacyV12Database(context);
+        SQLiteDatabase old=legacy.getWritableDatabase();
+        ContentValues category=new ContentValues();
+        category.put("_id",77);category.put("name","קטגוריה ישנה");
+        category.put("icon",image);category.put("type","EXPENSE");
+        category.put("monthly_budget",0);category.put("weekly_budget",0);category.put("yearly_budget",0);
+        old.insertOrThrow("categories",null,category);
+
+        ContentValues transaction=new ContentValues();
+        transaction.put("_id",88);transaction.put("type","EXPENSE");
+        transaction.put("amount",1000);transaction.put("category_id",77);
+        transaction.put("category_name","קטגוריה ישנה");transaction.put("category_icon",image);
+        transaction.put("note","legacy image transaction");transaction.put("date",today.toString());
+        transaction.put("payment","כרטיס אשראי");transaction.put("recurring_id",99);
+        transaction.put("recurring_due",today.toString());
+        old.insertOrThrow("transactions",null,transaction);
+
+        ContentValues recurring=new ContentValues();
+        recurring.put("_id",99);recurring.put("type","EXPENSE");recurring.put("amount",1000);
+        recurring.put("category_id",77);recurring.put("category_name","קטגוריה ישנה");
+        recurring.put("category_icon",image);recurring.put("note","legacy image rule");
+        recurring.put("frequency","MONTHLY");recurring.put("next_due",today.plusMonths(1).toString());
+        recurring.putNull("end_date");recurring.put("active",1);
+        recurring.put("anchor_date",today.toString());recurring.put("end_mode","NONE");
+        recurring.put("duration_months",0);recurring.put("start_date",today.toString());
+        recurring.put("payment","כרטיס אשראי");
+        recurring.put("schedule_start_date",today.plusMonths(1).toString());
+        old.insertOrThrow("recurring",null,recurring);
+        ContentValues setting=new ContentValues();
+        setting.put("key","data_start_date");setting.put("value",today.minusYears(1).toString());
+        old.insertOrThrow("settings",null,setting);
+        legacy.close();
+
+        db=new BudgetDb(context);
+        db.getWritableDatabase();
+
+        assertEquals(image,findCategory(77).icon);
+        assertEquals(image,db.transactions("legacy image transaction","ALL").get(0).categoryIcon);
+        assertEquals(image,db.recurringRule(99).categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals("migration should collapse the three legacy copies to one blob",1,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT icon FROM categories WHERE _id=77",null)) {
+            assertTrue(c.moveToFirst());
+            assertTrue(c.getString(0).startsWith("IMGREF:"));
+        }
+    }
+
+    private static final class LegacyV12Database extends SQLiteOpenHelper {
+        LegacyV12Database(Context context) {
+            super(context,"budget_manager.db",null,12);
+        }
+        @Override public void onCreate(SQLiteDatabase database) {
+            database.execSQL("CREATE TABLE categories (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT NOT NULL, type TEXT NOT NULL, monthly_budget INTEGER NOT NULL DEFAULT 0, yearly_budget INTEGER NOT NULL DEFAULT 0, weekly_budget INTEGER NOT NULL DEFAULT 0)");
+            database.execSQL("CREATE TABLE transactions (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, date TEXT NOT NULL, payment TEXT, recurring_id INTEGER NOT NULL DEFAULT 0, recurring_due TEXT)");
+            database.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, frequency TEXT NOT NULL, next_due TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, anchor_date TEXT NOT NULL DEFAULT '', end_mode TEXT NOT NULL DEFAULT 'NONE', duration_months INTEGER NOT NULL DEFAULT 0, start_date TEXT NOT NULL DEFAULT '', payment TEXT NOT NULL DEFAULT 'הוראת קבע', schedule_start_date TEXT NOT NULL DEFAULT '')");
+            database.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+        }
+        @Override public void onUpgrade(SQLiteDatabase database,int oldVersion,int newVersion) {
+            throw new AssertionError("The legacy database fixture must remain at version 12");
+        }
+    }
+
     private BudgetDb.Category findCategory(long id) {
         for(BudgetDb.Category category:db.categories("ALL"))
             if(category.id==id)return category;
