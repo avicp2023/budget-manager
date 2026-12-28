@@ -370,7 +370,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(c.moveToFirst())repairPending=c.getString(0);
         }
         boolean legacyMigrationReviewPending="1".equals(repairPending);
-        if((details==null||details.trim().isEmpty())&&!legacyMigrationReviewPending)return;
+        boolean hasReviewDetails=details!=null&&!details.trim().isEmpty();
+        if(!hasReviewDetails&&!legacyMigrationReviewPending)return;
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery(
                 "SELECT _id,category_name,amount,next_due,COALESCE(note,''),frequency,start_date,anchor_date,schedule_start_date " +
@@ -397,7 +398,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             // writing a detail line. Its exact signature is a moved anchor after the
             // original start, next_due == schedule_start_date == anchor_date, plus a
             // prior recorded occurrence and an empty corrected slot.
-            if(!matched&&legacyMigrationReviewPending)matched=isUnambiguousLegacyFrequencyPause(database,row);
+            if(!matched&&!hasReviewDetails&&legacyMigrationReviewPending)
+                matched=isUnambiguousLegacyFrequencyPause(database,row);
 
             if(!matched)continue;
             int same=0;
