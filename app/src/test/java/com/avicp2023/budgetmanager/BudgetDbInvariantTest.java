@@ -1755,7 +1755,7 @@ public class BudgetDbInvariantTest {
         assertEquals(image,db.transactions("תנועה ראשונה","ALL").get(0).categoryIcon);
         assertEquals(image,db.recurringRule(ruleId).categoryIcon);
         try(Cursor c=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM category_images")) {
+                "SELECT COUNT(*) FROM category_images",null)) {
             assertTrue(c.moveToFirst());
             assertEquals(1,c.getInt(0));
         }
