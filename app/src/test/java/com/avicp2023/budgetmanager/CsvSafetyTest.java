@@ -9,7 +9,7 @@ public class CsvSafetyTest {
         assertEquals("\"'+cmd\"",CsvSafety.escape("+cmd"));
         assertEquals("\"'-1+2\"",CsvSafety.escape("-1+2"));
         assertEquals("\"'@SUM(A1)\"",CsvSafety.escape("@SUM(A1)"));
-        assertEquals("\"'\\t=1+1\"",CsvSafety.escape("\t=1+1"));
+        assertEquals("\"'\t=1+1\"",CsvSafety.escape("\t=1+1"));
     }
 
     @Test public void quotesAndEscapesFields() {
