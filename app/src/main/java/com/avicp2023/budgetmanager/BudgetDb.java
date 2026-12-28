@@ -145,7 +145,10 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if(oldVersion<14) {
+        if(oldVersion<14 && hasColumn(db,"recurring","active")) {
+            // Run the v14 recurring review migration only on a complete application
+            // schema. Some migration tests and external tools pass partial tables to
+            // earlier-version upgrade steps; those must still run their targeted step.
             if(!hasColumn(db,"recurring","pause_reason"))
                 db.execSQL("ALTER TABLE recurring ADD COLUMN pause_reason TEXT NOT NULL DEFAULT 'USER'");
             db.execSQL("CREATE TABLE IF NOT EXISTS recurring_pending_reviews (_id INTEGER PRIMARY KEY AUTOINCREMENT, recurring_id INTEGER NOT NULL, due_date TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT '', candidate_count INTEGER NOT NULL DEFAULT 0, UNIQUE(recurring_id,due_date))");
