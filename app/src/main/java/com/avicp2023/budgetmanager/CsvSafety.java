@@ -14,7 +14,7 @@ public final class CsvSafety {
         }
         if(offset<value.length()&&"=+-@".indexOf(value.charAt(offset))>=0)
             value="'"+value;
-        return "\"" + value.replace("\"","\\"\"") + "\"";
+        return "\"" + value.replace("\"","\"\"") + "\"";
     }
 
     /**
