@@ -345,6 +345,16 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(c.moveToFirst())details=c.getString(0);
         }
         if(details==null||details.trim().isEmpty())return;
+        // Some migration tests and older installation states may expose only a
+        // partial schema. Do not assume that ancillary tables/columns exist.
+        if(!hasColumn(database,"recurring","active")||
+                !hasColumn(database,"recurring","category_name")||
+                !hasColumn(database,"recurring","amount")||
+                !hasColumn(database,"recurring","next_due"))return;
+        try(Cursor settingsTable=database.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'",null)) {
+            if(!settingsTable.moveToFirst())return;
+        }
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery("SELECT _id,category_name,amount,next_due FROM recurring WHERE active=0 AND pause_reason='USER'",null)) {
             while(c.moveToNext()) {
