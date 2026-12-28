@@ -80,13 +80,15 @@ public class BudgetDbInvariantTest {
         LocalDate due=LocalDate.now().minusDays(6);
         long ruleId=db.addRecurring("EXPENSE",137,category,"בדיקת החלפה",
                 "כרטיס אשראי","WEEKLY",due.toString(),"","NONE",0);
+        // The regular processor creates the recurring row and advances next_due.
+        // Only after that do we add the manual entry, to model an already-posted
+        // recurring charge that is subsequently reconciled with a manually entered payment.
+        db.processRecurring();
+        assertEquals(due.plusWeeks(1).toString(),db.recurringRule(ruleId).nextDue);
+
         LocalDate manualDate=due.minusDays(3);
         long manualId=db.addTransaction("EXPENSE",137,category,
                 "התנועה הידנית לבדיקה",manualDate.toString(),"כרטיס אשראי");
-
-        // The regular processor creates its recurring row and advances next_due.
-        db.processRecurring();
-        assertEquals(due.plusWeeks(1).toString(),db.recurringRule(ruleId).nextDue);
 
         List<BudgetDb.ManualOccurrenceMatch> matches=
                 db.previewManualTransactionsForRecurring(ruleId);
@@ -130,6 +132,117 @@ public class BudgetDbInvariantTest {
             assertTrue(c.moveToFirst());
             assertEquals("processing again must not recreate the replaced occurrence",1,c.getInt(0));
         }
+    }
+
+    @Test public void recurringProcessingPausesInsteadOfDuplicatingMatchingManualTransaction() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",137,category,
+                "תשלום שהוזן ידנית",due.toString(),"כרטיס אשראי");
+        long ruleId=db.addRecurring("EXPENSE",137,category,"תשלום קבוע",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+
+        db.processRecurring();
+
+        assertFalse("the rule must pause for review instead of adding a second charge",
+                db.recurringRule(ruleId).active);
+        assertEquals("the unresolved due date must not advance",due.toString(),
+                db.recurringRule(ruleId).nextDue);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("no automatic duplicate should be inserted",0,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
+        assertTrue("the user should receive a review notice",db.shouldPromptRecurringRepairReview());
+        List<BudgetDb.ManualOccurrenceMatch> candidates=
+                db.previewManualTransactionsForRecurring(ruleId);
+        assertEquals("the matching manual row remains available for linking",1,candidates.size());
+        assertEquals(manualId,candidates.get(0).transactionId);
+    }
+
+    @Test public void backupStoresRepeatedCustomCategoryImageOnlyOnceAndRestoresIt() throws Exception {
+        String image="IMG:"+new String(new char[8000]).replace('\0','A');
+        long categoryId=db.addCategory("קטגוריה עם תמונה",image,"EXPENSE",0,0,0);
+        BudgetDb.Category category=findCategory(categoryId);
+        for(int i=0;i<80;i++)
+            db.addTransaction("EXPENSE",100+i,category,"תנועה "+i,
+                    LocalDate.now().minusDays(i%20).toString(),"כרטיס אשראי");
+
+        String backup=db.exportJson();
+        int first=backup.indexOf(image);
+        assertTrue("the image must be included in the backup",first>=0);
+        assertEquals("the same image should be serialized only once",-1,
+                backup.indexOf(image,first+image.length()));
+        assertTrue("transaction rows should refer to the shared image",
+                backup.contains("IMGREF:image1"));
+        db.previewBackup(backup);
+        db.importJson(backup);
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE category_id=? AND category_icon=?",
+                new String[]{String.valueOf(categoryId),image})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("all historical transaction icons must be restored",80,c.getInt(0));
+        }
+        assertEquals("the category image itself must also be restored",image,
+                findCategory(categoryId).icon);
+    }
+
+    @Test public void versionedCurrentBackupDoesNotRunLegacyYearlyScheduleRepair() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate lastRecorded=LocalDate.now().withDayOfMonth(10);
+        LocalDate originalStart=lastRecorded.minusMonths(2);
+        LocalDate legacyLookingNext=lastRecorded.plusMonths(1);
+        long ruleId=db.addRecurring("EXPENSE",12000,category,"בדיקת שחזור שנתית",
+                "כרטיס אשראי","YEARLY",originalStart.toString(),"","NONE",0);
+        long transactionId=db.addTransaction("EXPENSE",12000,category,"חיוב קודם",
+                lastRecorded.toString(),"כרטיס אשראי");
+        ContentValues linked=new ContentValues();
+        linked.put("recurring_id",ruleId);
+        linked.put("recurring_due",lastRecorded.toString());
+        db.getWritableDatabase().update("transactions",linked,"_id=?",
+                new String[]{String.valueOf(transactionId)});
+        ContentValues schedule=new ContentValues();
+        schedule.put("start_date",originalStart.toString());
+        schedule.put("anchor_date",legacyLookingNext.toString());
+        schedule.put("next_due",legacyLookingNext.toString());
+        schedule.put("schedule_start_date",legacyLookingNext.toString());
+        db.getWritableDatabase().update("recurring",schedule,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+
+        String backup=db.exportJson();
+        assertTrue(new JSONObject(backup).getInt("backup_version")>=2);
+        db.importJson(backup);
+
+        assertEquals("a current-version backup must preserve the exact next due date",
+                legacyLookingNext.toString(),db.recurringRule(ruleId).nextDue);
+
+        // A 2.8.23 backup has no backup_version marker. It must also be restored
+        // without guessing that its valid yearly date is an old monthly-to-yearly bug.
+        JSONObject unversioned=new JSONObject(backup);
+        unversioned.remove("backup_version");
+        db.importJson(unversioned.toString());
+        assertEquals("unversioned existing backups must not silently move annual charges",
+                legacyLookingNext.toString(),db.recurringRule(ruleId).nextDue);
+    }
+
+    @Test public void backupWithoutRecurringListIsRejectedBeforeRestore() throws Exception {
+        JSONObject backup=new JSONObject(db.exportJson());
+        backup.remove("recurring");
+        try {
+            db.previewBackup(backup.toString());
+        } catch(Exception expected) {
+            assertTrue(expected.getMessage().contains("הוראות מחזוריות"));
+            return;
+        }
+        throw new AssertionError("backup missing recurring list must be rejected");
     }
 
     @Test public void restoreDoesNotReuseIdsReferencedByHistoricalRows() throws Exception {
@@ -1110,8 +1223,9 @@ public class BudgetDbInvariantTest {
         db.getWritableDatabase().update("recurring",corrupt,"_id=?",new String[]{String.valueOf(id)});
         insertRecurringTransaction(id,15000,category,"חיוב קודם",originalStart.toString(),originalStart.toString());
 
-        String backup=db.exportJson();
-        db.importJson(backup);
+        JSONObject legacyBackup=new JSONObject(db.exportJson());
+        legacyBackup.put("backup_version",1);
+        db.importJson(legacyBackup.toString());
 
         BudgetDb.RecurringRule repaired=db.recurringRule(id);
         assertEquals(originalStart.plusYears(1).toString(),repaired.nextDue);

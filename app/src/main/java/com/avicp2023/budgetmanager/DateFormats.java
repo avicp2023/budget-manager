@@ -10,6 +10,16 @@ public final class DateFormats {
     private DateFormats() { }
 
     public static String toIso(String input){return toIsoNearest(input,LocalDate.now());}
+
+    /** True when the user supplied a year explicitly (DD/MM/YY, DD/MM/YYYY or ISO). */
+    public static boolean hasExplicitYear(String input) {
+        if(input==null)return false;
+        String value=MoneyParser.normalizeInvisibleCharacters(input).trim();
+        if(value.isEmpty())return false;
+        try { LocalDate.parse(value); return true; } catch(Exception ignored) { }
+        String[] parts=value.split("[/.-]",-1);
+        return parts.length==3;
+    }
     public static String toIsoNearest(String input,LocalDate referenceDate){
         if(input==null)return null;String value=MoneyParser.normalizeInvisibleCharacters(input).trim();if(value.isEmpty())return null;try{return LocalDate.parse(value).toString();}catch(Exception ignored){}
         String[] parts=value.split("[/.-]",-1);LocalDate reference=referenceDate==null?LocalDate.now():referenceDate;if(parts.length==3)return toIso(value,reference.getYear());if(parts.length!=2)return null;
