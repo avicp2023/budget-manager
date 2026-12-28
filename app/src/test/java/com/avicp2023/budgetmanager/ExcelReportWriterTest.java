@@ -28,8 +28,13 @@ public class ExcelReportWriterTest {
         List<BudgetDb.CategoryTotal> incomes=new ArrayList<>();
         incomes.add(new BudgetDb.CategoryTotal(3L,"משכורת","💼",900000L));
         List<BudgetDb.TransactionRecord> transactions=new ArrayList<>();
+        // Deliberately provide the input newest-first; the exported ledger must be chronological.
+        transactions.add(new BudgetDb.TransactionRecord(20L,"EXPENSE",30000L,1L,
+                "מזון","🛒","הוצאה חדשה","2026-12-20","כרטיס אשראי",0L));
         transactions.add(new BudgetDb.TransactionRecord(10L,"EXPENSE",12500L,1L,
                 "מזון","🛒","קניות","2026-12-03","כרטיס אשראי",0L));
+        transactions.add(new BudgetDb.TransactionRecord(9L,"INCOME",50000L,3L,
+                "משכורת","💼","הכנסה מוקדמת","2026-12-01","העברה בנקאית",0L));
 
         ExcelReportWriter.ReportData monthly=new ExcelReportWriter.ReportData(
                 "חודשי","2026-12-15","2027-01-14",900000L,75000L,
@@ -79,8 +84,25 @@ public class ExcelReportWriterTest {
             assertTrue(chart.contains("<c:legend>"));
             assertTrue(chart.contains("<c:ptCount val=\"2\"/>"));
             assertTrue(chart.contains("חלוקת הוצאות"));
+            assertTrue(chart.contains("<c:dPt><c:idx val=\"0\"/>"));
+            assertTrue(chart.contains("<a:srgbClr val=\"2563EB\"/>"));
+            assertTrue(chart.contains("<a:srgbClr val=\"35A184\"/>"));
         }
-        assertTrue(files.get("xl/worksheets/sheet2.xml").contains("קניות"));
+        String monthlySummary=files.get("xl/worksheets/sheet1.xml");
+        assertTrue(monthlySummary.contains("צבע בעוגה"));
+        assertTrue(monthlySummary.contains("<c r=\"D9\" s=\"13\"/>"));
+        assertTrue(monthlySummary.contains("<c r=\"D10\" s=\"14\"/>"));
+        String styles=files.get("xl/styles.xml");
+        assertTrue(styles.contains("<fills count=\"9\">"));
+        assertTrue(styles.contains("<cellXfs count=\"15\">"));
+        assertTrue(styles.contains("<fgColor rgb=\"FF2563EB\"/>"));
+        assertTrue(styles.contains("<fgColor rgb=\"FF35A184\"/>"));
+
+        String monthTransactions=files.get("xl/worksheets/sheet2.xml");
+        assertTrue(monthTransactions.contains("קניות"));
+        assertTrue(monthTransactions.contains("<c r=\"A5\" s=\"9\" t=\"inlineStr\"><is><t xml:space=\"preserve\">01/12/26"));
+        assertTrue(monthTransactions.contains("<c r=\"A6\" s=\"10\" t=\"inlineStr\"><is><t xml:space=\"preserve\">03/12/26"));
+        assertTrue(monthTransactions.contains("<c r=\"A7\" s=\"9\" t=\"inlineStr\"><is><t xml:space=\"preserve\">20/12/26"));
         assertTrue(files.get("xl/worksheets/sheet4.xml").contains("כרטיס אשראי"));
     }
 
