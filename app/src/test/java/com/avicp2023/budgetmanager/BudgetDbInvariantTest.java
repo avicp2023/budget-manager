@@ -80,13 +80,15 @@ public class BudgetDbInvariantTest {
         LocalDate due=LocalDate.now().minusDays(6);
         long ruleId=db.addRecurring("EXPENSE",137,category,"בדיקת החלפה",
                 "כרטיס אשראי","WEEKLY",due.toString(),"","NONE",0);
+        // The regular processor creates the recurring row and advances next_due.
+        // Only after that do we add the manual entry, to model an already-posted
+        // recurring charge that is subsequently reconciled with a manually entered payment.
+        db.processRecurring();
+        assertEquals(due.plusWeeks(1).toString(),db.recurringRule(ruleId).nextDue);
+
         LocalDate manualDate=due.minusDays(3);
         long manualId=db.addTransaction("EXPENSE",137,category,
                 "התנועה הידנית לבדיקה",manualDate.toString(),"כרטיס אשראי");
-
-        // The regular processor creates its recurring row and advances next_due.
-        db.processRecurring();
-        assertEquals(due.plusWeeks(1).toString(),db.recurringRule(ruleId).nextDue);
 
         List<BudgetDb.ManualOccurrenceMatch> matches=
                 db.previewManualTransactionsForRecurring(ruleId);
@@ -1221,8 +1223,9 @@ public class BudgetDbInvariantTest {
         db.getWritableDatabase().update("recurring",corrupt,"_id=?",new String[]{String.valueOf(id)});
         insertRecurringTransaction(id,15000,category,"חיוב קודם",originalStart.toString(),originalStart.toString());
 
-        String backup=db.exportJson();
-        db.importJson(backup);
+        JSONObject legacyBackup=new JSONObject(db.exportJson());
+        legacyBackup.put("backup_version",1);
+        db.importJson(legacyBackup.toString());
 
         BudgetDb.RecurringRule repaired=db.recurringRule(id);
         assertEquals(originalStart.plusYears(1).toString(),repaired.nextDue);
