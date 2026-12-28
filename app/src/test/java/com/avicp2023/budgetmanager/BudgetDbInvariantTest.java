@@ -195,6 +195,26 @@ public class BudgetDbInvariantTest {
         assertEquals("NONE",db.recurringRule(ruleId).pauseReason);
     }
 
+    @Test public void recurringRuleCannotBeEditedWhileAChargeDecisionIsPending() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        db.addTransaction("EXPENSE",5000,category,"תשלום ידני",due.toString(),"מזומן");
+        long id=db.addRecurring("EXPENSE",5000,category,"הוראה מקורית",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+        db.processRecurring();
+        assertTrue(db.hasPendingRecurringReviews(id));
+        try {
+            db.updateRecurring(id,"EXPENSE",6500,category,"הוראה ששונתה",
+                    "כרטיס אשראי","MONTHLY",db.recurringRule(id).nextDue,"","NONE",0);
+        } catch(IllegalStateException expected) {
+            assertEquals("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.",
+                    expected.getMessage());
+            assertEquals(5000L,db.recurringRule(id).amount);
+            return;
+        }
+        throw new AssertionError("a recurring rule with unresolved due dates must not be edited");
+    }
+
     @Test public void creatingRecurringRuleLinksExistingFirstManualEntryWithoutAddingDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDue=LocalDate.now();
