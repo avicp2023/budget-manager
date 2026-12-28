@@ -1375,6 +1375,71 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     /**
+     * Returns unlinked manual transactions that match the next scheduled occurrence
+     * of an existing instruction. Matching uses the same type, amount, category and
+     * recurrence-period boundaries as the catch-up protection code.
+     */
+    public List<ManualOccurrenceMatch> previewManualTransactionsForRecurring(long recurringId) {
+        RecurringRule rule=recurringRule(recurringId);
+        if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
+        LocalDate due=LocalDate.parse(rule.nextDue);
+        if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
+            return new ArrayList<>();
+        if(hasRecurringChargeInPeriod(getReadableDatabase(),recurringId,due,rule.frequency,-1))
+            return new ArrayList<>();
+        List<ManualOccurrenceMatch> out=new ArrayList<>();
+        for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),rule.type,
+                rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency)) {
+            out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),
+                    row.getAsLong("amount"),row.getAsString("note"),due.toString()));
+        }
+        return out;
+    }
+
+    /**
+     * Links one existing manual transaction to the rule's next due occurrence.
+     * The transaction, due date and recurrence occupancy are revalidated in one
+     * database transaction so a stale screen cannot create a duplicate link.
+     */
+    public void linkManualTransactionToRecurring(long recurringId,long transactionId,String dueDate) {
+        SQLiteDatabase database=getWritableDatabase();
+        database.beginTransaction();
+        try {
+            RecurringRule rule=recurringRule(recurringId);
+            if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
+            LocalDate due;
+            try { due=LocalDate.parse(dueDate); }
+            catch(Exception invalid) { throw new IllegalArgumentException("מועד החיוב אינו תקין"); }
+            if(!due.toString().equals(rule.nextDue))
+                throw new IllegalStateException("מועד החיוב השתנה. רענן את הרשימה ונסה שוב.");
+            if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&due.isAfter(LocalDate.parse(rule.endDate)))
+                throw new IllegalStateException("ההוראה הסתיימה לפני מועד החיוב שנבחר.");
+            if(hasRecurringChargeInPeriod(database,recurringId,due,rule.frequency,-1))
+                throw new IllegalStateException("כבר קיים חיוב משויך למועד הזה.");
+            boolean candidateFound=false;
+            for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
+                    rule.categoryId,rule.categoryName,due,rule.frequency)) {
+                if(row.getAsLong("_id")==transactionId) {
+                    candidateFound=true;
+                    break;
+                }
+            }
+            if(!candidateFound)
+                throw new IllegalStateException("התנועה אינה מתאימה עוד למועד החיוב. בדוק את הסכום, הקטגוריה והתאריך.");
+            ContentValues link=new ContentValues();
+            link.put("recurring_id",recurringId);
+            link.put("recurring_due",due.toString());
+            int changed=database.update("transactions",link,
+                    "_id=? AND recurring_id=0",new String[]{String.valueOf(transactionId)});
+            if(changed!=1)
+                throw new IllegalStateException("התנועה כבר קושרה להוראה אחרת או השתנתה.");
+            database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+    }
+
+    /**
      * Summarizes all unprocessed due dates before a paused rule is reactivated.
      * Manual transactions matching a due period are exposed for review and are
      * never silently duplicated by the catch-up operation.

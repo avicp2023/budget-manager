@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
     private boolean lockOnResume = false;
     private boolean locked = false;
     private boolean categoryTransactionsOpen = false;
+    private boolean recurringManagementOpen = false;
+    private String recurringSearchText = "";
     private long categoryDetailId = -1;
     private String categoryDetailName = "";
     private String categoryDetailIcon = "📦";
@@ -548,7 +550,7 @@ public class MainActivity extends Activity {
             label.setGravity(Gravity.CENTER);
             item.addView(icon,new LinearLayout.LayoutParams(dp(23),dp(23)));
             item.addView(label,params(-1,-2,0,3,0,0));
-            item.setOnClickListener(v->{categoryTransactionsOpen=false;detailPaymentMethod=null;detailAggregateTypeMode=false;currentTab=tab;render();});
+            item.setOnClickListener(v->{categoryTransactionsOpen=false;recurringManagementOpen=false;recurringSearchText="";detailPaymentMethod=null;detailAggregateTypeMode=false;currentTab=tab;render();});
             bottomBar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
         }
         root.addView(bottomBar);
@@ -561,7 +563,8 @@ public class MainActivity extends Activity {
         recurringRuleCache.clear();
         if(db!=null)for(BudgetDb.RecurringRule rule:db.recurringRules())
             recurringRuleCache.put(rule.id,rule);
-        if (categoryTransactionsOpen) renderCategoryTransactionsPage();
+        if (recurringManagementOpen) renderRecurringManagementPage();
+        else if (categoryTransactionsOpen) renderCategoryTransactionsPage();
         else if (currentTab == 0) renderHome();
         else if (currentTab == 1) renderTransactions();
         else if (currentTab == 2) renderStatistics();
@@ -1316,13 +1319,18 @@ public class MainActivity extends Activity {
     private void showTransactionActions(BudgetDb.TransactionRecord t) {
         boolean recurring=t.recurringId>0;
         String[] actions=recurring
-                ?new String[]{"עריכת תנועה זו בלבד","עריכת תנועה זו ועדכון ההוראה להמשך","מחיקת תנועה"}
+                ?new String[]{"עריכת תנועה זו בלבד","עריכת תנועה זו ועדכון ההוראה להמשך",
+                        "עריכת ההוראה המחזורית","מחיקת תנועה"}
                 :new String[]{"עריכת תנועה","מחיקת תנועה"};
         showTrackedAlert(new AlertDialog.Builder(this).setTitle(categoryIconLabel(t.categoryIcon)+" "+t.categoryName)
             .setItems(actions,(d,w)->{
                 if(w==0)showTransactionDialog(t.type,t,false);
                 else if(recurring&&w==1)showTransactionDialog(t.type,t,true);
-                else if(recurring) {
+                else if(recurring&&w==2) {
+                    BudgetDb.RecurringRule rule=db.recurringRule(t.recurringId);
+                    if(rule==null)toast("ההוראה המחזורית כבר אינה קיימת");
+                    else showRecurringDialog(rule.type,rule);
+                } else if(recurring) {
                     showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת תנועה מחזורית")
                             .setMessage("אפשר למחוק רק את התנועה הזאת ולהשאיר את ההוראה פעילה, או למחוק את ההוראה מההגדרות. במקרה השני כל התנועות שכבר נרשמו יישארו בהיסטוריה כתנועות רגילות.")
                             .setNegativeButton("ביטול",null)
@@ -2666,61 +2674,29 @@ public class MainActivity extends Activity {
         }
         b.addView(categorySection,params(-1,-2,0,0,0,12));
 
-        LinearLayout recurringSection=card();
-        LinearLayout rh=row();rh.addView(text("הוראות מחזוריות",16,Color.rgb(18,45,86),true),new LinearLayout.LayoutParams(0,-2,1));
-        rh.addView(actionButton("＋ הוספה",Color.rgb(31,103,210),()->chooseRecurringType()));
-        recurringSection.addView(rh);
-        List<BudgetDb.RecurringRule> rules=db.recurringRules();
-        if(rules.isEmpty())recurringSection.addView(text("אין הוראות קבועות. אפשר להוסיף משכורת או תשלום שחוזר מדי חודש.",11,Color.rgb(103,122,148),false));
-        for(BudgetDb.RecurringRule r:rules){
-            LinearLayout line=row();
-            LinearLayout labels=new LinearLayout(this);
-            labels.setOrientation(LinearLayout.VERTICAL);
-            String recurringType="INCOME".equals(r.type)?"הכנסה קבועה":"הוצאה קבועה";
-            LinearLayout recurringTitle=row();
-            recurringTitle.addView(categoryIconView(r.categoryIcon,30,softCategoryColor(r.categoryId)),
-                    params(30,30,0,0,0,5));
-            recurringTitle.addView(text(recurringType+" · "+r.categoryName+" · "+money(r.amount),
-                    13,Color.rgb(29,67,119),true),new LinearLayout.LayoutParams(0,-2,1));
-            labels.addView(recurringTitle);
-            labels.addView(text("התנועה שתירשם: "+("INCOME".equals(r.type)?"הכנסה":"הוצאה")+
-                    " · "+money(r.amount)+" · "+r.categoryName,11,Color.rgb(45,92,158),true));
-            labels.addView(text("תדירות: "+frequencyHeb(r.frequency)+" · התאריך הבא: "+
-                    displayEndDate(r.nextDue)+(r.active?"":" · מושהה"),10,Color.rgb(103,122,148),false));
-            labels.addView(text("תאריך סיום: "+displayEndDate(r.endDate),10,Color.rgb(45,92,158),true));
-            labels.addView(text("אמצעי תשלום בתנועה: "+r.payment,10,Color.rgb(103,122,148),false));
-            String ruleNote = r.note == null ? "" : r.note.trim();
-            TextView noteLine = text(ruleNote.isEmpty() ? "תיאור התנועה: לא הוזן" : "תיאור התנועה: "+ruleNote,
-                    10,Color.rgb(103,122,148),false);
-            noteLine.setMaxLines(2);
-            noteLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            labels.addView(noteLine);
-            line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            LinearLayout toggleBox=new LinearLayout(this);
-            toggleBox.setOrientation(LinearLayout.VERTICAL);
-            toggleBox.setGravity(Gravity.CENTER);
-            TextView status=text(r.active?"פעילה":"מושהית",10,
-                    r.active?Color.rgb(35,145,112):Color.rgb(135,148,169),true);
-            status.setGravity(Gravity.CENTER);
-            Switch activeSwitch=new Switch(this);
-            activeSwitch.setChecked(r.active);
-            activeSwitch.setShowText(false);
-            activeSwitch.setScaleX(0.92f);
-            activeSwitch.setScaleY(0.92f);
-            activeSwitch.setOnCheckedChangeListener((button,checked)->
-                    handleRecurringActivationSwitch(r,activeSwitch,checked));
-            toggleBox.addView(status);
-            toggleBox.addView(activeSwitch);
-            line.addView(toggleBox,params(-2,-2,8,0,0,0));
-            line.setOnClickListener(v->showRecurringDialog(r.type,r));
-            line.setOnLongClickListener(v->{showTrackedAlert(new AlertDialog.Builder(this)
-                    .setMessage("למחוק את ההוראה המחזורית? תנועות שכבר נוצרו יישארו.")
-                    .setNegativeButton("ביטול",null)
-                    .setPositiveButton("מחיקה",(d,w)->{db.deleteRecurring(r.id);render();})
-                    .create());return true;});
-            recurringSection.addView(line,params(-1,-2,0,9,0,0));addDivider(recurringSection);
-        }
-        b.addView(recurringSection,params(-1,-2,0,0,0,12));
+        LinearLayout recurringShortcut=card();
+        recurringShortcut.addView(text("הוראות מחזוריות",16,Color.rgb(18,45,86),true));
+        List<BudgetDb.RecurringRule> recurringSummary=db.recurringRules();
+        int activeRecurringCount=0;
+        for(BudgetDb.RecurringRule rule:recurringSummary)if(rule.active)activeRecurringCount++;
+        recurringShortcut.addView(text(recurringSummary.size()+" הוראות בסך הכול · "+
+                activeRecurringCount+" פעילות · "+(recurringSummary.size()-activeRecurringCount)+" מושהות",
+                11,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,6));
+        recurringShortcut.addView(text("לחץ לפתיחת הרשימה המלאה, חיפוש לפי סכום או תיאור, עריכה וקישור תנועות ידניות.",
+                11,Color.rgb(45,92,158),false),params(-1,-2,0,0,0,8));
+        recurringShortcut.addView(actionButton("פתיחת הוראות מחזוריות",Color.rgb(31,103,210),()->{
+            recurringManagementOpen=true;
+            recurringSearchText="";
+            currentTab=3;
+            render();
+        }),params(-1,45,0,8,0,0));
+        recurringShortcut.setOnClickListener(v->{
+            recurringManagementOpen=true;
+            recurringSearchText="";
+            currentTab=3;
+            render();
+        });
+        b.addView(recurringShortcut,params(-1,-2,0,0,0,12));
 
         LinearLayout backup=card();
         backup.addView(text("גיבוי וייצוא",16,Color.rgb(18,45,86),true));
@@ -2735,6 +2711,168 @@ public class MainActivity extends Activity {
         b.addView(backup,params(-1,-2,0,0,0,12));
         b.addView(infoCard("גרסה","ניהול תקציב "+BuildConfig.VERSION_NAME,Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
+    }
+
+    private void renderRecurringManagementPage() {
+        LinearLayout b=body();
+        LinearLayout header=row();
+        header.addView(text("הוראות מחזוריות",21,Color.rgb(18,45,86),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(actionButton("חזרה להגדרות",Color.rgb(103,122,148),()->{
+            recurringManagementOpen=false;
+            recurringSearchText="";
+            currentTab=3;
+            render();
+        }));
+        b.addView(header,params(-1,-2,0,0,0,8));
+        b.addView(text("כאן אפשר לחפש, לערוך הוראה, לקשר תנועה ידנית ולשנות את מצב ההוראה.",
+                11,Color.rgb(103,122,148),false),params(-1,-2,0,0,0,10));
+        b.addView(actionButton("＋ הוספת הוראה מחזורית",Color.rgb(31,103,210),()->chooseRecurringType()),
+                params(-1,44,0,0,0,10));
+
+        EditText search=edit("חיפוש לפי סכום, קטגוריה או תיאור",InputType.TYPE_CLASS_TEXT);
+        search.setSingleLine(true);
+        search.setText(recurringSearchText);
+        b.addView(search,params(-1,48,0,0,0,6));
+        TextView countLabel=text("",11,Color.rgb(103,122,148),true);
+        b.addView(countLabel,params(-1,-2,0,2,0,6));
+        LinearLayout results=new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        b.addView(results,params(-1,-2,0,0,0,0));
+
+        Runnable refresh=()->{
+            if(!search.isAttachedToWindow())return;
+            String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            String queryDigits=query.replaceAll("[^0-9]","");
+            List<BudgetDb.RecurringRule> all=db.recurringRules();
+            results.removeAllViews();
+            int visible=0;
+            for(BudgetDb.RecurringRule rule:all) {
+                String amountText=String.format(Locale.US,"%.2f",rule.amount/100.0);
+                String noteText=rule.note==null?"":rule.note;
+                String searchable=(rule.categoryName+" "+noteText+" "+amountText).toLowerCase(Locale.ROOT);
+                String amountDigits=amountText.replaceAll("[^0-9]","");
+                boolean matches=query.isEmpty()||searchable.contains(query)||
+                        (!queryDigits.isEmpty()&&amountDigits.contains(queryDigits));
+                if(!matches)continue;
+                visible++;
+
+                LinearLayout item=card();
+                LinearLayout top=row();
+                top.addView(categoryIconView(rule.categoryIcon,38,softCategoryColor(rule.categoryId)),
+                        params(38,38,0,0,0,0));
+                LinearLayout labels=new LinearLayout(this);
+                labels.setOrientation(LinearLayout.VERTICAL);
+                labels.setPadding(dp(8),0,dp(4),0);
+                labels.addView(text(("INCOME".equals(rule.type)?"הכנסה קבועה":"הוצאה קבועה")+
+                        " · "+rule.categoryName,13,Color.rgb(29,67,119),true));
+                labels.addView(text(money(rule.amount)+" · "+frequencyHeb(rule.frequency)+
+                        " · החיוב הבא: "+displayEndDate(rule.nextDue),
+                        11,Color.rgb(45,92,158),true));
+                String description=noteText.trim().isEmpty()?"ללא תיאור":noteText.trim();
+                TextView descriptionView=text(description+" · "+(rule.active?"פעילה":"מושהית"),
+                        10,Color.rgb(103,122,148),false);
+                descriptionView.setMaxLines(2);
+                descriptionView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                labels.addView(descriptionView);
+                top.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                item.addView(top);
+                top.setOnClickListener(v->showRecurringDialog(rule.type,rule));
+
+                LinearLayout actions=row();
+                actions.addView(actionButton("עריכת הוראה",Color.rgb(31,103,210),
+                        ()->showRecurringDialog(rule.type,rule)),
+                        new LinearLayout.LayoutParams(0,dp(40),1));
+                actions.addView(actionButton("קישור תנועה ידנית",Color.rgb(37,99,235),
+                        ()->showManualRecurringLinkDialog(rule)),
+                        new LinearLayout.LayoutParams(0,dp(40),1));
+                item.addView(actions,params(-1,-2,0,8,0,0));
+
+                LinearLayout stateRow=row();
+                TextView state=text(rule.active?"ההוראה פעילה":"ההוראה מושהית",10,
+                        rule.active?Color.rgb(35,145,112):Color.rgb(135,148,169),true);
+                stateRow.addView(state,new LinearLayout.LayoutParams(0,-2,1));
+                Switch activeSwitch=new Switch(this);
+                activeSwitch.setChecked(rule.active);
+                activeSwitch.setShowText(false);
+                activeSwitch.setOnCheckedChangeListener((button,checked)->
+                        handleRecurringActivationSwitch(rule,activeSwitch,checked));
+                stateRow.addView(activeSwitch);
+                item.addView(stateRow,params(-1,-2,0,4,0,0));
+                item.setOnLongClickListener(v->{
+                    showTrackedAlert(new AlertDialog.Builder(this)
+                            .setTitle("מחיקת הוראה מחזורית")
+                            .setMessage("למחוק את ההוראה? כל התנועות שכבר נרשמו יישארו בהיסטוריה כתנועות רגילות.")
+                            .setNegativeButton("ביטול",null)
+                            .setPositiveButton("מחיקה",(dialog,which)->{
+                                db.deleteRecurring(rule.id);
+                                toast("ההוראה נמחקה");
+                                render();
+                            }).create());
+                    return true;
+                });
+                results.addView(item,params(-1,-2,0,0,0,9));
+            }
+            countLabel.setText("מציג "+visible+" מתוך "+all.size()+" הוראות מחזוריות");
+            if(visible==0)results.addView(emptyMessage(query.isEmpty()
+                    ?"אין הוראות מחזוריות. אפשר להוסיף הוראה חדשה."
+                    :"לא נמצאו הוראות שמתאימות לחיפוש."));
+        };
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                recurringSearchText=s.toString();
+                refresh.run();
+            }
+            public void afterTextChanged(android.text.Editable s){}
+        });
+        refresh.run();
+    }
+
+    private void showManualRecurringLinkDialog(BudgetDb.RecurringRule rule) {
+        try {
+            List<BudgetDb.ManualOccurrenceMatch> matches=
+                    db.previewManualTransactionsForRecurring(rule.id);
+            if(matches.isEmpty()) {
+                toast("לא נמצאו תנועות רגילות תואמות למועד החיוב הבא ("+
+                        displayEndDate(rule.nextDue)+").");
+                return;
+            }
+            String[] labels=new String[matches.size()];
+            for(int i=0;i<matches.size();i++) {
+                BudgetDb.ManualOccurrenceMatch match=matches.get(i);
+                String description=match.note==null||match.note.trim().isEmpty()
+                        ?"ללא תיאור":match.note.trim();
+                labels[i]=DateFormats.display(match.date)+" · "+money(match.amount)+" · "+description+
+                        " · חיוב "+DateFormats.display(match.matchedDue);
+            }
+            showTrackedAlert(new AlertDialog.Builder(this)
+                    .setTitle("בחירת תנועה לקישור להוראה")
+                    .setItems(labels,(dialog,which)->{
+                        BudgetDb.ManualOccurrenceMatch selected=matches.get(which);
+                        String description=selected.note==null||selected.note.trim().isEmpty()
+                                ?"ללא תיאור":selected.note.trim();
+                        showTrackedAlert(new AlertDialog.Builder(this)
+                                .setTitle("אישור קישור")
+                                .setMessage("לקשר את התנועה מ־"+DateFormats.display(selected.date)+
+                                        " בסך "+money(selected.amount)+" ("+description+") למועד "+
+                                        DateFormats.display(selected.matchedDue)+" של ההוראה?")
+                                .setNegativeButton("ביטול",null)
+                                .setPositiveButton("קישור",(confirm,choice)->{
+                                    try {
+                                        db.linkManualTransactionToRecurring(rule.id,
+                                                selected.transactionId,selected.matchedDue);
+                                        toast("התנועה קושרה להוראה. לא ייווצר חיוב כפול לאותו מועד.");
+                                        processRecurringInBackground();
+                                        render();
+                                    } catch(Exception error) {
+                                        toast(error.getMessage()==null?"לא ניתן לקשר את התנועה":error.getMessage());
+                                    }
+                                }).create());
+                    }).create());
+        } catch(Exception error) {
+            toast(error.getMessage()==null?"לא ניתן לבדוק תנועות לקישור":error.getMessage());
+        }
     }
 
     private void showCategoryActions(BudgetDb.Category c) {
