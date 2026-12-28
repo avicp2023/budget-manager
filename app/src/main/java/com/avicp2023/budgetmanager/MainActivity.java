@@ -123,7 +123,12 @@ public class MainActivity extends Activity {
                 .setPositiveButton("התאריך נכון — המשך",(d,w)->{
                     db.confirmRecurringClockReview();processRecurringInBackground();
                 }).create();
-        trackDialog(dialog,()->clockReviewDialogVisible=false);
+        trackDialog(dialog,()->{
+            clockReviewDialogVisible=false;
+            if(isFinishing()||isDestroyed()||locked||db==null)return;
+            if(db.shouldPromptRecurringRepairReview())showRecurringRepairReviewDialog();
+            else if(db.shouldPromptRecurringDataStartReview())showRecurringDataStartReviewDialog();
+        });
         dialog.show();
     }
 
@@ -136,7 +141,11 @@ public class MainActivity extends Activity {
                 .setMessage(db.recurringRepairReviewMessage())
                 .setPositiveButton("הבנתי",(d,w)->db.acknowledgeRecurringRepairReview())
                 .create();
-        trackDialog(dialog,()->recurringRepairReviewDialogVisible=false);
+        trackDialog(dialog,()->{
+            recurringRepairReviewDialogVisible=false;
+            if(isFinishing()||isDestroyed()||locked||db==null)return;
+            if(db.shouldPromptRecurringDataStartReview())showRecurringDataStartReviewDialog();
+        });
         dialog.show();
     }
 
