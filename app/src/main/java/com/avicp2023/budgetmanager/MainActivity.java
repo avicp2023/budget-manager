@@ -2613,6 +2613,7 @@ public class MainActivity extends Activity {
                                         db.setDataStartDate(selected.toString());
                                         toast("תאריך תחילת הנתונים עודכן. שום תנועה לא נמחקה.");
                                         render();
+                                        processRecurringInBackground();
                                     } catch(Exception e) {
                                         showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור את התאריך")
                                                 .setMessage(e.getMessage()==null?"תאריך לא תקין":e.getMessage())
