@@ -22,14 +22,14 @@ public class CsvSafetyTest {
     }
 
     @Test public void neutralizesFormulaAfterUnicodeSpacesAndBom() {
-        assertEquals("\"'\\u00A0=1+1\"",CsvSafety.escape("\u00A0=1+1"));
-        assertEquals("\"'\\u202F=1+1\"",CsvSafety.escape("\u202F=1+1"));
-        assertEquals("\"'\\uFEFF=1+1\"",CsvSafety.escape("\uFEFF=1+1"));
-        assertEquals("\"'\\u200B=1+1\"",CsvSafety.escape("\u200B=1+1"));
+        assertEquals("\"'\u00A0=1+1\"",CsvSafety.escape("\u00A0=1+1"));
+        assertEquals("\"'\u202F=1+1\"",CsvSafety.escape("\u202F=1+1"));
+        assertEquals("\"'\uFEFF=1+1\"",CsvSafety.escape("\uFEFF=1+1"));
+        assertEquals("\"'\u200B=1+1\"",CsvSafety.escape("\u200B=1+1"));
     }
 
     @Test public void neutralizesControlsBeforeFormulaWithoutChangingData() {
-        assertEquals("\"'\\r\\n=2+2\"",CsvSafety.escape("\r\n=2+2"));
-        assertEquals("\"'\\u0000=cmd\"",CsvSafety.escape("\u0000=cmd"));
+        assertEquals("\"'\r\n=2+2\"",CsvSafety.escape("\r\n=2+2"));
+        assertEquals("\"'\u0000=cmd\"",CsvSafety.escape("\u0000=cmd"));
     }
 }
