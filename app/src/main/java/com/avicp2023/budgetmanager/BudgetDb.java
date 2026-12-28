@@ -1521,7 +1521,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     private boolean hasMatchingManualMonthEntry(SQLiteDatabase database,RecurringRule rule,
             LocalDate due) {
         return !findManualTransactionsForDue(database,rule.type,rule.amount,rule.categoryId,
-                rule.categoryName,due,rule.frequency).isEmpty();
+                rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue)).isEmpty();
     }
 
     /**
@@ -1547,7 +1547,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
             String categoryName,LocalDate due,String frequency,LocalDate scheduleAnchor) {
-        LocalDate start=previousRecurringDue(due,frequency,scheduleAnchor).plusDays(1);
+        LocalDate start="DAILY".equals(frequency)?due.minusDays(1):previousRecurringDue(due,frequency,scheduleAnchor).plusDays(1);
         LocalDate finish=due.plusDays(1);long tolerance=manualOccurrenceAmountTolerance(amount);
         long minAmount=Math.max(1,amount-tolerance),maxAmount=amount+tolerance;
         String sql="SELECT _id,date,amount,COALESCE(note,''),COALESCE(payment,'') FROM transactions " +
