@@ -2013,6 +2013,44 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");}
 
+
+    public boolean shouldPromptRecurringDataStartReview() {
+        return "1".equals(getSetting("runtime_recurring_data_start_review_pending","0"));
+    }
+
+    public String recurringDataStartReviewMessage() {
+        String details=getSetting("runtime_recurring_data_start_review_details","");
+        return "תאריך תחילת הנתונים מוגדר ל־"+DateFormats.display(dataStartDate())+
+                ". כדי שלא להוסיף להיסטוריה תנועות מלפני תחילת השימוש, המערכת דילגה על מועדי חיוב קודמים ולא יצרה עבורם תנועות.\n\n"+
+                (details==null||details.trim().isEmpty()?"":details+"\n\n")+
+                "הוראות שעדיין פעילות ימשיכו מהמועד הראשון שאינו קודם לתאריך תחילת הנתונים. הוראה שהסתיימה לפני התאריך הזה לא תיצור חיובים חדשים. אם חסרים לך חיובים היסטוריים, יש להזין אותם כתנועות רגילות או לשנות את תאריך תחילת הנתונים.";
+    }
+
+    public void acknowledgeRecurringDataStartReview() {
+        setSetting("runtime_recurring_data_start_review_pending","0");
+    }
+
+    private void recordRecurringDataStartReview(SQLiteDatabase database,long ruleId,
+            String categoryName,long amount,String frequency,LocalDate skippedFrom,
+            LocalDate firstDueAtOrAfterStart,int skippedCount,LocalDate dataStart,
+            boolean endedBeforeStart) {
+        String details=getSetting("runtime_recurring_data_start_review_details","");
+        String marker="הוראה #"+ruleId+" · תחילת נתונים "+dataStart;
+        if(details!=null&&details.contains(marker))return;
+        String status=endedBeforeStart
+                ?" ההוראה הסתיימה לפני תאריך תחילת הנתונים, ולכן לא ייווצרו עבורה חיובים נוספים."
+                :" המועד הבא לחיוב לאחר נקודת ההתחלה הוא "+DateFormats.display(firstDueAtOrAfterStart.toString())+".";
+        String entry=marker+": "+(categoryName==null?"הוראה מחזורית":categoryName)+
+                " · "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+" ₪"+
+                " · תדירות "+frequency+" · דולגו "+skippedCount+" מועדים"+
+                " (הראשון "+DateFormats.display(skippedFrom.toString())+")."+status;
+        if(details==null||details.trim().isEmpty())
+            putSetting(database,"runtime_recurring_data_start_review_details",entry);
+        else
+            putSetting(database,"runtime_recurring_data_start_review_details",details+"\n"+entry);
+        putSetting(database,"runtime_recurring_data_start_review_pending","1");
+    }
+
     public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
         LocalDate today = LocalDate.now();
@@ -2050,13 +2088,23 @@ public class BudgetDb extends SQLiteOpenHelper {
                     LocalDate due=LocalDate.parse(next);
                     LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,frequency,
                             parseAnchor(savedAnchor,next));
+                    LocalDate configuredEnd=end==null||end.trim().isEmpty()
+                            ?null:LocalDate.parse(end);
+                    LocalDate firstSkippedDue=due;
                     int advances=0;
-                    while(due.isBefore(dataStart)) {
+                    while(due.isBefore(dataStart)&&
+                            (configuredEnd==null||!due.isAfter(configuredEnd))) {
                         if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
                             throw new IllegalStateException("Recurring schedule exceeds its safety limit before data start");
                         LocalDate following=nextDate(due,frequency,anchor);
                         if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
                         due=following;
+                    }
+                    if(advances>0) {
+                        boolean endedBeforeStart=configuredEnd!=null&&due.isAfter(configuredEnd);
+                        recordRecurringDataStartReview(db,id,categoryName,amount,frequency,
+                                firstSkippedDue,due,advances,dataStart,endedBeforeStart);
+                        changedThisRule=true;
                     }
                     // Process overdue entries in bounded batches; next_due keeps the
                     // first unprocessed slot so later passes can continue without loss.
