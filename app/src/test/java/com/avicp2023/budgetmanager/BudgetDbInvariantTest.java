@@ -242,6 +242,40 @@ public class BudgetDbInvariantTest {
         assertEquals(due.plusMonths(1).toString(),db.recurringRule(ruleId).nextDue);
     }
 
+    @Test public void upgradeRecognizesExactLegacyFrequencyRepairPauseWithoutDetails() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        LocalDate originalStart=due.minusYears(1);
+        long ruleId=db.addRecurring("EXPENSE",12000,category,"הוראה שנתית ישנה",
+                "כרטיס אשראי","YEARLY",due.toString(),"","NONE",0);
+        insertRecurringTransaction(ruleId,12000,category,"חיוב קודם",
+                originalStart.toString(),originalStart.toString());
+        ContentValues legacy=new ContentValues();
+        legacy.put("start_date",originalStart.toString());
+        legacy.put("anchor_date",due.toString());
+        legacy.put("next_due",due.toString());
+        legacy.put("schedule_start_date",due.toString());
+        legacy.put("active",0);
+        legacy.put("pause_reason","USER");
+        db.getWritableDatabase().update("recurring",legacy,"_id=?",new String[]{String.valueOf(ruleId)});
+        db.setSetting("runtime_recurring_repair_review_pending","1");
+        db.setSetting("runtime_recurring_repair_review_details","");
+
+        db.onUpgrade(db.getWritableDatabase(),13,14);
+
+        assertEquals("REVIEW",db.recurringRule(ruleId).pauseReason);
+        assertEquals(1,db.pendingRecurringReviewCount());
+
+        long manualId=db.addTransaction("EXPENSE",12000,category,"תשלום שכבר בוצע",
+                due.toString(),"מזומן");
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString());
+
+        assertTrue(db.recurringRule(ruleId).active);
+        assertEquals("NONE",db.recurringRule(ruleId).pauseReason);
+        assertEquals(due.plusYears(1).toString(),db.recurringRule(ruleId).nextDue);
+        assertEquals(0,db.pendingRecurringReviewCount());
+    }
+
     @Test public void creatingRecurringRuleLinksExistingFirstManualEntryWithoutAddingDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDue=LocalDate.now();
