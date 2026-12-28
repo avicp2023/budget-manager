@@ -3,6 +3,8 @@ package com.avicp2023.budgetmanager;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
@@ -49,7 +51,9 @@ public final class ExcelReportWriter {
         add(zip,"_rels/.rels",rootRelationships());
         add(zip,"xl/workbook.xml",workbook());
         add(zip,"xl/_rels/workbook.xml.rels",workbookRelationships());
-        add(zip,"xl/styles.xml",styles());
+        int colorCount=Math.max(monthly.expenseCategories==null?0:monthly.expenseCategories.size(),
+                yearly.expenseCategories==null?0:yearly.expenseCategories.size());
+        add(zip,"xl/styles.xml",styles(colorCount));
 
         add(zip,"xl/worksheets/sheet1.xml",summarySheet(monthly,"rId1"));
         add(zip,"xl/worksheets/sheet2.xml",transactionsSheet(monthly));
@@ -148,47 +152,53 @@ public final class ExcelReportWriter {
                 "</Relationships>";
     }
 
-    private static String styles() {
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
-                "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-                "<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00 &quot;₪&quot;\"/></numFmts>" +
-                "<fonts count=\"5\">" +
-                "<font><sz val=\"10\"/><name val=\"Arial\"/><family val=\"2\"/></font>" +
-                "<font><b/><sz val=\"16\"/><color rgb=\"FFFFFFFF\"/><name val=\"Arial\"/></font>" +
-                "<font><b/><sz val=\"11\"/><color rgb=\"FF122D56\"/><name val=\"Arial\"/></font>" +
-                "<font><b/><sz val=\"11\"/><color rgb=\"FF238F70\"/><name val=\"Arial\"/></font>" +
-                "<font><b/><sz val=\"11\"/><color rgb=\"FFBE4A5B\"/><name val=\"Arial\"/></font>" +
-                "</fonts>" +
-                "<fills count=\"7\">" +
-                "<fill><patternFill patternType=\"none\"/></fill>" +
-                "<fill><patternFill patternType=\"gray125\"/></fill>" +
-                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF122D56\"/><bgColor indexed=\"64\"/></patternFill></fill>" +
-                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF2563EB\"/><bgColor indexed=\"64\"/></patternFill></fill>" +
-                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFEAF2FF\"/><bgColor indexed=\"64\"/></patternFill></fill>" +
-                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFEAF7F1\"/><bgColor indexed=\"64\"/></patternFill></fill>" +
-                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFBEDEF\"/><bgColor indexed=\"64\"/></patternFill></fill>" +
-                "</fills>" +
-                "<borders count=\"2\">" +
-                "<border><left/><right/><top/><bottom/><diagonal/></border>" +
-                "<border><left style=\"thin\"><color rgb=\"FFD7E4F5\"/></left><right style=\"thin\"><color rgb=\"FFD7E4F5\"/></right><top style=\"thin\"><color rgb=\"FFD7E4F5\"/></top><bottom style=\"thin\"><color rgb=\"FFD7E4F5\"/></bottom><diagonal/></border>" +
-                "</borders>" +
-                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
-                "<cellXfs count=\"13\">" +
-                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
-                "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"2\" fillId=\"4\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
-                "<xf numFmtId=\"164\" fontId=\"3\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
-                "<xf numFmtId=\"164\" fontId=\"4\" fillId=\"6\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
-                "<xf numFmtId=\"164\" fontId=\"2\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"right\" vertical=\"center\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>" +
-                "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>" +
-                "<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
-                "<xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
-                "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
-                "</styleSheet>";
+    private static String styles(int colorCount) {
+        StringBuilder s=new StringBuilder();
+        s.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
+         .append("<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
+         .append("<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00 &quot;₪&quot;\"/></numFmts>")
+         .append("<fonts count=\"5\">")
+         .append("<font><sz val=\"10\"/><name val=\"Arial\"/><family val=\"2\"/></font>")
+         .append("<font><b/><sz val=\"16\"/><color rgb=\"FFFFFFFF\"/><name val=\"Arial\"/></font>")
+         .append("<font><b/><sz val=\"11\"/><color rgb=\"FF122D56\"/><name val=\"Arial\"/></font>")
+         .append("<font><b/><sz val=\"11\"/><color rgb=\"FF238F70\"/><name val=\"Arial\"/></font>")
+         .append("<font><b/><sz val=\"11\"/><color rgb=\"FFBE4A5B\"/><name val=\"Arial\"/></font>")
+         .append("</fonts>")
+         .append("<fills count=\"").append(7+colorCount).append("\">")
+         .append("<fill><patternFill patternType=\"none\"/></fill>")
+         .append("<fill><patternFill patternType=\"gray125\"/></fill>")
+         .append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF122D56\"/><bgColor indexed=\"64\"/></patternFill></fill>")
+         .append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF2563EB\"/><bgColor indexed=\"64\"/></patternFill></fill>")
+         .append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFEAF2FF\"/><bgColor indexed=\"64\"/></patternFill></fill>")
+         .append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFEAF7F1\"/><bgColor indexed=\"64\"/></patternFill></fill>")
+         .append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFBEDEF\"/><bgColor indexed=\"64\"/></patternFill></fill>");
+        for(int i=0;i<colorCount;i++)
+            s.append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF")
+             .append(chartColor(i)).append("\"/><bgColor indexed=\"64\"/></patternFill></fill>");
+        s.append("</fills>")
+         .append("<borders count=\"2\">")
+         .append("<border><left/><right/><top/><bottom/><diagonal/></border>")
+         .append("<border><left style=\"thin\"><color rgb=\"FFD7E4F5\"/></left><right style=\"thin\"><color rgb=\"FFD7E4F5\"/></right><top style=\"thin\"><color rgb=\"FFD7E4F5\"/></top><bottom style=\"thin\"><color rgb=\"FFD7E4F5\"/></bottom><diagonal/></border>")
+         .append("</borders>")
+         .append("<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>")
+         .append("<cellXfs count=\"").append(13+colorCount).append("\">")
+         .append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>")
+         .append("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>")
+         .append("<xf numFmtId=\"0\" fontId=\"2\" fillId=\"4\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>")
+         .append("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>")
+         .append("<xf numFmtId=\"164\" fontId=\"3\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>")
+         .append("<xf numFmtId=\"164\" fontId=\"4\" fillId=\"6\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>")
+         .append("<xf numFmtId=\"164\" fontId=\"2\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>")
+         .append("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"right\" vertical=\"center\"/></xf>")
+         .append("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>")
+         .append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>")
+         .append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>")
+         .append("<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>")
+         .append("<xf numFmtId=\"10\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>");
+        for(int i=0;i<colorCount;i++)
+            s.append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"").append(7+i)
+             .append("\" borderId=\"1\" xfId=\"0\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>");
+        return s.append("</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>").toString();
     }
 
     private static String summarySheet(ReportData data,String drawingId) {
@@ -206,7 +216,7 @@ public final class ExcelReportWriter {
          .append("<col min=\"1\" max=\"1\" width=\"28\" customWidth=\"1\"/>")
          .append("<col min=\"2\" max=\"2\" width=\"17\" customWidth=\"1\"/>")
          .append("<col min=\"3\" max=\"3\" width=\"23\" customWidth=\"1\"/>")
-         .append("<col min=\"4\" max=\"4\" width=\"17\" customWidth=\"1\"/>")
+         .append("<col min=\"4\" max=\"4\" width=\"10\" customWidth=\"1\"/>")
          .append("<col min=\"5\" max=\"5\" width=\"28\" customWidth=\"1\"/>")
          .append("<col min=\"6\" max=\"6\" width=\"17\" customWidth=\"1\"/>")
          .append("<col min=\"7\" max=\"7\" width=\"23\" customWidth=\"1\"/>")
@@ -239,6 +249,7 @@ public final class ExcelReportWriter {
          .append("</row>")
          .append("<row r=\"8\" ht=\"25\" customHeight=\"1\">")
          .append(inline("A8","קטגוריה",8)).append(inline("B8","סכום",8)).append(inline("C8","חלק יחסי",8))
+         .append(inline("D8","צבע בעוגה",8))
          .append(inline("E8","קטגוריה",8)).append(inline("F8","סכום",8)).append(inline("G8","חלק יחסי",8))
          .append("</row>");
 
@@ -249,7 +260,8 @@ public final class ExcelReportWriter {
                 BudgetDb.CategoryTotal item=data.expenseCategories.get(i);
                 s.append(inline("A"+row,categoryLabel(item),style))
                  .append(number("B"+row,item.total,11))
-                 .append(decimal("C"+row,data.expenseForecast<=0?0:item.total/(double)data.expenseForecast,12));
+                 .append(decimal("C"+row,data.expenseForecast<=0?0:item.total/(double)data.expenseForecast,12))
+                 .append(colorCell("D"+row,13+i));
             }
             if(i<incomeCount) {
                 BudgetDb.CategoryTotal item=data.incomeCategories.get(i);
@@ -265,8 +277,21 @@ public final class ExcelReportWriter {
         return s.toString();
     }
 
+    /** Returns a copy ordered chronologically: earliest transactions first, newest last. */
+    private static List<BudgetDb.TransactionRecord> chronologicalTransactions(
+            List<BudgetDb.TransactionRecord> transactions) {
+        List<BudgetDb.TransactionRecord> ordered=new ArrayList<>();
+        if(transactions!=null)ordered.addAll(transactions);
+        ordered.sort(Comparator
+                .comparing((BudgetDb.TransactionRecord transaction)->
+                        transaction.date==null?"":transaction.date)
+                .thenComparingLong(transaction->transaction.id));
+        return ordered;
+    }
+
     private static String transactionsSheet(ReportData data) {
-        int count=data.transactions==null?0:data.transactions.size();
+        List<BudgetDb.TransactionRecord> ordered=chronologicalTransactions(data.transactions);
+        int count=ordered.size();
         int finalRow=7+count;
         StringBuilder s=new StringBuilder();
         s.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
@@ -292,9 +317,9 @@ public final class ExcelReportWriter {
          .append(inline("C4","קטגוריה",8)).append(inline("D4","תיאור",8))
          .append(inline("E4","אמצעי תשלום",8)).append(inline("F4","סכום",8))
          .append(inline("G4","מספר תנועה",8)).append(inline("H4","מקור",8)).append("</row>");
-        if(data.transactions!=null) {
-            for(int i=0;i<data.transactions.size();i++) {
-                BudgetDb.TransactionRecord t=data.transactions.get(i);
+        if(!ordered.isEmpty()) {
+            for(int i=0;i<ordered.size();i++) {
+                BudgetDb.TransactionRecord t=ordered.get(i);
                 int row=5+i,style=(i%2==0)?9:10;
                 boolean income="INCOME".equals(t.type);
                 s.append("<row r=\"").append(row).append("\">")
@@ -336,8 +361,13 @@ public final class ExcelReportWriter {
          .append("</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>")
          .append("<c:plotArea><c:pieChart><c:varyColors val=\"1\"/>")
          .append("<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>")
-         .append("<c:tx><c:v>סכום הוצאות</c:v></c:tx>")
-         .append("<c:cat><c:strRef><c:f>'").append(sheetName).append("'!$A$9:$A$").append(last)
+         .append("<c:tx><c:v>סכום הוצאות</c:v></c:tx>");
+        // Explicit point colors ensure that worksheet swatches and pie slices match
+        // in both Excel and LibreOffice instead of relying on application theme defaults.
+        for(int i=0;i<count;i++)
+            s.append("<c:dPt><c:idx val=\"").append(i).append("\"/><c:spPr><a:solidFill><a:srgbClr val=\"")
+             .append(chartColor(i)).append("\"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:dPt>");
+        s.append("<c:cat><c:strRef><c:f>'").append(sheetName).append("'!$A$9:$A$").append(last)
          .append("</c:f><c:strCache><c:ptCount val=\"").append(count).append("\"/>");
         for(int i=0;i<count;i++)
             s.append("<c:pt idx=\"").append(i).append("\"><c:v>")
@@ -367,6 +397,10 @@ public final class ExcelReportWriter {
                 "</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>";
     }
 
+    private static String colorCell(String ref,int style) {
+        return "<c r=\"" + ref + "\" s=\"" + style + "\"/>";
+    }
+
     private static String inline(String ref,String value,int style) {
         return "<c r=\"" + ref + "\" s=\"" + style + "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" +
                 xml(value) + "</t></is></c>";
@@ -387,9 +421,10 @@ public final class ExcelReportWriter {
     }
 
     private static String chartColor(int index) {
-        double hue=(Math.max(0,index)*137.50776405003785d)%360.0d;
-        double saturation=0.72d+(Math.max(0,index)%3)*0.08d;
-        double value=0.86d+(Math.max(0,index)%2)*0.10d;
+        if(index<0)index=0;
+        if(index<CHART_COLORS.length)return CHART_COLORS[index];
+        double hue=(index*137.50776405003785d)%360.0d;
+        double saturation=0.78d,value=0.92d;
         double chroma=value*saturation,sector=hue/60.0d;
         double x=chroma*(1.0d-Math.abs((sector%2.0d)-1.0d));
         double red=0,green=0,blue=0;
