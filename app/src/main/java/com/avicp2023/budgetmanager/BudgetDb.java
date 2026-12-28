@@ -1868,9 +1868,9 @@ public class BudgetDb extends SQLiteOpenHelper {
     public boolean shouldPromptRecurringRepairReview(){return "1".equals(getSetting("runtime_recurring_repair_review_pending",""));}
     public String recurringRepairReviewMessage(){
         String details=getSetting("runtime_recurring_repair_review_details","");
-        return "נמצאו הוראות מחזוריות שדורשות בדיקה. הוראה עשויה להיות מושהית כאשר מועד שהגיע טרם נרשם ונמצאה תנועה ידנית תואמת. אם חיוב מחזורי ותנועה ידנית כבר קיימים לאותו חודש, ההוראה לא הושהתה — אך ייתכן שכבר נוצרה כפילות. ההערה ליד כל שורה מפרטת מה נמצא."+
+        return "נמצאו הוראות מחזוריות שבהן ייתכן שתנועה ידנית כבר מכסה מועד חיוב. כדי למנוע חיוב כפול, ההוראה המתאימה הושהתה ולא נוצר חיוב נוסף. פתח הגדרות > הוראות מחזוריות > קישור תנועה ידנית כדי לבדוק ולקשר את התנועה. במקרים שבהם כבר קיימות גם תנועה מחזורית וגם ידנית לאותו חודש, ייתכן שכבר נוצרה כפילות ויש לבדוק את שתי התנועות."+
                 (details==null||details.trim().isEmpty()?"":"\n\nפרטים לבדיקה:\n"+details)+
-                "\n\nבדוק את התנועות לפני הפעלה מחדש או שינוי של ההוראה.";
+                "\n\nאל תפעיל מחדש הוראה לפני שבדקת את התנועות.";
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");}
 
@@ -2350,7 +2350,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         JSONArray rules=root.getJSONArray("recurring");
         JSONObject settings=root.getJSONObject("settings");
         JSONObject iconImages=root.optJSONObject("icon_images");
-        int backupVersion=root.optInt("backup_version",1);
+        int backupVersion=root.optInt("backup_version",2);
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
@@ -2464,7 +2464,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(root.has("backup_version")) {
             Object versionValue=root.opt("backup_version");
             if(!(versionValue instanceof Number)||
-                    ((Number)versionValue).intValue()<2||
+                    ((Number)versionValue).intValue()<1||
                     ((Number)versionValue).intValue()>2)
                 throw new Exception("גרסת קובץ הגיבוי אינה נתמכת");
         }

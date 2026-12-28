@@ -221,6 +221,14 @@ public class BudgetDbInvariantTest {
 
         assertEquals("a current-version backup must preserve the exact next due date",
                 legacyLookingNext.toString(),db.recurringRule(ruleId).nextDue);
+
+        // A 2.8.23 backup has no backup_version marker. It must also be restored
+        // without guessing that its valid yearly date is an old monthly-to-yearly bug.
+        JSONObject unversioned=new JSONObject(backup);
+        unversioned.remove("backup_version");
+        db.importJson(unversioned.toString());
+        assertEquals("unversioned existing backups must not silently move annual charges",
+                legacyLookingNext.toString(),db.recurringRule(ruleId).nextDue);
     }
 
     @Test public void backupWithoutRecurringListIsRejectedBeforeRestore() throws Exception {

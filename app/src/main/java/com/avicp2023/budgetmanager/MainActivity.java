@@ -3285,7 +3285,11 @@ public class MainActivity extends Activity {
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
             String endDate=resolveRecurringEndDate(endControls,n,LocalDate.parse(n),existing!=null);
             if(endDate==null)return false;
-            if(endDate!=null&&!endDate.trim().isEmpty()&&
+            boolean recurringScheduleChanged=existing==null||
+                    !n.equals(existing.nextDue)||
+                    !frequencyCodes[freq.getSelectedItemPosition()].equals(existing.frequency)||
+                    !endDate.equals(existing.endDate==null?"":existing.endDate);
+            if(endDate!=null&&!endDate.trim().isEmpty()&&recurringScheduleChanged&&
                     LocalDate.parse(endDate).isBefore(LocalDate.parse(n))&&
                     !endBeforeNextConfirmed[0]) {
                 showTrackedAlert(new AlertDialog.Builder(this)
