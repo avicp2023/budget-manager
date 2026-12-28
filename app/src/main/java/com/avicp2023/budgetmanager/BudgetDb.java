@@ -290,7 +290,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     !correctedNext.isAfter(LocalDate.now());
             if(reviewBeforeCatchUp) {
                 update.put("active",0);update.put("pause_reason","REVIEW");
-                addPendingRecurringReview(database,id,corrected,0);
+                addPendingRecurringReview(database,id,correctedNext,0);
                 putSetting(database,"runtime_recurring_repair_review_pending","1");
             }
             String endText=row.getAsString("end_date");
