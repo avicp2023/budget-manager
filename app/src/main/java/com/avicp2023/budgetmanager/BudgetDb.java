@@ -449,6 +449,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalStateException(
                         "לא ניתן למחוק קטגוריה שמשמשת הוראה מחזורית פעילה או מושהית. יש לשנות או למחוק תחילה את ההוראה.");
             database.delete("categories","_id=?",new String[]{String.valueOf(id)});
+            pruneUnusedCategoryImages(database);
             database.setTransactionSuccessful();
         } finally {
             database.endTransaction();
