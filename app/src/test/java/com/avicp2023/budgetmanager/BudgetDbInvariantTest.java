@@ -1685,6 +1685,9 @@ public class BudgetDbInvariantTest {
 
         int expectedSkipped=RecurringDates.countOccurrencesThrough(firstDue,
                 dataStart.minusDays(1),"MONTHLY",firstDue);
+        // A first overdue rule intentionally triggers the device-clock guard.
+        // Confirm the clock so this test exercises the data-start boundary itself.
+        db.confirmRecurringClockReview();
         LocalDate expectedFirstEligible=firstDue;
         while(expectedFirstEligible.isBefore(dataStart))
             expectedFirstEligible=RecurringDates.next(expectedFirstEligible,"MONTHLY",firstDue);
