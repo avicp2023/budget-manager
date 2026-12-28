@@ -357,7 +357,12 @@ public class BudgetDb extends SQLiteOpenHelper {
         try(Cursor c=database.rawQuery("SELECT value FROM settings WHERE key='runtime_recurring_repair_review_details'",null)) {
             if(c.moveToFirst())details=c.getString(0);
         }
-        if(details==null||details.trim().isEmpty())return;
+        String repairPending="0";
+        try(Cursor c=database.rawQuery("SELECT value FROM settings WHERE key='runtime_recurring_repair_review_pending'",null)) {
+            if(c.moveToFirst())repairPending=c.getString(0);
+        }
+        boolean legacyMigrationReviewPending="1".equals(repairPending);
+        if((details==null||details.trim().isEmpty())&&!legacyMigrationReviewPending)return;
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery(
                 "SELECT _id,category_name,amount,next_due,COALESCE(note,''),frequency,start_date,anchor_date,schedule_start_date " +
@@ -384,7 +389,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             // writing a detail line. Its exact signature is a moved anchor after the
             // original start, next_due == schedule_start_date == anchor_date, plus a
             // prior recorded occurrence and an empty corrected slot.
-            if(!matched)matched=isUnambiguousLegacyFrequencyPause(database,row);
+            if(!matched&&legacyMigrationReviewPending)matched=isUnambiguousLegacyFrequencyPause(database,row);
 
             if(!matched)continue;
             int same=0;
