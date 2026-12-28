@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -1738,7 +1739,7 @@ public class BudgetDbInvariantTest {
             assertEquals(reference,c.getString(0));
         }
         try(Cursor c=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM category_images")) {
+                "SELECT COUNT(*) FROM category_images",null)) {
             assertTrue(c.moveToFirst());
             assertEquals("the category and all its rows should share one image blob",1,c.getInt(0));
         }
