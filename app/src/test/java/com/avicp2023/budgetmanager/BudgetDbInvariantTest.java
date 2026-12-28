@@ -41,6 +41,78 @@ public class BudgetDbInvariantTest {
         if(context!=null)context.deleteDatabase("budget_manager.db");
     }
 
+    @Test public void creatingRecurringRuleLinksExistingFirstManualEntryWithoutAddingDuplicate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",123,category,"תשלום שכבר הוזן",
+                firstDue.toString(),"כרטיס אשראי");
+
+        List<BudgetDb.ManualOccurrenceMatch> matches=
+                db.previewManualTransactionsForNewRecurring("EXPENSE",123,category,
+                        firstDue.toString(),"MONTHLY");
+        assertEquals("the same-day manual payment must be offered for the first due date",
+                1,matches.size());
+        assertEquals(manualId,matches.get(0).transactionId);
+        assertEquals(firstDue.toString(),matches.get(0).matchedDue);
+
+        long returnedTransactionId=db.addTransactionWithRecurring("EXPENSE",123,category,
+                "תשלום חודשי",firstDue.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,manualId);
+        assertEquals("linking should reuse the existing transaction ID",manualId,returnedTransactionId);
+
+        long ruleId;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(c.moveToFirst());
+            ruleId=c.getLong(0);
+            assertTrue("the existing manual row must now belong to the new rule",ruleId>0);
+            assertEquals(firstDue.toString(),c.getString(1));
+        }
+        assertEquals("the next date should be the next monthly occurrence",
+                firstDue.plusMonths(1).toString(),db.recurringRule(ruleId).nextDue);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE type='EXPENSE' AND amount=123 AND category_id=? AND date=?",
+                new String[]{String.valueOf(category.id),firstDue.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("creating the rule must not add a second row for the same payment",
+                    1,c.getInt(0));
+        }
+
+        db.processRecurring();
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("processing after creation must not duplicate the linked first occurrence",
+                    1,c.getInt(0));
+        }
+    }
+
+    @Test public void creatingRecurringRuleRejectsManualTransactionOutsideFirstPeriodAtomically() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",123,category,"תשלום ישן",
+                firstDue.minusMonths(2).toString(),"כרטיס אשראי");
+        try {
+            db.addTransactionWithRecurring("EXPENSE",123,category,"תשלום חודשי",
+                    firstDue.toString(),"כרטיס אשראי","MONTHLY","","NONE",0,manualId);
+        } catch(IllegalStateException expected) {
+            try(Cursor c=db.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM recurring",null)) {
+                assertTrue(c.moveToFirst());
+                assertEquals("the invalid link must not leave a new recurring rule",0,c.getInt(0));
+            }
+            try(Cursor c=db.getReadableDatabase().rawQuery(
+                    "SELECT recurring_id FROM transactions WHERE _id=?",
+                    new String[]{String.valueOf(manualId)})) {
+                assertTrue(c.moveToFirst());
+                assertEquals("the existing transaction must remain unchanged",0,c.getLong(0));
+            }
+            return;
+        }
+        throw new AssertionError("a manual transaction outside the first period must be rejected");
+    }
+
     @Test public void linksManualTransactionToExistingWeeklyRecurringInstructionWithoutDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(1);

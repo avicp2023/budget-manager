@@ -1407,16 +1407,19 @@ public class MainActivity extends Activity {
             recurrenceOptions.addView(fieldLabel("תדירות"));
             recurrenceOptions.addView(repeatFrequency);
             endControls=addRecurringEndControls(recurrenceOptions,date);
-            if(existing!=null&&existing.recurringId==0) {
+            if(existing==null||existing.recurringId==0) {
                 linkMatchingManual=new CheckBox(this);
-                linkMatchingManual.setText("לשייך תנועות ידניות קיימות שמתאימות להוראה");
+                linkMatchingManual.setText(existing==null
+                        ?"לבדוק תנועה ידנית קיימת למועד הראשון"
+                        :"לשייך תנועות ידניות קיימות שמתאימות להוראה");
                 linkMatchingManual.setTextSize(12);
                 linkMatchingManual.setTextColor(Color.rgb(29,67,119));
                 linkMatchingManual.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(31,103,210)));
                 linkMatchingManual.setChecked(true);
                 recurrenceOptions.addView(linkMatchingManual,params(-1,-2,0,7,0,0));
-                recurrenceOptions.addView(text(
-                        "כברירת מחדל יישויכו תנועות ידניות עם אותו סוג, קטגוריה וסכום בתקופות החיוב המתאימות, גם אם התיאור שונה. בדוק את מספר התנועות לפני השמירה; אפשר לבטל סימון אם הן אינן חלק מאותה סדרה.",
+                recurrenceOptions.addView(text(existing==null
+                        ?"אם כבר קיימת תנועה ידנית באותו סוג, קטגוריה וסכום בתקופת החיוב הראשונה, תוצג אפשרות לקשר אותה במקום ליצור תנועה כפולה. אפשר לבחור במפורש ליצור חיוב נוסף אם מדובר בהוצאה נפרדת."
+                        :"כברירת מחדל יישויכו תנועות ידניות עם אותו סוג, קטגוריה וסכום בתקופות החיוב המתאימות, גם אם התיאור שונה. בדוק את מספר התנועות לפני השמירה; אפשר לבטל סימון אם הן אינן חלק מאותה סדרה.",
                         10,Color.rgb(103,122,148),false),params(-1,-2,0,1,0,0));
                 linkMatchingPreview=text("מחשב כמה תנועות קיימות ניתן לשייך...",10,
                         Color.rgb(45,92,158),true);
@@ -1463,7 +1466,7 @@ public class MainActivity extends Activity {
                 selectedManualTransactionIds.clear();
                 refreshManualRecurringLinkPreview(manualLinkPreview,
                     amount,note,cat,date,frequencyChoice,selectedEndControls,
-                    linkMatchingManualToggle,recurringToggle,existing.id,type);
+                    linkMatchingManualToggle,recurringToggle,existing==null?0:existing.id,type);
             };
             android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -1531,13 +1534,15 @@ public class MainActivity extends Activity {
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
-            if(existing!=null&&existing.recurringId==0&&makeRecurring&&
+            if((existing==null||existing.recurringId==0)&&makeRecurring&&
                     linkManualTransactions&&!linkConfirmationAccepted[0]) {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
                 String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
                 if(endDate==null)return false;
-                List<BudgetDb.ManualOccurrenceMatch> matches=db.previewMatchingManualOccurrenceDetails(
-                        existing.id,type,value,selected.id,dt,frequency,description,endDate);
+                List<BudgetDb.ManualOccurrenceMatch> matches=existing==null
+                        ?db.previewManualTransactionsForNewRecurring(type,value,selected,dt,frequency)
+                        :db.previewMatchingManualOccurrenceDetails(
+                                existing.id,type,value,selected.id,dt,frequency,description,endDate);
                 if(!matches.isEmpty()) {
                     String[] labels=new String[matches.size()];
                     boolean[] selectedChoices=new boolean[matches.size()];
@@ -1554,7 +1559,9 @@ public class MainActivity extends Activity {
                         selectedChoices[i]=match.amount==value&&preselectedDueDates.add(match.matchedDue);
                     }
                     showTrackedAlert(new AlertDialog.Builder(this)
-                            .setTitle("בחירת תנועות לשיוך — אחת לכל מועד חיוב")
+                            .setTitle(existing==null
+                                    ?"האם לקשר תנועה קיימת למועד הראשון?"
+                                    :"בחירת תנועות לשיוך — אחת לכל מועד חיוב")
                             .setMultiChoiceItems(labels,selectedChoices,(dialog,which,isChecked)->{
                                 if(isChecked) {
                                     String selectedDue=matches.get(which).matchedDue;
@@ -1569,13 +1576,28 @@ public class MainActivity extends Activity {
                                 selectedChoices[which]=isChecked;
                             })
                             .setNegativeButton("ביטול",null)
-                            .setPositiveButton("אישור בחירה",(dialog,which)->{
+                            .setPositiveButton(existing==null?"אישור":"אישור בחירה",(dialog,which)->{
                                 selectedManualTransactionIds.clear();
                                 for(int i=0;i<matches.size();i++)
                                     if(selectedChoices[i])selectedManualTransactionIds.add(matches.get(i).transactionId);
-                                linkConfirmationAccepted[0]=true;
-                                toast("נבחרו "+selectedManualTransactionIds.size()+
-                                        " תנועות לשיוך. לחץ שוב על שמירה להשלמת הפעולה.");
+                                if(existing==null&&selectedManualTransactionIds.isEmpty()) {
+                                    showTrackedAlert(new AlertDialog.Builder(this)
+                                            .setTitle("לא נבחרה תנועה לקישור")
+                                            .setMessage("שמירת ההוראה תיצור תנועה מחזורית חדשה בנוסף לתנועות הידניות שנמצאו. האם מדובר בתשלום נפרד ולא באותה הוצאה?")
+                                            .setNegativeButton("חזרה לבחירה",null)
+                                            .setPositiveButton("כן, ליצור חיוב נוסף",(confirm,choice)->{
+                                                linkConfirmationAccepted[0]=true;
+                                                toast("אושר ליצור תנועה נוספת. לחץ שוב על שמירה.");
+                                            }).create());
+                                } else {
+                                    linkConfirmationAccepted[0]=true;
+                                    if(existing==null) {
+                                        toast("התנועה הקיימת נבחרה לקישור. לחץ שוב על שמירה כדי להשתמש בה כמועד הראשון.");
+                                    } else {
+                                        toast("נבחרו "+selectedManualTransactionIds.size()+
+                                                " תנועות לשיוך. לחץ שוב על שמירה להשלמת הפעולה.");
+                                    }
+                                }
                             })
                             .create());
                     return false;
@@ -1604,9 +1626,18 @@ public class MainActivity extends Activity {
                 if(endDate==null)return false;
                 String endMode=recurringEndMode(selectedEndControls);
                 int durationMonths=recurringDurationMonths(selectedEndControls);
-                if(existing==null)db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
-                        frequency,endDate,endMode,durationMonths);
-                else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
+                if(existing==null) {
+                    long existingManualId=0;
+                    if(linkManualTransactions&&!selectedManualTransactionIds.isEmpty()) {
+                        if(selectedManualTransactionIds.size()!=1) {
+                            toast("אפשר לבחור תנועה ידנית אחת בלבד עבור המועד הראשון.");
+                            return false;
+                        }
+                        existingManualId=selectedManualTransactionIds.iterator().next();
+                    }
+                    db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
+                            frequency,endDate,endMode,durationMonths,existingManualId);
+                } else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
                         frequency,endDate,endMode,durationMonths,
                         linkManualTransactions?selectedManualTransactionIds:java.util.Collections.emptySet());
                 processRecurringInBackground();
@@ -1614,8 +1645,10 @@ public class MainActivity extends Activity {
             else db.updateTransaction(existing.id,type,value,selected,description,dt,pay);
             toast(existing!=null&&existing.recurringId>0&&applyToFuture
                     ?"התנועה והחיובים הבאים עודכנו"
-                    :makeRecurring?"התנועה נשמרה כהוראה מחזורית"
-                    :(existing==null?"התנועה נשמרה":"התנועה עודכנה"));
+                    :makeRecurring&&existing==null&&!selectedManualTransactionIds.isEmpty()
+                            ?"ההוראה נשמרה והתנועה הידנית הקיימת קושרה אליה"
+                            :makeRecurring?"התנועה נשמרה כהוראה מחזורית"
+                            :(existing==null?"התנועה נשמרה":"התנועה עודכנה"));
             render();
             return true;
         });
@@ -1636,11 +1669,15 @@ public class MainActivity extends Activity {
             String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
             String resolvedEnd=resolveRecurringEndDate(endControls,isoDate,LocalDate.parse(isoDate));
             if(resolvedEnd==null){preview.setText("בדוק את תאריך הסיום או את משך ההוראה.");return;}
-            List<BudgetDb.ManualOccurrenceMatch> matches=db.previewMatchingManualOccurrenceDetails(
-                    firstTransactionId,transactionType,cents,selected.id,isoDate,
-                    frequencyCode,note.getText().toString().trim(),resolvedEnd);
+            List<BudgetDb.ManualOccurrenceMatch> matches=firstTransactionId>0
+                    ?db.previewMatchingManualOccurrenceDetails(firstTransactionId,transactionType,cents,
+                            selected.id,isoDate,frequencyCode,note.getText().toString().trim(),resolvedEnd)
+                    :db.previewManualTransactionsForNewRecurring(transactionType,cents,selected,
+                            isoDate,frequencyCode);
             if(matches.isEmpty()) {
-                preview.setText("לא נמצאו תנועות ידניות נוספות בתקופות החיוב המתאימות.");
+                preview.setText(firstTransactionId>0
+                        ?"לא נמצאו תנועות ידניות נוספות בתקופות החיוב המתאימות."
+                        :"לא נמצאה תנועה ידנית קיימת שמתאימה למועד הראשון.");
             } else {
                 StringBuilder details=new StringBuilder("נמצאו ").append(matches.size())
                         .append(" תנועות מועמדות. לפני השמירה תוכל לבחור כל תנועה בנפרד:");
