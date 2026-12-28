@@ -41,6 +41,40 @@ public class BudgetDbInvariantTest {
         if(context!=null)context.deleteDatabase("budget_manager.db");
     }
 
+    @Test public void linksManualTransactionToExistingWeeklyRecurringInstructionWithoutDuplicate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long ruleId=db.addRecurring("EXPENSE",137,category,"בדיקת קישור",
+                "כרטיס אשראי","WEEKLY",due.toString(),"","NONE",0);
+        LocalDate manualDate=due.minusDays(2);
+        long transactionId=db.addTransaction("EXPENSE",137,category,
+                "תנועה ידנית לבדיקה",manualDate.toString(),"כרטיס אשראי");
+
+        List<BudgetDb.ManualOccurrenceMatch> matches=
+                db.previewManualTransactionsForRecurring(ruleId);
+        assertEquals("the manual payment before the due date must be offered",1,matches.size());
+        assertEquals(transactionId,matches.get(0).transactionId);
+        assertEquals(due.toString(),matches.get(0).matchedDue);
+
+        db.linkManualTransactionToRecurring(ruleId,transactionId,due.toString());
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,recurring_due FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(transactionId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(ruleId,c.getLong(0));
+            assertEquals(due.toString(),c.getString(1));
+        }
+
+        // Processing the now-due rule must see the linked row and not insert a duplicate.
+        db.processRecurring();
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
+    }
+
     @Test public void restoreDoesNotReuseIdsReferencedByHistoricalRows() throws Exception {
         BudgetDb.Category base=db.categories("EXPENSE").get(0);
         long oldCategoryId=db.addCategory("קטגוריה זמנית","📦","EXPENSE",0,0,0);
