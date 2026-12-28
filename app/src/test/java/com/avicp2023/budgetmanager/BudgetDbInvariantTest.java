@@ -215,6 +215,33 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("a recurring rule with unresolved due dates must not be edited");
     }
 
+    @Test public void upgradeRecognizesLegacyAutomaticPauseUsingInstructionNoteAndLinkResumesIt() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long manualId=db.addTransaction("EXPENSE",350000,category,"שכירות ששולמה ידנית",
+                due.toString(),"מזומן");
+        long ruleId=db.addRecurring("EXPENSE",350000,category,"שכירות קבועה",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+        db.toggleRecurring(ruleId,false);
+        db.setSetting("runtime_recurring_repair_review_pending","1");
+        db.setSetting("runtime_recurring_repair_review_details",
+                "שכירות קבועה — 3500.00 ₪ — מועד לבדיקה: "+due+" — ההוראה הושהתה כדי למנוע חיוב כפול.");
+
+        db.onUpgrade(db.getWritableDatabase(),13,14);
+
+        assertFalse(db.recurringRule(ruleId).active);
+        assertEquals("REVIEW",db.recurringRule(ruleId).pauseReason);
+        assertEquals(1,db.pendingRecurringReviewCount());
+
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString());
+
+        assertTrue("linking the matching manual payment resumes an automatically paused rule",
+                db.recurringRule(ruleId).active);
+        assertEquals("NONE",db.recurringRule(ruleId).pauseReason);
+        assertEquals(0,db.pendingRecurringReviewCount());
+        assertEquals(due.plusMonths(1).toString(),db.recurringRule(ruleId).nextDue);
+    }
+
     @Test public void creatingRecurringRuleLinksExistingFirstManualEntryWithoutAddingDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDue=LocalDate.now();
