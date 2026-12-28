@@ -152,7 +152,6 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(!hasColumn(db,"recurring","pause_reason"))
                 db.execSQL("ALTER TABLE recurring ADD COLUMN pause_reason TEXT NOT NULL DEFAULT 'USER'");
             db.execSQL("CREATE TABLE IF NOT EXISTS recurring_pending_reviews (_id INTEGER PRIMARY KEY AUTOINCREMENT, recurring_id INTEGER NOT NULL, due_date TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT '', candidate_count INTEGER NOT NULL DEFAULT 0, UNIQUE(recurring_id,due_date))");
-            migrateLegacyAutomaticPauseReasons(db);
         }
         if (oldVersion < 2) {
             ensureSeed(db, "השקעות", "📈", "EXPENSE");
@@ -205,6 +204,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
         if (oldVersion < 13 && newVersion >= 13) {
             migrateCategoryImageStorage(db);
+        }
+        if(oldVersion<14) {
+            migrateLegacyAutomaticPauseReasons(db);
         }
     }
 
@@ -348,7 +350,13 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(!hasColumn(database,"recurring","active")||
                 !hasColumn(database,"recurring","category_name")||
                 !hasColumn(database,"recurring","amount")||
-                !hasColumn(database,"recurring","next_due"))return;
+                !hasColumn(database,"recurring","next_due")||
+                !hasColumn(database,"recurring","note")||
+                !hasColumn(database,"recurring","frequency")||
+                !hasColumn(database,"recurring","start_date")||
+                !hasColumn(database,"recurring","anchor_date")||
+                !hasColumn(database,"recurring","schedule_start_date")||
+                !hasColumn(database,"recurring","pause_reason"))return;
         try(Cursor settingsTable=database.rawQuery(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'",null)) {
             if(!settingsTable.moveToFirst())return;
