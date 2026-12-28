@@ -290,6 +290,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     !correctedNext.isAfter(LocalDate.now());
             if(reviewBeforeCatchUp) {
                 update.put("active",0);update.put("pause_reason","REVIEW");
+                addPendingRecurringReview(database,id,corrected,0);
                 putSetting(database,"runtime_recurring_repair_review_pending","1");
             }
             String endText=row.getAsString("end_date");
@@ -1790,6 +1791,15 @@ public class BudgetDb extends SQLiteOpenHelper {
                     rule.note,due.toString(),rule.payment,recurringId,due.toString());
             if(inserted<=0)throw new IllegalStateException("לא ניתן לרשום את החיוב הנפרד.");
             database.delete("recurring_pending_reviews","recurring_id=? AND due_date=?",new String[]{String.valueOf(recurringId),due.toString()});
+            if(!rule.active&&"REVIEW".equals(rule.pauseReason)) {
+                LocalDate currentNext=LocalDate.parse(rule.nextDue),resumedNext=currentNext;
+                if(!currentNext.isAfter(due))
+                    resumedNext=nextDate(due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue));
+                boolean ended=rule.endDate!=null&&!rule.endDate.trim().isEmpty()&&resumedNext.isAfter(LocalDate.parse(rule.endDate));
+                ContentValues resume=new ContentValues();resume.put("active",ended?0:1);
+                resume.put("pause_reason",ended?"ENDED":"NONE");resume.put("next_due",resumedNext.toString());
+                database.update("recurring",resume,"_id=?",new String[]{String.valueOf(recurringId)});
+            }
             database.setTransactionSuccessful();
         } finally { database.endTransaction(); }
     }
@@ -1990,6 +2000,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     !corrected.isAfter(LocalDate.now());
             if(reviewBeforeCatchUp) {
                 update.put("active",0);update.put("pause_reason","REVIEW");
+                addPendingRecurringReview(database,id,corrected,0);
                 putSetting(database,"runtime_recurring_repair_review_pending","1");
             }
             String end=row.getAsString("end_date");
@@ -2008,31 +2019,80 @@ public class BudgetDb extends SQLiteOpenHelper {
      * contain a matching manual transaction and request an explicit review.
      */
     private void pauseAmbiguousOverdueRecurringRules(SQLiteDatabase database) {
+        LocalDate today=LocalDate.now();
         List<ContentValues> candidates=new ArrayList<>();
-        try(Cursor c=database.rawQuery("SELECT _id,type,amount,category_id,category_name,frequency,next_due,anchor_date,end_date FROM recurring WHERE active=1 ORDER BY _id",null)) {
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,type,amount,category_id,category_name,COALESCE(note,''),frequency,next_due,anchor_date,end_date " +
+                        "FROM recurring WHERE active=1 AND frequency IN ('YEARLY','BIMONTHLY') ORDER BY _id",null)) {
             while(c.moveToNext()) {
-                ContentValues row=new ContentValues();row.put("id",c.getLong(0));row.put("type",c.getString(1));row.put("amount",c.getLong(2));
-                row.put("category_id",c.getLong(3));row.put("category_name",c.getString(4));row.put("frequency",c.getString(5));
-                row.put("next_due",c.getString(6));row.put("anchor_date",c.getString(7));row.put("end_date",c.getString(8));candidates.add(row);
+                ContentValues row=new ContentValues();
+                row.put("id",c.getLong(0));row.put("type",c.getString(1));row.put("amount",c.getLong(2));
+                row.put("category_id",c.getLong(3));row.put("category_name",c.getString(4));
+                row.put("note",c.getString(5));row.put("frequency",c.getString(6));
+                row.put("next_due",c.getString(7));row.put("anchor_date",c.getString(8));
+                row.put("end_date",c.getString(9));candidates.add(row);
             }
         }
-        LocalDate today=LocalDate.now();
+        boolean reviewNeeded=false;
+        List<String> reviewDetails=new ArrayList<>();
         for(ContentValues row:candidates) {
-            long id=row.getAsLong("id");String frequency=row.getAsString("frequency");LocalDate due,anchor;
-            try{due=LocalDate.parse(row.getAsString("next_due"));anchor=parseAnchor(row.getAsString("anchor_date"),row.getAsString("next_due"));}
-            catch(Exception invalid){continue;}
+            long id=row.getAsLong("id");String type=row.getAsString("type"),frequency=row.getAsString("frequency");
+            long amount=row.getAsLong("amount"),categoryId=row.getAsLong("category_id");
+            String label=row.getAsString("note");
+            if(label==null||label.trim().isEmpty())label=row.getAsString("category_name");
+
+            // Preserve warnings for manual/recurring duplicate pairs already recorded
+            // in completed periods. These do not pause future recurring charges.
+            try(Cursor duplicates=database.rawQuery(
+                    "SELECT manual.date,COALESCE(manual.note,'')," +
+                            "COALESCE(NULLIF(generated.recurring_due,''),generated.date) " +
+                            "FROM transactions generated JOIN transactions manual ON " +
+                            "manual.recurring_id=0 AND manual.type=generated.type AND " +
+                            "manual.amount=generated.amount AND manual.category_id=generated.category_id AND " +
+                            "substr(manual.date,1,7)=substr(COALESCE(NULLIF(generated.recurring_due,''),generated.date),1,7) " +
+                            "WHERE generated.recurring_id=? AND " +
+                            "COALESCE(NULLIF(generated.recurring_due,''),generated.date)<=? " +
+                            "ORDER BY generated.date,manual.date LIMIT 100",
+                    new String[]{String.valueOf(id),today.toString()})) {
+                while(duplicates.moveToNext()) {
+                    String manualNote=duplicates.getString(1);
+                    if(manualNote==null||manualNote.trim().isEmpty())manualNote="ללא תיאור";
+                    reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
+                            " ₪ — חיוב מחזורי: "+duplicates.getString(2)+
+                            ", תנועה ידנית: "+duplicates.getString(0)+" ("+manualNote+") — "+
+                            "נמצאה התאמה לחיוב שכבר נרשם; יש לבדוק אם מדובר בכפילות.");
+                    reviewNeeded=true;
+                }
+            }
+
+            LocalDate due,anchor;
+            try { due=LocalDate.parse(row.getAsString("next_due"));
+                anchor=parseAnchor(row.getAsString("anchor_date"),row.getAsString("next_due")); }
+            catch(Exception invalid) { continue; }
             String endText=row.getAsString("end_date");LocalDate end=null;
-            try{if(endText!=null&&!endText.trim().isEmpty())end=LocalDate.parse(endText);}catch(Exception invalid){continue;}
+            try { if(endText!=null&&!endText.trim().isEmpty())end=LocalDate.parse(endText); }
+            catch(Exception invalid) { continue; }
             int advanced=0;
             while(!due.isAfter(today)&&(end==null||!due.isAfter(end))&&advanced<MAX_RECURRING_CATCH_UP_PER_RULE) {
                 if(!hasRecurringChargeInPeriod(database,id,due,frequency,-1)) {
-                    List<ContentValues> matches=findManualTransactionsForDue(database,row.getAsString("type"),row.getAsLong("amount"),
-                            row.getAsLong("category_id"),row.getAsString("category_name"),due,frequency,anchor);
-                    if(!matches.isEmpty())addPendingRecurringReview(database,id,due,matches.size());
+                    List<ContentValues> matches=findManualTransactionsForDue(database,type,amount,
+                            categoryId,row.getAsString("category_name"),due,frequency,anchor);
+                    if(!matches.isEmpty()) {
+                        addPendingRecurringReview(database,id,due,matches.size());
+                        reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
+                                " ₪ — מועד לבדיקה: "+due+" — ההוראה ממשיכה לפעול; יש לבחור אם לקשר את התנועה או לרשום תשלום נפרד.");
+                        reviewNeeded=true;
+                    }
                 }
-                LocalDate following=nextDate(due,frequency,anchor);if(!following.isAfter(due))break;
+                LocalDate following=nextDate(due,frequency,anchor);
+                if(!following.isAfter(due))break;
                 due=following;advanced++;
             }
+        }
+        if(reviewNeeded) {
+            putSetting(database,"runtime_recurring_repair_review_pending","1");
+            putSetting(database,"runtime_recurring_repair_review_details",
+                    android.text.TextUtils.join("\n",reviewDetails));
         }
     }
 
