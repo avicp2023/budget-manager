@@ -3408,6 +3408,11 @@ public class MainActivity extends Activity {
     }
 
     private void showRecurringDialog(String type,BudgetDb.RecurringRule existing) {
+        if(existing!=null&&db.hasPendingRecurringReviews(existing.id)) {
+            toast("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
+            showPendingRecurringReviewDialog();
+            return;
+        }
         List<BudgetDb.Category> cats=db.categories(type);
         if(existing!=null) {
             boolean found=false;
