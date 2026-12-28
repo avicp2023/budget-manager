@@ -1661,6 +1661,105 @@ public class BudgetDbInvariantTest {
         }
     }
 
+
+    @Test public void recurringChargesBeforeDataStartAreSkippedWithAnExplicitReview() {
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusMonths(6).withDayOfMonth(2);
+        LocalDate dataStart=today.minusMonths(3).withDayOfMonth(15);
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        db.setDataStartDate(dataStart.toString());
+        long ruleId=db.addRecurring("EXPENSE",12500,category,"בדיקת גבול נתונים",
+                "כרטיס אשראי","MONTHLY",firstDue.toString(),"","NONE",0);
+
+        int expectedSkipped=RecurringDates.countOccurrencesThrough(firstDue,
+                dataStart.minusDays(1),"MONTHLY",firstDue);
+        LocalDate expectedFirstEligible=firstDue;
+        while(expectedFirstEligible.isBefore(dataStart))
+            expectedFirstEligible=RecurringDates.next(expectedFirstEligible,"MONTHLY",firstDue);
+
+        db.processRecurring();
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),COALESCE(SUM(CASE WHEN date<? THEN 1 ELSE 0 END),0) "+
+                        "FROM transactions WHERE recurring_id=?",
+                new String[]{dataStart.toString(),String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(0,c.getInt(1));
+            assertEquals(RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,
+                    "MONTHLY",firstDue),c.getInt(0));
+        }
+        assertTrue("the data-start boundary must be explained to the user",
+                db.shouldPromptRecurringDataStartReview());
+        String message=db.recurringDataStartReviewMessage();
+        assertTrue(message.contains("דולגו "+expectedSkipped+" מועדים"));
+        assertTrue(message.contains(DateFormats.display(firstDue.toString())));
+        assertTrue(message.contains(DateFormats.display(expectedFirstEligible.toString())));
+        db.acknowledgeRecurringDataStartReview();
+        assertFalse(db.shouldPromptRecurringDataStartReview());
+        assertEquals(expectedFirstEligible.plusMonths(
+                RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,"MONTHLY",firstDue)),
+                LocalDate.parse(db.recurringRule(ruleId).nextDue));
+    }
+
+    @Test public void customCategoryImagesAreStoredOnceAndBackupRoundTrips() throws Exception {
+        String image="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{1,2,3,4,5,6,7,8},android.util.Base64.NO_WRAP);
+        long categoryId=db.addCategory("קטגוריית תמונה",""+image,"EXPENSE",0,0,0);
+        BudgetDb.Category category=findCategory(categoryId);
+        db.addTransaction("EXPENSE",1000,category,"תנועה ראשונה",
+                LocalDate.now().toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",2000,category,"תנועה שנייה",
+                LocalDate.now().plusDays(1).toString(),"כרטיס אשראי");
+        long ruleId=db.addRecurring("EXPENSE",3000,category,"הוראה עם תמונה",
+                "כרטיס אשראי","MONTHLY",LocalDate.now().plusMonths(1).toString(),"","NONE",0);
+
+        String reference;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT icon FROM categories WHERE _id=?",
+                new String[]{String.valueOf(categoryId)})) {
+            assertTrue(c.moveToFirst());
+            reference=c.getString(0);
+        }
+        assertTrue(reference.startsWith("IMGREF:"));
+        assertFalse(reference.startsWith("IMG:"));
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),COUNT(DISTINCT category_icon),MIN(category_icon) "+
+                        "FROM transactions WHERE category_id=?",
+                new String[]{String.valueOf(categoryId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(2,c.getInt(0));
+            assertEquals(1,c.getInt(1));
+            assertEquals(reference,c.getString(2));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT category_icon FROM recurring WHERE _id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(reference,c.getString(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM category_images")) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the category and all its rows should share one image blob",1,c.getInt(0));
+        }
+        assertEquals(image,findCategory(categoryId).icon);
+        assertEquals(image,db.transactions("תנועה ראשונה","ALL").get(0).categoryIcon);
+        assertEquals(image,db.recurringRule(ruleId).categoryIcon);
+
+        String backup=db.exportJson();
+        assertEquals("backup keeps a single copy of each unique image",1,
+                new JSONObject(backup).getJSONObject("icon_images").length());
+        db.importJson(backup);
+        assertEquals(image,findCategory(categoryId).icon);
+        assertEquals(image,db.transactions("תנועה ראשונה","ALL").get(0).categoryIcon);
+        assertEquals(image,db.recurringRule(ruleId).categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM category_images")) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
+    }
+
     private BudgetDb.Category findCategory(long id) {
         for(BudgetDb.Category category:db.categories("ALL"))
             if(category.id==id)return category;
