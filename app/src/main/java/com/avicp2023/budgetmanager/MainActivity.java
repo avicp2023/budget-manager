@@ -99,11 +99,13 @@ public class MainActivity extends Activity {
                 recurringProcessing.set(false);
                 final boolean reviewPending=db!=null&&db.shouldPromptRecurringClockReview();
                 final boolean repairReviewPending=db!=null&&db.shouldPromptRecurringRepairReview();
+                final boolean dataStartReviewPending=db!=null&&db.shouldPromptRecurringDataStartReview();
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()||locked)return;
                     if(root!=null)render();
                     if(reviewPending)showRecurringClockReviewDialog();
                     else if(repairReviewPending)showRecurringRepairReviewDialog();
+                    else if(dataStartReviewPending)showRecurringDataStartReviewDialog();
                 });
             }
         },"budget-recurring-processing");
@@ -121,7 +123,12 @@ public class MainActivity extends Activity {
                 .setPositiveButton("התאריך נכון — המשך",(d,w)->{
                     db.confirmRecurringClockReview();processRecurringInBackground();
                 }).create();
-        trackDialog(dialog,()->clockReviewDialogVisible=false);
+        trackDialog(dialog,()->{
+            clockReviewDialogVisible=false;
+            if(isFinishing()||isDestroyed()||locked||db==null)return;
+            if(db.shouldPromptRecurringRepairReview())showRecurringRepairReviewDialog();
+            else if(db.shouldPromptRecurringDataStartReview())showRecurringDataStartReviewDialog();
+        });
         dialog.show();
     }
 
@@ -134,7 +141,27 @@ public class MainActivity extends Activity {
                 .setMessage(db.recurringRepairReviewMessage())
                 .setPositiveButton("הבנתי",(d,w)->db.acknowledgeRecurringRepairReview())
                 .create();
-        trackDialog(dialog,()->recurringRepairReviewDialogVisible=false);
+        trackDialog(dialog,()->{
+            recurringRepairReviewDialogVisible=false;
+            if(isFinishing()||isDestroyed()||locked||db==null)return;
+            if(db.shouldPromptRecurringDataStartReview())showRecurringDataStartReviewDialog();
+        });
+        dialog.show();
+    }
+
+
+    private boolean recurringDataStartReviewDialogVisible=false;
+    private void showRecurringDataStartReviewDialog() {
+        if(recurringDataStartReviewDialogVisible||locked||isFinishing()||isDestroyed()||db==null||
+                !db.shouldPromptRecurringDataStartReview())return;
+        recurringDataStartReviewDialogVisible=true;
+        AlertDialog dialog=new AlertDialog.Builder(this)
+                .setTitle("מועדי חיוב לפני תחילת הנתונים")
+                .setMessage(db.recurringDataStartReviewMessage())
+                .setCancelable(false)
+                .setPositiveButton("הבנתי",(d,w)->db.acknowledgeRecurringDataStartReview())
+                .create();
+        trackDialog(dialog,()->recurringDataStartReviewDialogVisible=false);
         dialog.show();
     }
 
@@ -2595,6 +2622,7 @@ public class MainActivity extends Activity {
                                         db.setDataStartDate(selected.toString());
                                         toast("תאריך תחילת הנתונים עודכן. שום תנועה לא נמחקה.");
                                         render();
+                                        processRecurringInBackground();
                                     } catch(Exception e) {
                                         showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן לשמור את התאריך")
                                                 .setMessage(e.getMessage()==null?"תאריך לא תקין":e.getMessage())

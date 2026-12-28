@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -258,13 +259,23 @@ public class BudgetDbInvariantTest {
         db.importJson(backup);
 
         try(Cursor c=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*) FROM transactions WHERE category_id=? AND category_icon=?",
-                new String[]{String.valueOf(categoryId),image})) {
+                "SELECT COUNT(*),COUNT(DISTINCT category_icon),MIN(category_icon) "+
+                        "FROM transactions WHERE category_id=?",
+                new String[]{String.valueOf(categoryId)})) {
             assertTrue(c.moveToFirst());
             assertEquals("all historical transaction icons must be restored",80,c.getInt(0));
+            assertEquals("all historical rows should point to one shared image",1,c.getInt(1));
+            assertTrue(c.getString(2).startsWith("IMGREF:"));
         }
         assertEquals("the category image itself must also be restored",image,
                 findCategory(categoryId).icon);
+        List<BudgetDb.TransactionRecord> restoredRows=db.transactions("תנועה 0","ALL");
+        assertEquals(1,restoredRows.size());
+        assertEquals(image,restoredRows.get(0).categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
     }
 
     @Test public void versionedCurrentBackupDoesNotRunLegacyYearlyScheduleRepair() throws Exception {
@@ -1357,7 +1368,7 @@ public class BudgetDbInvariantTest {
         SQLiteDatabase legacy=context.openOrCreateDatabase("budget_manager.db",0,null);
         try {
             // Keep the current complete schema, but mark it as an installed v2.8.18
-            // database so opening BudgetDb must execute the real v11 -> v12 upgrade.
+            // database so opening BudgetDb must execute the v11 -> v13 upgrades.
             legacy.setVersion(11);
         } finally {
             legacy.close();
@@ -1366,8 +1377,8 @@ public class BudgetDbInvariantTest {
         db=new BudgetDb(context);
         SQLiteDatabase upgraded=db.getWritableDatabase();
 
-        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v12",
-                12,upgraded.getVersion());
+        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v13",
+                13,upgraded.getVersion());
         assertEquals("the migration must clamp the stored future data baseline",
                 today.toString(),db.getSetting("data_start_date",""));
     }
@@ -1658,6 +1669,197 @@ public class BudgetDbInvariantTest {
                 new String[]{String.valueOf(id)})) {
             assertTrue(c.moveToFirst());
             assertEquals("שם חדש",c.getString(0));
+        }
+    }
+
+
+    @Test public void recurringChargesBeforeDataStartAreSkippedWithAnExplicitReview() {
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusMonths(6).withDayOfMonth(2);
+        LocalDate dataStart=today.minusMonths(3).withDayOfMonth(15);
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        db.setDataStartDate(dataStart.toString());
+        long ruleId=db.addRecurring("EXPENSE",12500,category,"בדיקת גבול נתונים",
+                "כרטיס אשראי","MONTHLY",firstDue.toString(),"","NONE",0);
+
+        int expectedSkipped=RecurringDates.countOccurrencesThrough(firstDue,
+                dataStart.minusDays(1),"MONTHLY",firstDue);
+        // A first overdue rule intentionally triggers the device-clock guard.
+        // Confirm the clock so this test exercises the data-start boundary itself.
+        db.confirmRecurringClockReview();
+        LocalDate expectedFirstEligible=firstDue;
+        while(expectedFirstEligible.isBefore(dataStart))
+            expectedFirstEligible=RecurringDates.next(expectedFirstEligible,"MONTHLY",firstDue);
+
+        db.processRecurring();
+
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),COALESCE(SUM(CASE WHEN date<? THEN 1 ELSE 0 END),0) "+
+                        "FROM transactions WHERE recurring_id=?",
+                new String[]{dataStart.toString(),String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(0,c.getInt(1));
+            assertEquals("only due dates on or after the data-start boundary should be generated",
+                    RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,
+                            "MONTHLY",firstDue),c.getInt(0));
+        }
+        assertTrue("the data-start boundary must be explained to the user",
+                db.shouldPromptRecurringDataStartReview());
+        String message=db.recurringDataStartReviewMessage();
+        assertTrue(message.contains("דולגו "+expectedSkipped+" מועדים"));
+        assertTrue(message.contains(DateFormats.display(firstDue.toString())));
+        assertTrue(message.contains(DateFormats.display(expectedFirstEligible.toString())));
+        db.acknowledgeRecurringDataStartReview();
+        assertFalse(db.shouldPromptRecurringDataStartReview());
+        assertEquals(expectedFirstEligible.plusMonths(
+                RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,"MONTHLY",firstDue)),
+                LocalDate.parse(db.recurringRule(ruleId).nextDue));
+    }
+
+    @Test public void customCategoryImagesAreStoredOnceAndBackupRoundTrips() throws Exception {
+        String image="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{1,2,3,4,5,6,7,8},android.util.Base64.NO_WRAP);
+        long categoryId=db.addCategory("קטגוריית תמונה",""+image,"EXPENSE",0,0,0);
+        BudgetDb.Category category=findCategory(categoryId);
+        db.addTransaction("EXPENSE",1000,category,"תנועה ראשונה",
+                LocalDate.now().toString(),"כרטיס אשראי");
+        db.addTransaction("EXPENSE",2000,category,"תנועה שנייה",
+                LocalDate.now().plusDays(1).toString(),"כרטיס אשראי");
+        long ruleId=db.addRecurring("EXPENSE",3000,category,"הוראה עם תמונה",
+                "כרטיס אשראי","MONTHLY",LocalDate.now().plusMonths(1).toString(),"","NONE",0);
+
+        String reference;
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT icon FROM categories WHERE _id=?",
+                new String[]{String.valueOf(categoryId)})) {
+            assertTrue(c.moveToFirst());
+            reference=c.getString(0);
+        }
+        assertTrue(reference.startsWith("IMGREF:"));
+        assertFalse(reference.startsWith("IMG:"));
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),COUNT(DISTINCT category_icon),MIN(category_icon) "+
+                        "FROM transactions WHERE category_id=?",
+                new String[]{String.valueOf(categoryId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(2,c.getInt(0));
+            assertEquals(1,c.getInt(1));
+            assertEquals(reference,c.getString(2));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT category_icon FROM recurring WHERE _id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(reference,c.getString(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the category and all its rows should share one image blob",1,c.getInt(0));
+        }
+        assertEquals(image,findCategory(categoryId).icon);
+        assertEquals(image,db.transactions("תנועה ראשונה","ALL").get(0).categoryIcon);
+        assertEquals(image,db.recurringRule(ruleId).categoryIcon);
+
+        String backup=db.exportJson();
+        assertEquals("backup keeps a single copy of each unique image",1,
+                new JSONObject(backup).getJSONObject("icon_images").length());
+        db.importJson(backup);
+        assertEquals(image,findCategory(categoryId).icon);
+        assertEquals(image,db.transactions("תנועה ראשונה","ALL").get(0).categoryIcon);
+        assertEquals(image,db.recurringRule(ruleId).categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
+    }
+
+
+    @Test public void deletingUnusedCustomImageCategoryRemovesItsUnreferencedBlob() {
+        String image="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{9,8,7,6},android.util.Base64.NO_WRAP);
+        long id=db.addCategory("קטגוריה למחיקת תמונה",image,"EXPENSE",0,0,0);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+        }
+        db.deleteCategory(id);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(0,c.getInt(0));
+        }
+    }
+
+    @Test public void upgradingVersion12MigratesRepeatedImageCopiesWithoutLosingThem() {
+        db.close();
+        db=null;
+        context.deleteDatabase("budget_manager.db");
+        String image="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{11,12,13,14,15},android.util.Base64.NO_WRAP);
+        LocalDate today=LocalDate.now();
+        LegacyV12Database legacy=new LegacyV12Database(context);
+        SQLiteDatabase old=legacy.getWritableDatabase();
+        ContentValues category=new ContentValues();
+        category.put("_id",77);category.put("name","קטגוריה ישנה");
+        category.put("icon",image);category.put("type","EXPENSE");
+        category.put("monthly_budget",0);category.put("weekly_budget",0);category.put("yearly_budget",0);
+        old.insertOrThrow("categories",null,category);
+
+        ContentValues transaction=new ContentValues();
+        transaction.put("_id",88);transaction.put("type","EXPENSE");
+        transaction.put("amount",1000);transaction.put("category_id",77);
+        transaction.put("category_name","קטגוריה ישנה");transaction.put("category_icon",image);
+        transaction.put("note","legacy image transaction");transaction.put("date",today.toString());
+        transaction.put("payment","כרטיס אשראי");transaction.put("recurring_id",99);
+        transaction.put("recurring_due",today.toString());
+        old.insertOrThrow("transactions",null,transaction);
+
+        ContentValues recurring=new ContentValues();
+        recurring.put("_id",99);recurring.put("type","EXPENSE");recurring.put("amount",1000);
+        recurring.put("category_id",77);recurring.put("category_name","קטגוריה ישנה");
+        recurring.put("category_icon",image);recurring.put("note","legacy image rule");
+        recurring.put("frequency","MONTHLY");recurring.put("next_due",today.plusMonths(1).toString());
+        recurring.putNull("end_date");recurring.put("active",1);
+        recurring.put("anchor_date",today.toString());recurring.put("end_mode","NONE");
+        recurring.put("duration_months",0);recurring.put("start_date",today.toString());
+        recurring.put("payment","כרטיס אשראי");
+        recurring.put("schedule_start_date",today.plusMonths(1).toString());
+        old.insertOrThrow("recurring",null,recurring);
+        ContentValues setting=new ContentValues();
+        setting.put("key","data_start_date");setting.put("value",today.minusYears(1).toString());
+        old.insertOrThrow("settings",null,setting);
+        legacy.close();
+
+        db=new BudgetDb(context);
+        db.getWritableDatabase();
+
+        assertEquals(image,findCategory(77).icon);
+        assertEquals(image,db.transactions("legacy image transaction","ALL").get(0).categoryIcon);
+        assertEquals(image,db.recurringRule(99).categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals("migration should collapse the three legacy copies to one blob",1,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT icon FROM categories WHERE _id=77",null)) {
+            assertTrue(c.moveToFirst());
+            assertTrue(c.getString(0).startsWith("IMGREF:"));
+        }
+    }
+
+    private static final class LegacyV12Database extends SQLiteOpenHelper {
+        LegacyV12Database(Context context) {
+            super(context,"budget_manager.db",null,12);
+        }
+        @Override public void onCreate(SQLiteDatabase database) {
+            database.execSQL("CREATE TABLE categories (_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT NOT NULL, type TEXT NOT NULL, monthly_budget INTEGER NOT NULL DEFAULT 0, yearly_budget INTEGER NOT NULL DEFAULT 0, weekly_budget INTEGER NOT NULL DEFAULT 0)");
+            database.execSQL("CREATE TABLE transactions (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, date TEXT NOT NULL, payment TEXT, recurring_id INTEGER NOT NULL DEFAULT 0, recurring_due TEXT)");
+            database.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, frequency TEXT NOT NULL, next_due TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, anchor_date TEXT NOT NULL DEFAULT '', end_mode TEXT NOT NULL DEFAULT 'NONE', duration_months INTEGER NOT NULL DEFAULT 0, start_date TEXT NOT NULL DEFAULT '', payment TEXT NOT NULL DEFAULT 'הוראת קבע', schedule_start_date TEXT NOT NULL DEFAULT '')");
+            database.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+        }
+        @Override public void onUpgrade(SQLiteDatabase database,int oldVersion,int newVersion) {
+            throw new AssertionError("The legacy database fixture must remain at version 12");
         }
     }
 

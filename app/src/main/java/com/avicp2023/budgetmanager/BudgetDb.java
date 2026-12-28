@@ -11,6 +11,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.time.LocalDate;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -20,7 +22,7 @@ import java.util.Set;
 
 public class BudgetDb extends SQLiteOpenHelper {
     private static final String DB_NAME = "budget_manager.db";
-    private static final int DB_VERSION = 12;
+    private static final int DB_VERSION = 13;
     private static final int MAX_RECURRENCE_ADVANCES_PER_RULE = 100_000;
     private static final int MAX_RECURRING_CATCH_UP_PER_RULE = 5_000;
 
@@ -32,10 +34,85 @@ public class BudgetDb extends SQLiteOpenHelper {
         db.execSQL("CREATE UNIQUE INDEX idx_recurring_once ON transactions(recurring_id, recurring_due)");
         db.execSQL("CREATE TABLE recurring (_id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, category_name TEXT NOT NULL, category_icon TEXT NOT NULL, note TEXT, frequency TEXT NOT NULL, next_due TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL DEFAULT 1, anchor_date TEXT NOT NULL DEFAULT '', end_mode TEXT NOT NULL DEFAULT 'NONE', duration_months INTEGER NOT NULL DEFAULT 0, start_date TEXT NOT NULL DEFAULT '', payment TEXT NOT NULL DEFAULT 'הוראת קבע', schedule_start_date TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE category_images (image_key TEXT PRIMARY KEY, image_data TEXT NOT NULL)");
         seed(db);
         putSetting(db, "opening_balance", "0");
         putSetting(db, "monthly_budget", "0");
         putSetting(db, "yearly_budget", "0");
+    }
+
+
+    /**
+     * Custom category images are stored once by content hash. Category, transaction
+     * and recurring rows keep only a short reference, avoiding one Base64 copy per row.
+     */
+    private static String storeCategoryIcon(SQLiteDatabase database,String icon) {
+        if(icon==null)return "";
+        if(!icon.startsWith("IMG:"))return icon;
+        final String key;
+        try {
+            byte[] digest=MessageDigest.getInstance("SHA-256")
+                    .digest(icon.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex=new StringBuilder(digest.length*2);
+            for(byte value:digest)hex.append(String.format(java.util.Locale.US,"%02x",value&0xff));
+            key=hex.toString();
+        } catch(Exception unavailable) {
+            throw new IllegalStateException("לא ניתן לחשב מזהה לתמונת הקטגוריה",unavailable);
+        }
+        ContentValues image=new ContentValues();
+        image.put("image_key",key);
+        image.put("image_data",icon);
+        database.insertWithOnConflict("category_images",null,image,SQLiteDatabase.CONFLICT_IGNORE);
+        return "IMGREF:"+key;
+    }
+
+    private static String resolveCategoryIcon(SQLiteDatabase database,String storedIcon) {
+        if(storedIcon==null)return "";
+        if(!storedIcon.startsWith("IMGREF:"))return storedIcon;
+        String key=storedIcon.substring("IMGREF:".length());
+        if(key.isEmpty())return "📦";
+        try(Cursor c=database.rawQuery(
+                "SELECT image_data FROM category_images WHERE image_key=?",
+                new String[]{key})) {
+            return c.moveToFirst()?c.getString(0):"📦";
+        }
+    }
+
+    private void migrateCategoryImageStorage(SQLiteDatabase database) {
+        database.execSQL("CREATE TABLE IF NOT EXISTS category_images " +
+                "(image_key TEXT PRIMARY KEY, image_data TEXT NOT NULL)");
+        migrateCategoryImageColumn(database,"categories","icon");
+        migrateCategoryImageColumn(database,"transactions","category_icon");
+        migrateCategoryImageColumn(database,"recurring","category_icon");
+        pruneUnusedCategoryImages(database);
+    }
+
+    private static void migrateCategoryImageColumn(SQLiteDatabase database,
+            String table,String column) {
+        List<ContentValues> rows=new ArrayList<>();
+        try(Cursor c=database.rawQuery(
+                "SELECT _id,"+column+" FROM "+table+" WHERE "+column+" LIKE 'IMG:%'",null)) {
+            while(c.moveToNext()) {
+                ContentValues row=new ContentValues();
+                row.put("_id",c.getLong(0));
+                row.put("image",c.getString(1));
+                rows.add(row);
+            }
+        }
+        for(ContentValues row:rows) {
+            String reference=storeCategoryIcon(database,row.getAsString("image"));
+            ContentValues update=new ContentValues();
+            update.put(column,reference);
+            database.update(table,update,"_id=?",
+                    new String[]{String.valueOf(row.getAsLong("_id"))});
+        }
+    }
+
+    private static void pruneUnusedCategoryImages(SQLiteDatabase database) {
+        database.execSQL("DELETE FROM category_images WHERE image_key NOT IN ("+
+                "SELECT SUBSTR(icon,8) FROM categories WHERE icon LIKE 'IMGREF:%' "+
+                "UNION SELECT SUBSTR(category_icon,8) FROM transactions WHERE category_icon LIKE 'IMGREF:%' "+
+                "UNION SELECT SUBSTR(category_icon,8) FROM recurring WHERE category_icon LIKE 'IMGREF:%')");
     }
 
     private void seed(SQLiteDatabase db) {
@@ -115,6 +192,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         if (oldVersion < 12 && newVersion >= 12) {
             repairFutureDataStartDate(db);
             pauseAmbiguousOverdueRecurringRules(db);
+        }
+        if (oldVersion < 13 && newVersion >= 13) {
+            migrateCategoryImageStorage(db);
         }
     }
 
@@ -293,7 +373,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         List<Category> out = new ArrayList<>();
         String sql = "ALL".equals(type) ? "SELECT * FROM categories ORDER BY type, name" : "SELECT * FROM categories WHERE type=? ORDER BY name";
         try (Cursor c = "ALL".equals(type) ? getReadableDatabase().rawQuery(sql, null) : getReadableDatabase().rawQuery(sql, new String[]{type})) {
-            while (c.moveToNext()) out.add(new Category(c.getLong(c.getColumnIndexOrThrow("_id")), c.getString(c.getColumnIndexOrThrow("name")), c.getString(c.getColumnIndexOrThrow("icon")), c.getString(c.getColumnIndexOrThrow("type")), c.getLong(c.getColumnIndexOrThrow("monthly_budget")), c.getLong(c.getColumnIndexOrThrow("weekly_budget")), c.getLong(c.getColumnIndexOrThrow("yearly_budget"))));
+            while (c.moveToNext()) out.add(new Category(c.getLong(c.getColumnIndexOrThrow("_id")), c.getString(c.getColumnIndexOrThrow("name")), resolveCategoryIcon(getReadableDatabase(),c.getString(c.getColumnIndexOrThrow("icon"))), c.getString(c.getColumnIndexOrThrow("type")), c.getLong(c.getColumnIndexOrThrow("monthly_budget")), c.getLong(c.getColumnIndexOrThrow("weekly_budget")), c.getLong(c.getColumnIndexOrThrow("yearly_budget"))));
         }
         return out;
     }
@@ -305,7 +385,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         try {
             ensureCategoryNameAvailable(database,name,type,-1);
             ContentValues v = new ContentValues();
-            v.put("name", name.trim()); v.put("icon", icon); v.put("type", type);
+            v.put("name", name.trim()); v.put("icon", storeCategoryIcon(database,icon)); v.put("type", type);
             v.put("monthly_budget", monthly); v.put("weekly_budget", weekly); v.put("yearly_budget", yearly);
             long id=database.insertOrThrow("categories", null, v);
             database.setTransactionSuccessful();
@@ -344,8 +424,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         SQLiteDatabase database=getWritableDatabase();database.beginTransaction();
         try{String storedType=null;try(Cursor c=database.rawQuery("SELECT type FROM categories WHERE _id=?",new String[]{String.valueOf(id)})){if(c.moveToFirst())storedType=c.getString(0);}
             if(storedType!=null&&!storedType.equals(type)&&categoryHasUsage(id))throw new IllegalArgumentException("לא ניתן לשנות את סוג הקטגוריה לאחר ששויכו אליה תנועות או הוראות. יש ליצור קטגוריה חדשה.");
-            ensureCategoryNameAvailable(database,normalized,type,id);ContentValues v=new ContentValues();v.put("name",normalized);v.put("icon",icon);v.put("type",type);v.put("monthly_budget",monthly);v.put("weekly_budget",weekly);v.put("yearly_budget",yearly);String[] args={String.valueOf(id)};database.update("categories",v,"_id=?",args);
-            ContentValues labels=new ContentValues();labels.put("category_name",normalized);labels.put("category_icon",icon);database.update("transactions",labels,"category_id=?",args);database.update("recurring",labels,"category_id=?",args);database.setTransactionSuccessful();
+            ensureCategoryNameAvailable(database,normalized,type,id);String storedIcon=storeCategoryIcon(database,icon);ContentValues v=new ContentValues();v.put("name",normalized);v.put("icon",storedIcon);v.put("type",type);v.put("monthly_budget",monthly);v.put("weekly_budget",weekly);v.put("yearly_budget",yearly);String[] args={String.valueOf(id)};database.update("categories",v,"_id=?",args);
+            ContentValues labels=new ContentValues();labels.put("category_name",normalized);labels.put("category_icon",storedIcon);database.update("transactions",labels,"category_id=?",args);database.update("recurring",labels,"category_id=?",args);pruneUnusedCategoryImages(database);database.setTransactionSuccessful();
         }finally{database.endTransaction();}
     }
 
@@ -369,6 +449,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalStateException(
                         "לא ניתן למחוק קטגוריה שמשמשת הוראה מחזורית פעילה או מושהית. יש לשנות או למחוק תחילה את ההוראה.");
             database.delete("categories","_id=?",new String[]{String.valueOf(id)});
+            pruneUnusedCategoryImages(database);
             database.setTransactionSuccessful();
         } finally {
             database.endTransaction();
@@ -406,7 +487,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("amount", amount);
             rule.put("category_id", category.id);
             rule.put("category_name", category.name);
-            rule.put("category_icon", category.icon);
+            rule.put("category_icon", storeCategoryIcon(database,category.icon));
             rule.put("note", note);
             rule.put("payment", normalizeRecurringPayment(payment));
             rule.put("frequency", frequency);
@@ -513,7 +594,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("amount", amount);
             rule.put("category_id", category.id);
             rule.put("category_name", category.name);
-            rule.put("category_icon", category.icon);
+            rule.put("category_icon", storeCategoryIcon(database,category.icon));
             rule.put("note", note);
             rule.put("payment", normalizeRecurringPayment(payment));
             rule.put("frequency", frequency);
@@ -533,7 +614,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             transaction.put("amount", amount);
             transaction.put("category_id", category.id);
             transaction.put("category_name", category.name);
-            transaction.put("category_icon", category.icon);
+            transaction.put("category_icon", storeCategoryIcon(database,category.icon));
             transaction.put("note", note);
             transaction.put("date", date);
             transaction.put("payment", payment);
@@ -690,12 +771,13 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     private long addTransaction(String type, long amount, long categoryId, String categoryName, String categoryIcon, String note, String date, String payment, long recurringId, String recurringDue) {
         requireValidAmount(amount);
+        SQLiteDatabase database=getWritableDatabase();
         ContentValues v = new ContentValues();
         v.put("type", type); v.put("amount", amount); v.put("category_id", categoryId);
-        v.put("category_name", categoryName); v.put("category_icon", categoryIcon);
+        v.put("category_name", categoryName); v.put("category_icon", storeCategoryIcon(database,categoryIcon));
         v.put("note", note); v.put("date", date); v.put("payment", payment);
         v.put("recurring_id", recurringId); v.put("recurring_due", recurringDue);
-        long inserted = getWritableDatabase().insertWithOnConflict("transactions", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+        long inserted = database.insertWithOnConflict("transactions", null, v, SQLiteDatabase.CONFLICT_IGNORE);
         if (inserted > 0 && getSetting("data_start_date", "").trim().isEmpty()) {
             LocalDate first=LocalDate.parse(date);
             LocalDate today=LocalDate.now();
@@ -710,14 +792,16 @@ public class BudgetDb extends SQLiteOpenHelper {
         SQLiteDatabase database=getWritableDatabase();
         ContentValues values=new ContentValues();
         values.put("type",type);values.put("amount",amount);values.put("category_id",category.id);
-        values.put("category_name",category.name);values.put("category_icon",category.icon);
+        values.put("category_name",category.name);values.put("category_icon",storeCategoryIcon(database,category.icon));
         values.put("note",note);values.put("date",date);values.put("payment",payment);
         if(database.update("transactions",values,"_id=?",new String[]{String.valueOf(id)})!=1)
             throw new IllegalStateException("לא ניתן לעדכן את התנועה");
     }
 
     public void deleteTransaction(long id) {
-        getWritableDatabase().delete("transactions", "_id=?", new String[]{String.valueOf(id)});
+        SQLiteDatabase database=getWritableDatabase();
+        database.delete("transactions", "_id=?", new String[]{String.valueOf(id)});
+        pruneUnusedCategoryImages(database);
     }
 
     /** Remove a recurring rule and every transaction occurrence it generated, atomically. */
@@ -861,7 +945,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     private TransactionRecord readTransaction(Cursor c) {
-        return new TransactionRecord(c.getLong(c.getColumnIndexOrThrow("_id")), c.getString(c.getColumnIndexOrThrow("type")), c.getLong(c.getColumnIndexOrThrow("amount")), c.getLong(c.getColumnIndexOrThrow("category_id")), c.getString(c.getColumnIndexOrThrow("category_name")), c.getString(c.getColumnIndexOrThrow("category_icon")), c.getString(c.getColumnIndexOrThrow("note")), c.getString(c.getColumnIndexOrThrow("date")), c.getString(c.getColumnIndexOrThrow("payment")), c.getLong(c.getColumnIndexOrThrow("recurring_id")));
+        return new TransactionRecord(c.getLong(c.getColumnIndexOrThrow("_id")), c.getString(c.getColumnIndexOrThrow("type")), c.getLong(c.getColumnIndexOrThrow("amount")), c.getLong(c.getColumnIndexOrThrow("category_id")), c.getString(c.getColumnIndexOrThrow("category_name")), resolveCategoryIcon(getReadableDatabase(),c.getString(c.getColumnIndexOrThrow("category_icon"))), c.getString(c.getColumnIndexOrThrow("note")), c.getString(c.getColumnIndexOrThrow("date")), c.getString(c.getColumnIndexOrThrow("payment")), c.getLong(c.getColumnIndexOrThrow("recurring_id")));
     }
 
     public long sum(String type, String start, String end) {
@@ -1087,7 +1171,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "WHERE t.type=? AND t.date>=? AND t.date<=? " +
                 "GROUP BY t.category_id, c.name, c.icon ORDER BY total DESC";
         try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{type, start, end})) {
-            while (c.moveToNext()) out.add(new CategoryTotal(c.getLong(0),c.getString(1),c.getString(2),c.getLong(3)));
+            while (c.moveToNext()) out.add(new CategoryTotal(c.getLong(0),c.getString(1),resolveCategoryIcon(getReadableDatabase(),c.getString(2)),c.getLong(3)));
         }
         return out;
     }
@@ -1113,7 +1197,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
         validateRecurringEndDate(anchor,endDate,normalizedEndMode,durationMonths);
         ContentValues v = new ContentValues(); v.put("type", type); v.put("amount", amount); v.put("category_id", category.id);
-        v.put("category_name", category.name); v.put("category_icon", category.icon); v.put("note", note);
+        v.put("category_name", category.name); v.put("category_icon", storeCategoryIcon(getWritableDatabase(),category.icon)); v.put("note", note);
         v.put("payment", normalizeRecurringPayment(payment));
         v.put("frequency", frequency); v.put("next_due", nextDue); v.put("anchor_date", nextDue);
         v.put("start_date", nextDue);
@@ -1138,7 +1222,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 RecurringRule rule=new RecurringRule(
                         c.getLong(c.getColumnIndexOrThrow("_id")),c.getString(c.getColumnIndexOrThrow("type")),
                         c.getLong(c.getColumnIndexOrThrow("amount")),c.getLong(c.getColumnIndexOrThrow("category_id")),
-                        c.getString(c.getColumnIndexOrThrow("category_name")),c.getString(c.getColumnIndexOrThrow("category_icon")),
+                        c.getString(c.getColumnIndexOrThrow("category_name")),resolveCategoryIcon(getReadableDatabase(),c.getString(c.getColumnIndexOrThrow("category_icon"))),
                         c.getString(c.getColumnIndexOrThrow("note")),c.getString(c.getColumnIndexOrThrow("payment")),
                         c.getString(c.getColumnIndexOrThrow("frequency")),c.getString(c.getColumnIndexOrThrow("next_due")),
                         c.getString(c.getColumnIndexOrThrow("end_date")),
@@ -1158,7 +1242,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             RecurringRule rule=new RecurringRule(
                     c.getLong(c.getColumnIndexOrThrow("_id")),c.getString(c.getColumnIndexOrThrow("type")),
                     c.getLong(c.getColumnIndexOrThrow("amount")),c.getLong(c.getColumnIndexOrThrow("category_id")),
-                    c.getString(c.getColumnIndexOrThrow("category_name")),c.getString(c.getColumnIndexOrThrow("category_icon")),
+                    c.getString(c.getColumnIndexOrThrow("category_name")),resolveCategoryIcon(getReadableDatabase(),c.getString(c.getColumnIndexOrThrow("category_icon"))),
                     c.getString(c.getColumnIndexOrThrow("note")),c.getString(c.getColumnIndexOrThrow("payment")),
                     c.getString(c.getColumnIndexOrThrow("frequency")),c.getString(c.getColumnIndexOrThrow("next_due")),
                     c.getString(c.getColumnIndexOrThrow("end_date")),
@@ -1210,7 +1294,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(alreadyEnded&&scheduleUnchanged) {
                 ContentValues details=new ContentValues();
                 details.put("type",type);details.put("amount",amount);details.put("category_id",category.id);
-                details.put("category_name",category.name);details.put("category_icon",category.icon);
+                details.put("category_name",category.name);details.put("category_icon",storeCategoryIcon(database,category.icon));
                 details.put("note",note);details.put("payment",normalizeRecurringPayment(payment));
                 database.update("recurring",details,"_id=?",new String[]{String.valueOf(id)});
                 updateFollowingTransactions(database,id,LocalDate.now().toString(),-1,existing,
@@ -1229,7 +1313,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 reconcileFutureTransactionsForNewFrequency(database,id,requestedNext,frequency,anchor);
             }
             v.put("type",type);v.put("amount",amount);v.put("category_id",category.id);
-            v.put("category_name",category.name);v.put("category_icon",category.icon);
+            v.put("category_name",category.name);v.put("category_icon",storeCategoryIcon(database,category.icon));
             v.put("note",note);v.put("payment",normalizeRecurringPayment(payment));
             v.put("frequency",frequency);v.put("next_due",effectiveNext.toString());
             v.put("anchor_date",anchor.toString());v.put("start_date",originalStart.toString());
@@ -1282,11 +1366,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             Long rowCategoryId=row.getAsLong("category_id");
             boolean categoryUnchanged=rowCategoryId!=null&&rowCategoryId==oldRule.categoryId
                     &&sameText(row.getAsString("category_name"),oldRule.categoryName)
-                    &&sameText(row.getAsString("category_icon"),oldRule.categoryIcon);
+                    &&sameText(resolveCategoryIcon(database,row.getAsString("category_icon")),oldRule.categoryIcon);
             if(categoryUnchanged) {
                 changed.put("category_id",newCategory.id);
                 changed.put("category_name",newCategory.name);
-                changed.put("category_icon",newCategory.icon);
+                changed.put("category_icon",storeCategoryIcon(database,newCategory.icon));
             }
             if(sameText(row.getAsString("note"),oldRule.note))changed.put("note",newNote);
             if(normalizeRecurringPayment(row.getAsString("payment")).equals(
@@ -1356,12 +1440,12 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalArgumentException("כבר קיים חיוב נוסף לאותו מועד מחזורי");
             ContentValues transaction=new ContentValues();transaction.put("type",type);transaction.put("amount",amount);
             transaction.put("category_id",category.id);transaction.put("category_name",category.name);
-            transaction.put("category_icon",category.icon);transaction.put("note",note);transaction.put("date",date);
+            transaction.put("category_icon",storeCategoryIcon(database,category.icon));transaction.put("note",note);transaction.put("date",date);
             transaction.put("payment",payment);transaction.put("recurring_due",due);
             if(database.update("transactions",transaction,"_id=? AND recurring_id=?",new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})!=1)
                 throw new IllegalStateException("לא ניתן לעדכן את התנועה שנבחרה");
             ContentValues rule=new ContentValues();rule.put("type",useType);rule.put("amount",useAmount);
-            rule.put("category_id",useCat.id);rule.put("category_name",useCat.name);rule.put("category_icon",useCat.icon);
+            rule.put("category_id",useCat.id);rule.put("category_name",useCat.name);rule.put("category_icon",storeCategoryIcon(database,useCat.icon));
             rule.put("note",useNote);rule.put("payment",usePayment);
             if(database.update("recurring",rule,"_id=?",new String[]{String.valueOf(recurringId)})!=1)
                 throw new IllegalStateException("לא ניתן לעדכן את ההוראה המחזורית");
@@ -1376,7 +1460,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         ContentValues transaction=new ContentValues();
         transaction.put("type",type);transaction.put("amount",amount);
         transaction.put("category_id",category.id);transaction.put("category_name",category.name);
-        transaction.put("category_icon",category.icon);transaction.put("note",note);
+        transaction.put("category_icon",storeCategoryIcon(getWritableDatabase(),category.icon));transaction.put("note",note);
         transaction.put("date",date);transaction.put("payment",payment);
         transaction.put("recurring_due",recurringDue);
         return transaction;
@@ -1930,6 +2014,44 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");}
 
+
+    public boolean shouldPromptRecurringDataStartReview() {
+        return "1".equals(getSetting("runtime_recurring_data_start_review_pending","0"));
+    }
+
+    public String recurringDataStartReviewMessage() {
+        String details=getSetting("runtime_recurring_data_start_review_details","");
+        return "תאריך תחילת הנתונים מוגדר ל־"+DateFormats.display(dataStartDate())+
+                ". כדי שלא להוסיף להיסטוריה תנועות מלפני תחילת השימוש, המערכת דילגה על מועדי חיוב קודמים ולא יצרה עבורם תנועות.\n\n"+
+                (details==null||details.trim().isEmpty()?"":details+"\n\n")+
+                "הוראות שעדיין פעילות ימשיכו מהמועד הראשון שאינו קודם לתאריך תחילת הנתונים. הוראה שהסתיימה לפני התאריך הזה לא תיצור חיובים חדשים. אם חסרים לך חיובים היסטוריים, יש להזין אותם כתנועות רגילות או לשנות את תאריך תחילת הנתונים.";
+    }
+
+    public void acknowledgeRecurringDataStartReview() {
+        setSetting("runtime_recurring_data_start_review_pending","0");
+    }
+
+    private void recordRecurringDataStartReview(SQLiteDatabase database,long ruleId,
+            String categoryName,long amount,String frequency,LocalDate skippedFrom,
+            LocalDate firstDueAtOrAfterStart,int skippedCount,LocalDate dataStart,
+            boolean endedBeforeStart) {
+        String details=getSetting("runtime_recurring_data_start_review_details","");
+        String marker="הוראה #"+ruleId+" · תחילת נתונים "+dataStart;
+        if(details!=null&&details.contains(marker))return;
+        String status=endedBeforeStart
+                ?" ההוראה הסתיימה לפני תאריך תחילת הנתונים, ולכן לא ייווצרו עבורה חיובים נוספים."
+                :" המועד הבא לחיוב לאחר נקודת ההתחלה הוא "+DateFormats.display(firstDueAtOrAfterStart.toString())+".";
+        String entry=marker+": "+(categoryName==null?"הוראה מחזורית":categoryName)+
+                " · "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+" ₪"+
+                " · תדירות "+frequency+" · דולגו "+skippedCount+" מועדים"+
+                " (הראשון "+DateFormats.display(skippedFrom.toString())+")."+status;
+        if(details==null||details.trim().isEmpty())
+            putSetting(database,"runtime_recurring_data_start_review_details",entry);
+        else
+            putSetting(database,"runtime_recurring_data_start_review_details",details+"\n"+entry);
+        putSetting(database,"runtime_recurring_data_start_review_pending","1");
+    }
+
     public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
         LocalDate today = LocalDate.now();
@@ -1967,13 +2089,23 @@ public class BudgetDb extends SQLiteOpenHelper {
                     LocalDate due=LocalDate.parse(next);
                     LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,frequency,
                             parseAnchor(savedAnchor,next));
+                    LocalDate configuredEnd=end==null||end.trim().isEmpty()
+                            ?null:LocalDate.parse(end);
+                    LocalDate firstSkippedDue=due;
                     int advances=0;
-                    while(due.isBefore(dataStart)) {
+                    while(due.isBefore(dataStart)&&
+                            (configuredEnd==null||!due.isAfter(configuredEnd))) {
                         if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
                             throw new IllegalStateException("Recurring schedule exceeds its safety limit before data start");
                         LocalDate following=nextDate(due,frequency,anchor);
                         if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
                         due=following;
+                    }
+                    if(advances>0) {
+                        boolean endedBeforeStart=configuredEnd!=null&&due.isAfter(configuredEnd);
+                        recordRecurringDataStartReview(db,id,categoryName,amount,frequency,
+                                firstSkippedDue,due,advances,dataStart,endedBeforeStart);
+                        changedThisRule=true;
                     }
                     // Process overdue entries in bounded batches; next_due keeps the
                     // first unprocessed slot so later passes can continue without loss.
@@ -2316,15 +2448,15 @@ public class BudgetDb extends SQLiteOpenHelper {
         Map<String,String> iconReferences=new LinkedHashMap<>();
         JSONArray cats = new JSONArray();
         try (Cursor c = database.rawQuery("SELECT * FROM categories", null)) {
-            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("name", c.getString(1)); o.put("icon", compactBackupIcon(c.getString(2),iconReferences,iconImages)); o.put("type", c.getString(3)); o.put("monthly_budget", c.getLong(4)); o.put("yearly_budget", c.getLong(5)); o.put("weekly_budget", c.getLong(6)); cats.put(o); }
+            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("name", c.getString(1)); o.put("icon", compactBackupIcon(resolveCategoryIcon(database,c.getString(2)),iconReferences,iconImages)); o.put("type", c.getString(3)); o.put("monthly_budget", c.getLong(4)); o.put("yearly_budget", c.getLong(5)); o.put("weekly_budget", c.getLong(6)); cats.put(o); }
         }
         JSONArray txs = new JSONArray();
         try (Cursor c = database.rawQuery("SELECT * FROM transactions", null)) {
-            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", compactBackupIcon(c.getString(5),iconReferences,iconImages)); o.put("note", c.getString(6)); o.put("date", c.getString(7)); o.put("payment", c.getString(8)); o.put("recurring_id", c.getLong(9)); o.put("recurring_due", c.isNull(10) ? JSONObject.NULL : c.getString(10)); txs.put(o); }
+            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", compactBackupIcon(resolveCategoryIcon(database,c.getString(5)),iconReferences,iconImages)); o.put("note", c.getString(6)); o.put("date", c.getString(7)); o.put("payment", c.getString(8)); o.put("recurring_id", c.getLong(9)); o.put("recurring_due", c.isNull(10) ? JSONObject.NULL : c.getString(10)); txs.put(o); }
         }
         JSONArray rules = new JSONArray();
         try (Cursor c = database.rawQuery("SELECT * FROM recurring", null)) {
-            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", compactBackupIcon(c.getString(5),iconReferences,iconImages)); o.put("note", c.getString(6)); o.put("frequency", c.getString(7)); o.put("next_due", c.getString(8)); o.put("end_date", c.isNull(9) ? JSONObject.NULL : c.getString(9)); o.put("active", c.getInt(10)); o.put("anchor_date",c.getString(c.getColumnIndexOrThrow("anchor_date"))); o.put("start_date",c.getString(c.getColumnIndexOrThrow("start_date"))); o.put("end_mode",c.getString(c.getColumnIndexOrThrow("end_mode"))); o.put("duration_months",c.getInt(c.getColumnIndexOrThrow("duration_months"))); o.put("payment",c.getString(c.getColumnIndexOrThrow("payment"))); o.put("schedule_start_date",c.getString(c.getColumnIndexOrThrow("schedule_start_date"))); rules.put(o); }
+            while (c.moveToNext()) { JSONObject o = new JSONObject(); o.put("id", c.getLong(0)); o.put("type", c.getString(1)); o.put("amount", c.getLong(2)); o.put("category_id", c.getLong(3)); o.put("category_name", c.getString(4)); o.put("category_icon", compactBackupIcon(resolveCategoryIcon(database,c.getString(5)),iconReferences,iconImages)); o.put("note", c.getString(6)); o.put("frequency", c.getString(7)); o.put("next_due", c.getString(8)); o.put("end_date", c.isNull(9) ? JSONObject.NULL : c.getString(9)); o.put("active", c.getInt(10)); o.put("anchor_date",c.getString(c.getColumnIndexOrThrow("anchor_date"))); o.put("start_date",c.getString(c.getColumnIndexOrThrow("start_date"))); o.put("end_mode",c.getString(c.getColumnIndexOrThrow("end_mode"))); o.put("duration_months",c.getInt(c.getColumnIndexOrThrow("duration_months"))); o.put("payment",c.getString(c.getColumnIndexOrThrow("payment"))); o.put("schedule_start_date",c.getString(c.getColumnIndexOrThrow("schedule_start_date"))); rules.put(o); }
         }
         JSONObject settings = new JSONObject();
         try (Cursor c = database.rawQuery("SELECT key,value FROM settings", null)) { while(c.moveToNext()){String key=c.getString(0);if(!key.startsWith("runtime_"))settings.put(key,c.getString(1));} }
@@ -2414,11 +2546,12 @@ public class BudgetDb extends SQLiteOpenHelper {
             database.delete("categories",null,null);
             database.delete("recurring",null,null);
             database.delete("settings",null,null);
+            database.delete("category_images",null,null);
             for(int i=0;i<cats.length();i++) {
                 JSONObject o=cats.getJSONObject(i);
                 ContentValues v=new ContentValues();
                 v.put("_id",backupLong(o,"id"));v.put("name",o.getString("name"));
-                v.put("icon",restoreBackupIcon(o.getString("icon"),iconImages));v.put("type",o.getString("type"));
+                v.put("icon",storeCategoryIcon(database,restoreBackupIcon(o.getString("icon"),iconImages)));v.put("type",o.getString("type"));
                 v.put("monthly_budget",requireValidBudget(backupNonNegative(o,"monthly_budget")));
                 v.put("yearly_budget",requireValidBudget(backupNonNegative(o,"yearly_budget")));
                 v.put("weekly_budget",requireValidBudget(backupNonNegative(o,"weekly_budget")));
@@ -2432,7 +2565,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 long transactionCategoryId=backupNonNegative(o,"category_id");
                 if(transactionCategoryId<=0)v.putNull("category_id");
                 else v.put("category_id",transactionCategoryId);
-                v.put("category_name",o.getString("category_name"));v.put("category_icon",restoreBackupIcon(o.getString("category_icon"),iconImages));
+                v.put("category_name",o.getString("category_name"));v.put("category_icon",storeCategoryIcon(database,restoreBackupIcon(o.getString("category_icon"),iconImages)));
                 v.put("note",o.optString("note",""));v.put("date",o.getString("date"));
                 String payment=o.optString("payment","");
                 if("הוראה קבועה".equals(payment))payment="הוראת קבע";
@@ -2462,7 +2595,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 long recurringCategoryId=backupNonNegative(o,"category_id");
                 if(recurringCategoryId<=0)v.putNull("category_id");
                 else v.put("category_id",recurringCategoryId);
-                v.put("category_name",o.getString("category_name"));v.put("category_icon",restoreBackupIcon(o.getString("category_icon"),iconImages));
+                v.put("category_name",o.getString("category_name"));v.put("category_icon",storeCategoryIcon(database,restoreBackupIcon(o.getString("category_icon"),iconImages)));
                 v.put("note",o.optString("note",""));v.put("frequency",o.getString("frequency"));
                 v.put("next_due",next);v.put("anchor_date",anchor);v.put("start_date",originalStart);
                 v.put("schedule_start_date",scheduleStart);
@@ -2493,6 +2626,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     "SELECT _id AS i FROM recurring UNION ALL SELECT recurring_id AS i FROM transactions WHERE recurring_id>0");
             reserveAutoincrementSequence(database,"categories",
                     "SELECT _id AS i FROM categories UNION ALL SELECT category_id AS i FROM transactions UNION ALL SELECT category_id AS i FROM recurring");
+            pruneUnusedCategoryImages(database);
             database.setTransactionSuccessful();
         } finally {
             database.endTransaction();
