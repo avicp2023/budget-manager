@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
     private boolean locked = false;
     private boolean categoryTransactionsOpen = false;
     private boolean recurringManagementOpen = false;
+    private boolean categoryManagementOpen = false;
+    private String categorySearchText = "";
     private String recurringSearchText = "";
     private long categoryDetailId = -1;
     private String categoryDetailName = "";
@@ -299,6 +301,20 @@ public class MainActivity extends Activity {
             categoryTransactionsOpen = false;
             detailPaymentMethod=null;
             detailAggregateTypeMode=false;
+            render();
+            return;
+        }
+        if (categoryManagementOpen) {
+            categoryManagementOpen = false;
+            categorySearchText = "";
+            currentTab = 3;
+            render();
+            return;
+        }
+        if (recurringManagementOpen) {
+            recurringManagementOpen = false;
+            recurringSearchText = "";
+            currentTab = 3;
             render();
             return;
         }
@@ -577,7 +593,7 @@ public class MainActivity extends Activity {
             label.setGravity(Gravity.CENTER);
             item.addView(icon,new LinearLayout.LayoutParams(dp(23),dp(23)));
             item.addView(label,params(-1,-2,0,3,0,0));
-            item.setOnClickListener(v->{categoryTransactionsOpen=false;recurringManagementOpen=false;recurringSearchText="";detailPaymentMethod=null;detailAggregateTypeMode=false;currentTab=tab;render();});
+            item.setOnClickListener(v->{categoryTransactionsOpen=false;categoryManagementOpen=false;categorySearchText="";recurringManagementOpen=false;recurringSearchText="";detailPaymentMethod=null;detailAggregateTypeMode=false;currentTab=tab;render();});
             bottomBar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
         }
         root.addView(bottomBar);
@@ -591,6 +607,7 @@ public class MainActivity extends Activity {
         if(db!=null)for(BudgetDb.RecurringRule rule:db.recurringRules())
             recurringRuleCache.put(rule.id,rule);
         if (recurringManagementOpen) renderRecurringManagementPage();
+        else if (categoryManagementOpen) renderCategoryManagementPage();
         else if (categoryTransactionsOpen) renderCategoryTransactionsPage();
         else if (currentTab == 0) renderHome();
         else if (currentTab == 1) renderTransactions();
@@ -2758,24 +2775,31 @@ public class MainActivity extends Activity {
         }
         b.addView(security,params(-1,-2,0,0,0,12));
 
-        LinearLayout categorySection=card();
-        LinearLayout ch=row();ch.addView(text("קטגוריות",16,Color.rgb(18,45,86),true),new LinearLayout.LayoutParams(0,-2,1));
-        ch.addView(actionButton("＋ הוספה",Color.rgb(31,103,210),()->showCategoryDialog(null)));
-        categorySection.addView(ch);
-        categorySection.addView(text("מחיקה מסירה את הקטגוריה מהרשימה בלבד ומשאירה את תנועות העבר ללא שינוי. שינוי שם יעדכן גם את השם בתנועות הקודמות.",10,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,5));
-        List<BudgetDb.Category> cats=db.categories("ALL");
-        for(BudgetDb.Category c:cats){
-            LinearLayout line=row();
-            line.addView(categoryIconView(c.icon,38,softCategoryColor(c.id)),
-                    params(38,38,0,0,0,0));
-            LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.setPadding(dp(8),0,0,0);
-            labels.addView(text(c.name,13,Color.rgb(29,67,119),true));labels.addView(text("INCOME".equals(c.type)?"הכנסה":"הוצאה",10,Color.rgb(103,122,148),false));
-            line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            line.setOnClickListener(v->showCategoryActions(c));
-            categorySection.addView(line,params(-1,-2,0,8,0,0));
-            addDivider(categorySection);
-        }
-        b.addView(categorySection,params(-1,-2,0,0,0,12));
+        List<BudgetDb.Category> settingsCategories=db.categories("ALL");
+        LinearLayout categoryShortcut=card();
+        LinearLayout categoryHeader=row();
+        categoryHeader.addView(text("קטגוריות",16,Color.rgb(18,45,86),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        categoryShortcut.addView(categoryHeader);
+        categoryShortcut.addView(text(settingsCategories.size()+" קטגוריות במערכת",
+                11,Color.rgb(103,122,148),false),params(-1,-2,0,5,0,6));
+        categoryShortcut.addView(text("פתיחת הרשימה המלאה מאפשרת חיפוש, הוספה, עריכה ומחיקה של קטגוריות.",
+                11,Color.rgb(45,92,158),false),params(-1,-2,0,0,0,8));
+        categoryShortcut.addView(actionButton("פתיחת רשימת הקטגוריות",Color.rgb(31,103,210),()->{
+            categoryManagementOpen=true;
+            categorySearchText="";
+            recurringManagementOpen=false;
+            currentTab=3;
+            render();
+        }),params(-1,45,0,0,0,0));
+        categoryShortcut.setOnClickListener(v->{
+            categoryManagementOpen=true;
+            categorySearchText="";
+            recurringManagementOpen=false;
+            currentTab=3;
+            render();
+        });
+        b.addView(categoryShortcut,params(-1,-2,0,0,0,12));
 
         LinearLayout recurringShortcut=card();
         recurringShortcut.addView(text("הוראות מחזוריות",16,Color.rgb(18,45,86),true));
@@ -2790,12 +2814,16 @@ public class MainActivity extends Activity {
         recurringShortcut.addView(actionButton("פתיחת הוראות מחזוריות",Color.rgb(31,103,210),()->{
             recurringManagementOpen=true;
             recurringSearchText="";
+            categoryManagementOpen=false;
+            categorySearchText="";
             currentTab=3;
             render();
         }),params(-1,45,0,8,0,0));
         recurringShortcut.setOnClickListener(v->{
             recurringManagementOpen=true;
             recurringSearchText="";
+            categoryManagementOpen=false;
+            categorySearchText="";
             currentTab=3;
             render();
         });
@@ -2814,6 +2842,77 @@ public class MainActivity extends Activity {
         b.addView(backup,params(-1,-2,0,0,0,12));
         b.addView(infoCard("גרסה","ניהול תקציב "+BuildConfig.VERSION_NAME,Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
+    }
+
+    private void renderCategoryManagementPage() {
+        LinearLayout b=body();
+        LinearLayout header=row();
+        header.addView(text("קטגוריות",21,Color.rgb(18,45,86),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(actionButton("חזרה להגדרות",Color.rgb(103,122,148),()->{
+            categoryManagementOpen=false;
+            categorySearchText="";
+            currentTab=3;
+            render();
+        }));
+        b.addView(header,params(-1,-2,0,0,0,8));
+        b.addView(text("כאן אפשר לראות ולנהל את כל הקטגוריות. לחץ על קטגוריה לעריכה או למחיקה.",
+                11,Color.rgb(103,122,148),false),params(-1,-2,0,0,0,10));
+        b.addView(actionButton("＋ הוספת קטגוריה",Color.rgb(31,103,210),()->showCategoryDialog(null)),
+                params(-1,44,0,0,0,10));
+
+        EditText search=edit("חיפוש לפי שם קטגוריה או סוג",InputType.TYPE_CLASS_TEXT);
+        search.setSingleLine(true);
+        search.setText(categorySearchText);
+        b.addView(search,params(-1,48,0,0,0,6));
+        TextView countLabel=text("",11,Color.rgb(103,122,148),true);
+        b.addView(countLabel,params(-1,-2,0,2,0,6));
+        LinearLayout results=new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        b.addView(results,params(-1,-2,0,0,0,0));
+
+        Runnable refresh=()->{
+            if(!search.isAttachedToWindow())return;
+            String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            List<BudgetDb.Category> all=db.categories("ALL");
+            results.removeAllViews();
+            int visible=0;
+            for(BudgetDb.Category category:all) {
+                boolean income="INCOME".equals(category.type);
+                String typeLabel=income?"הכנסה":"הוצאה";
+                String searchable=(category.name+" "+typeLabel+" "+
+                        (income?"income הכנסות":"expense הוצאות")).toLowerCase(Locale.ROOT);
+                if(!query.isEmpty()&&!searchable.contains(query))continue;
+                visible++;
+
+                LinearLayout item=card();
+                LinearLayout top=row();
+                top.addView(categoryIconView(category.icon,38,softCategoryColor(category.id)),
+                        params(38,38,0,0,0,0));
+                LinearLayout labels=new LinearLayout(this);
+                labels.setOrientation(LinearLayout.VERTICAL);
+                labels.setPadding(dp(8),0,dp(4),0);
+                labels.addView(text(category.name,14,Color.rgb(29,67,119),true));
+                labels.addView(text(typeLabel,10,Color.rgb(103,122,148),false));
+                top.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                item.addView(top);
+                item.setOnClickListener(v->showCategoryActions(category));
+                results.addView(item,params(-1,-2,0,0,0,8));
+            }
+            countLabel.setText("מציג "+visible+" מתוך "+all.size()+" קטגוריות");
+            if(visible==0)results.addView(emptyMessage(query.isEmpty()
+                    ?"עדיין לא הוגדרו קטגוריות. אפשר להוסיף קטגוריה חדשה."
+                    :"לא נמצאו קטגוריות שמתאימות לחיפוש."));
+        };
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                categorySearchText=s.toString();
+                refresh.run();
+            }
+            public void afterTextChanged(android.text.Editable s){}
+        });
+        refresh.run();
     }
 
     private void showPendingRecurringReviewDialog() {
