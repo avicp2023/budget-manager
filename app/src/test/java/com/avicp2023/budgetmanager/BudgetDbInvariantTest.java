@@ -1527,8 +1527,8 @@ public class BudgetDbInvariantTest {
         db=new BudgetDb(context);
         SQLiteDatabase upgraded=db.getWritableDatabase();
 
-        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v13",
-                13,upgraded.getVersion());
+        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v14",
+                14,upgraded.getVersion());
         assertEquals("the migration must clamp the stored future data baseline",
                 today.toString(),db.getSetting("data_start_date",""));
     }
