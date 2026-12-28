@@ -2637,7 +2637,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         JSONArray rules=root.getJSONArray("recurring");
         JSONObject settings=root.getJSONObject("settings");
         JSONObject iconImages=root.optJSONObject("icon_images");
-        int backupVersion=root.optInt("backup_version",1);
+        int backupVersion=root.optInt("backup_version",2);
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
