@@ -449,10 +449,6 @@ public class BudgetDb extends SQLiteOpenHelper {
         } catch(Exception invalid) { return false; }
     }
 
-    private static boolean sameText(String first,String second) {
-        return (first==null?"":first).equals(second==null?"":second);
-    }
-
     private void ensureSeed(SQLiteDatabase db, String name, String icon, String type) {
         try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM categories WHERE name=? AND type=?", new String[]{name, type})) {
             if (c.moveToFirst() && c.getInt(0) == 0) addSeed(db, name, icon, type);
