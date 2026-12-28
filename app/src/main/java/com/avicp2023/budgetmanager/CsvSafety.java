@@ -14,14 +14,14 @@ public final class CsvSafety {
         }
         if(offset<value.length()&&"=+-@".indexOf(value.charAt(offset))>=0)
             value="'"+value;
-        return "\"" + value.replace("\"","\\\"") + "\"";
+        return "\"" + value.replace("\"","\\"\"") + "\"";
     }
 
     /**
-     * Excel and similar spreadsheet programs may discard or normalize leading
-     * whitespace, controls, BOMs and zero-width formatting characters before
-     * deciding whether a cell starts with a formula. Treat those characters as
-     * ignorable for the detection check, but preserve the original field text.
+     * Spreadsheet programs can normalize or discard leading whitespace,
+     * controls, BOMs and zero-width formatting characters before deciding
+     * whether a cell starts with a formula. Preserve the original text, but
+     * treat those code points as ignorable for the detection check.
      */
     private static boolean isIgnorablePrefix(int codePoint) {
         int type=Character.getType(codePoint);
