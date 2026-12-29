@@ -484,10 +484,16 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate anchor=parseAnchor(row.getAsString("anchor"),row.getAsString("next"));
             if(!next.isAfter(due))next=nextDate(due,row.getAsString("frequency"),anchor);
             String endText=row.getAsString("end");
-            boolean ended=endText!=null&&!endText.trim().isEmpty()&&next.isAfter(LocalDate.parse(endText));
+            LocalDate end=endText==null||endText.trim().isEmpty()?null:LocalDate.parse(endText);
+            // The linked occurrence is resolved, but later missed slots may still
+            // need review. Do not resume into automatic catch-up during an upgrade.
+            next=queueOverdueRecurringReviews(database,id,row.getAsString("frequency"),
+                    anchor,next,end);
+            boolean pending=hasPendingRecurringReviewForRule(database,id);
+            boolean ended=end!=null&&next.isAfter(end);
             ContentValues resume=new ContentValues();
-            resume.put("active",ended?0:1);
-            resume.put("pause_reason",ended?"ENDED":"NONE");
+            resume.put("active",pending||ended?0:1);
+            resume.put("pause_reason",pending?"REVIEW":(ended?"ENDED":"NONE"));
             resume.put("next_due",next.toString());
             database.update("recurring",resume,"_id=?",new String[]{String.valueOf(id)});
         }
@@ -2003,6 +2009,58 @@ public class BudgetDb extends SQLiteOpenHelper {
         ContentValues pending=new ContentValues();pending.put("recurring_id",recurringId);pending.put("due_date",due.toString());
         pending.put("created_at",LocalDate.now().toString());pending.put("candidate_count",candidateCount);
         database.insertWithOnConflict("recurring_pending_reviews",null,pending,SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    private boolean hasPendingRecurringReviewForRule(SQLiteDatabase database,long recurringId) {
+        try(Cursor c=database.rawQuery("SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
+                new String[]{String.valueOf(recurringId)})) {
+            return c.moveToFirst();
+        }
+    }
+
+    /**
+     * Queues missed slots during database migration rather than letting the first
+     * background processing pass create all overdue charges automatically.
+     */
+    private LocalDate queueOverdueRecurringReviews(SQLiteDatabase database,long recurringId,
+            String frequency,LocalDate anchor,LocalDate firstDue,LocalDate endDate) {
+        String savedStart=null;
+        try(Cursor c=database.rawQuery("SELECT value FROM settings WHERE key='data_start_date'",null)) {
+            if(c.moveToFirst())savedStart=c.getString(0);
+        }
+        LocalDate dataStart=null;
+        try {
+            if(savedStart!=null&&!savedStart.trim().isEmpty())dataStart=LocalDate.parse(savedStart);
+        } catch(Exception invalidSavedStart) { dataStart=null; }
+        if(dataStart==null) {
+            try(Cursor c=database.rawQuery("SELECT date FROM transactions ORDER BY _id ASC LIMIT 1",null)) {
+                if(c.moveToFirst()) {
+                    try { dataStart=LocalDate.parse(c.getString(0)); }
+                    catch(Exception invalidFirstDate) { dataStart=LocalDate.now(); }
+                }
+            }
+        }
+        if(dataStart==null)dataStart=LocalDate.now();
+        LocalDate due=firstDue;
+        int advanced=0;
+        while(due.isBefore(dataStart)&&(endDate==null||!due.isAfter(endDate))) {
+            if(++advanced>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                throw new IllegalStateException("Recurring migration exceeds its schedule safety limit");
+            LocalDate following=nextDate(due,frequency,anchor);
+            if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
+            due=following;
+        }
+        int examined=0;
+        while(!due.isAfter(LocalDate.now())&&(endDate==null||!due.isAfter(endDate))) {
+            if(++examined>MAX_RECURRING_CATCH_UP_PER_RULE)
+                throw new IllegalStateException("Recurring migration has too many overdue slots to review");
+            if(!hasRecurringChargeInPeriod(database,recurringId,due,frequency,-1))
+                addPendingRecurringReview(database,recurringId,due,0);
+            LocalDate following=nextDate(due,frequency,anchor);
+            if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
+            due=following;
+        }
+        return due;
     }
 
     /**
