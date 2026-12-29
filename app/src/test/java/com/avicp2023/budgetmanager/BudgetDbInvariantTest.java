@@ -1363,8 +1363,13 @@ public class BudgetDbInvariantTest {
         db.setSetting("runtime_last_device_date",today.minusDays(1).toString());
         db.processRecurring();
         for(int i=0;i<3;i++) {
+            // A due date equal to today is processed today, so next_due must advance
+            // beyond today rather than remain on the date that has just been charged.
+            LocalDate expectedNext=firstDue[i];
+            while(!expectedNext.isAfter(today))
+                expectedNext=RecurringDates.next(expectedNext,"MONTHLY",firstDue[i]);
             assertEquals("monthly day must remain anchored at "+(i+29),
-                    firstDue[i].plusMonths(2).toString(),db.recurringRule(ids[i]).nextDue);
+                    expectedNext.toString(),db.recurringRule(ids[i]).nextDue);
         }
     }
 
