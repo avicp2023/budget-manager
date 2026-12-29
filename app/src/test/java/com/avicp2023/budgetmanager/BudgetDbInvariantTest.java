@@ -2407,8 +2407,7 @@ public class BudgetDbInvariantTest {
                 db.previewManualTransactionsForDue(ruleId,due.toString());
         assertEquals(1,matches.size());
         assertEquals(manualId,matches.get(0).transactionId);
-        assertEquals("the matching payment remains a manual transaction until the user decides",
-                0,matches.get(0).amountExact?0:1); // exact amount is expected
+        assertTrue("the distant match must have the exact amount",matches.get(0).amountExact);
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
                 new String[]{String.valueOf(ruleId),due.toString()})) {
@@ -2517,13 +2516,13 @@ public class BudgetDbInvariantTest {
     @Test public void dateOnlyChangePreviewMatchesDateActuallySavedWhenPeriodAlreadyHasCharge() {
         LocalDate today=LocalDate.now();
         LocalDate original=today.plusDays(2);
-        LocalDate alreadyCharged=today.withDayOfMonth(1);
+        LocalDate requested=original.plusDays(3);
+        LocalDate alreadyCharged=requested.withDayOfMonth(1);
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         long ruleId=db.addRecurring("EXPENSE",10000,category,"חיוב חודשי",
                 "כרטיס אשראי","MONTHLY",original.toString(),"","NONE",0);
         insertRecurringTransaction(ruleId,10000,category,"חיוב שכבר נרשם",
                 alreadyCharged.toString(),alreadyCharged.toString());
-        LocalDate requested=original.plusDays(3);
 
         String preview=db.previewRecurringNextDue(ruleId,"MONTHLY",requested.toString());
 
