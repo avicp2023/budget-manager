@@ -3534,8 +3534,12 @@ public class MainActivity extends Activity {
         form.addView(fieldLabel("אמצעי תשלום"));form.addView(payment);
         form.addView(fieldLabel("תדירות"));form.addView(freq);
         form.addView(fieldLabel(existing==null?"תאריך חיוב ראשון":"תאריך החיוב הבא"));form.addView(next);
+        TextView nextDuePreview=text("",11,Color.rgb(45,92,158),false);
+        nextDuePreview.setVisibility(existing==null?View.GONE:View.VISIBLE);
+        if(existing!=null)form.addView(nextDuePreview,params(-1,-2,0,3,0,4));
         RecurrenceEndControls endControls=addRecurringEndControls(form,next,existing,freq);
         boolean[] endBeforeNextConfirmed={false};
+        boolean[] nextDuePreviewConfirmed={false};
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
@@ -3553,6 +3557,55 @@ public class MainActivity extends Activity {
                 endControls.mode.setSelection(0);
             }
         }
+        Runnable refreshNextDuePreview=()->{
+            if(existing==null)return;
+            String selectedFrequency=frequencyCodes[freq.getSelectedItemPosition()];
+            if(selectedFrequency.equals(existing.frequency)) {
+                nextDuePreview.setVisibility(View.GONE);
+                return;
+            }
+            String enteredDate=DateFormats.toIsoForward(
+                    next.getText().toString().trim(),LocalDate.now());
+            if(enteredDate==null) {
+                nextDuePreview.setVisibility(View.GONE);
+                return;
+            }
+            try {
+                String savedDate=db.previewRecurringNextDue(existing.id,selectedFrequency,enteredDate);
+                String message=savedDate.equals(enteredDate)
+                        ?"מועד החיוב הבא שיישמר: "+displayEndDate(savedDate)+"."
+                        :"שים לב: לאחר שינוי התדירות, מועד החיוב הבא שיישמר יהיה "+
+                                displayEndDate(savedDate)+" ולא "+displayEndDate(enteredDate)+
+                                ". החישוב שומר על יום העוגן המקורי של ההוראה.";
+                nextDuePreview.setText(message);
+                nextDuePreview.setTextColor(savedDate.equals(enteredDate)
+                        ?Color.rgb(45,92,158):Color.rgb(158,91,24));
+                nextDuePreview.setVisibility(View.VISIBLE);
+            } catch(Exception error) {
+                nextDuePreview.setText("לא ניתן לחשב כעת את מועד החיוב הבא. בדוק את ההוראה לפני השמירה.");
+                nextDuePreview.setTextColor(Color.rgb(176,64,64));
+                nextDuePreview.setVisibility(View.VISIBLE);
+            }
+        };
+        if(existing!=null) {
+            next.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){
+                    nextDuePreviewConfirmed[0]=false;
+                    refreshNextDuePreview.run();
+                }
+                public void afterTextChanged(android.text.Editable s){}
+            });
+            freq.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                public void onItemSelected(android.widget.AdapterView<?> parent,View view,
+                        int position,long itemId) {
+                    nextDuePreviewConfirmed[0]=false;
+                    refreshNextDuePreview.run();
+                }
+                public void onNothingSelected(android.widget.AdapterView<?> parent){}
+            });
+            refreshNextDuePreview.run();
+        }
         if(endControls!=null)endControls.endDate.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){
@@ -3568,6 +3621,23 @@ public class MainActivity extends Activity {
             if(value<=0){amount.setError("הזן סכום תקין");return false;}
             if(n==null){next.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
+            String frequency=frequencyCodes[freq.getSelectedItemPosition()];
+            if(existing!=null) {
+                String savedDatePreview=db.previewRecurringNextDue(existing.id,frequency,n);
+                if(!savedDatePreview.equals(n)&&!nextDuePreviewConfirmed[0]) {
+                    showTrackedAlert(new AlertDialog.Builder(this)
+                            .setTitle("אישור מועד החיוב הבא")
+                            .setMessage("בעקבות שינוי ההוראה, מועד החיוב הבא שיישמר הוא "+
+                                    displayEndDate(savedDatePreview)+" ולא "+
+                                    displayEndDate(n)+". האם לשמור לפי המועד המחושב?")
+                            .setNegativeButton("חזרה לעריכה",null)
+                            .setPositiveButton("אישור המועד",(dialog,which)->{
+                                nextDuePreviewConfirmed[0]=true;
+                                toast("המועד המחושב אושר. לחץ שוב על שמירת שינויים.");
+                            }).create());
+                    return false;
+                }
+            }
             String endDate=resolveRecurringEndDate(endControls,n,LocalDate.parse(n),existing!=null);
             if(endDate==null)return false;
             boolean recurringScheduleChanged=existing==null||
@@ -3591,7 +3661,6 @@ public class MainActivity extends Activity {
             }
             BudgetDb.Category selected=(BudgetDb.Category)cat.getSelectedItem();
             if(selected==null){toast("בחר קטגוריה");return false;}
-            String frequency=frequencyCodes[freq.getSelectedItemPosition()];
             String description=note.getText().toString().trim();
             String paymentMethod=selectedPayment(payment,existing==null?null:existing.payment);
             String endMode=recurringEndMode(endControls);
