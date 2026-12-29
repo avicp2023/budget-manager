@@ -1389,6 +1389,49 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
+    private static final class RecurringScheduleResolution {
+        final LocalDate requestedNext;
+        final LocalDate anchor;
+        final LocalDate effectiveNext;
+        RecurringScheduleResolution(LocalDate requestedNext,LocalDate anchor,LocalDate effectiveNext) {
+            this.requestedNext=requestedNext;
+            this.anchor=anchor;
+            this.effectiveNext=effectiveNext;
+        }
+    }
+
+    /**
+     * Computes the exact next date that updateRecurring will store, without changing
+     * the database. The edit dialog uses this to show the user the result before saving.
+     */
+    public String previewRecurringNextDue(long id,String frequency,String nextDue) {
+        if(hasPendingRecurringReviews(id))
+            throw new IllegalStateException("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
+        RecurringRule existing=recurringRule(id);
+        if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
+        return resolveRecurringScheduleForUpdate(getReadableDatabase(),id,existing,frequency,nextDue)
+                .effectiveNext.toString();
+    }
+
+    private RecurringScheduleResolution resolveRecurringScheduleForUpdate(SQLiteDatabase database,
+            long id,RecurringRule existing,String frequency,String nextDue) {
+        boolean frequencyChanged=!existing.frequency.equals(frequency);
+        boolean nextDateUnchanged=nextDue.equals(existing.nextDue);
+        LocalDate requestedNext=LocalDate.parse(nextDue);
+        LocalDate anchor=nextDateUnchanged
+                ?parseAnchor(existing.anchorDate,existing.nextDue):requestedNext;
+        // Preserve the original calendar anniversary when only the frequency changes.
+        if(frequencyChanged&&nextDateUnchanged)
+            requestedNext=nextDueAfterLatestRecordedOccurrence(
+                    database,id,frequency,anchor,requestedNext);
+        anchor=RecurringDates.alignAnchorToCurrentDue(requestedNext,frequency,anchor);
+        boolean monthWindowFrequency="BIMONTHLY".equals(frequency)||"YEARLY".equals(frequency);
+        LocalDate effectiveNext=existing.frequency.equals(frequency)||!monthWindowFrequency
+                ?nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor)
+                :nextUnoccupiedRecurringDueForNewFrequency(database,id,requestedNext,frequency,anchor);
+        return new RecurringScheduleResolution(requestedNext,anchor,effectiveNext);
+    }
+
     /** Update a recurring instruction and synchronize only future fields that still match the old rule. */
     public void updateRecurring(long id,String type,long amount,Category category,String note,
                                 String payment,String frequency,String nextDue,String endDate,
@@ -1403,17 +1446,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             RecurringRule existing=recurringRule(id);
             if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
             boolean frequencyChanged=!existing.frequency.equals(frequency);
-            boolean nextDateUnchanged=nextDue.equals(existing.nextDue);
-            LocalDate requestedNext=LocalDate.parse(nextDue);
-            LocalDate anchor=nextDateUnchanged
-                    ?parseAnchor(existing.anchorDate,existing.nextDue):requestedNext;
-            // When the user changes only the frequency, keep the original calendar
-            // anniversary. For example, a monthly rule first charged on 27 Dec must
-            // become due on 27 Dec next year, not inherit the old monthly slot of 27 Jan.
-            if(frequencyChanged&&nextDateUnchanged)
-                requestedNext=nextDueAfterLatestRecordedOccurrence(
-                        database,id,frequency,anchor,requestedNext);
-            anchor=RecurringDates.alignAnchorToCurrentDue(requestedNext,frequency,anchor);
+            RecurringScheduleResolution schedule=resolveRecurringScheduleForUpdate(
+                    database,id,existing,frequency,nextDue);
+            LocalDate requestedNext=schedule.requestedNext;
+            LocalDate anchor=schedule.anchor;
+            LocalDate effectiveNext=schedule.effectiveNext;
             LocalDate originalStart=parseAnchor(existing.startDate,existing.anchorDate);
             // Moving the next due date before the original start also moves the start boundary.
             if(requestedNext.isBefore(originalStart))originalStart=requestedNext;
@@ -1439,10 +1476,6 @@ public class BudgetDb extends SQLiteOpenHelper {
                 database.setTransactionSuccessful();
                 return;
             }
-            boolean monthWindowFrequency="BIMONTHLY".equals(frequency)||"YEARLY".equals(frequency);
-            LocalDate effectiveNext=existing.frequency.equals(frequency)||!monthWindowFrequency
-                    ?nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor)
-                    :nextUnoccupiedRecurringDueForNewFrequency(database,id,requestedNext,frequency,anchor);
             boolean endBeforeNext=resolved!=null&&!resolved.trim().isEmpty()&&LocalDate.parse(resolved).isBefore(effectiveNext);
             ContentValues v=new ContentValues();
             if(frequencyChanged) {
