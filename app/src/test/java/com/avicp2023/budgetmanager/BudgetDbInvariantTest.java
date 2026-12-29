@@ -2270,6 +2270,7 @@ public class BudgetDbInvariantTest {
         db.addTransaction("EXPENSE",5000,category,"תשלום ידני שממתין להחלטה",
                 currentDue.toString(),"כרטיס אשראי");
         db.setSetting("data_start_date",firstDue.minusDays(1).toString());
+        db.confirmRecurringClockReview();
         db.processRecurring();
         assertTrue(db.hasPendingRecurringReviews(ruleId));
 
