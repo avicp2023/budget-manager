@@ -1,4 +1,4 @@
-name: Build signed test APK (no release)
+name: Build signed test APK and publish GitHub pre-release
 
 on:
   push:
@@ -17,11 +17,11 @@ on:
       source_ref:
         description: "Branch or commit to build"
         required: true
-        default: "fix/2.8.20-upgrade-crash"
+        default: "fix/2.8.33-recurring-review-safety"
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-test-apk:
@@ -70,13 +70,19 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
 
       - name: Build release variant for testing only
+        id: build-meta
+        shell: bash
         run: |
           set -euo pipefail
           VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+).*$/\1/p' app/build.gradle | head -n1)"
           VERSION_NAME="$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+'([^']+)'.*$/\1/p" app/build.gradle | head -n1)"
           test -n "$VERSION_CODE"
           test -n "$VERSION_NAME"
+          NOTES=".github/release-notes/v$VERSION_NAME.md"
+          test -s "$NOTES"
           echo "Building versionName=$VERSION_NAME versionCode=$VERSION_CODE"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "notes_path=$NOTES" >> "$GITHUB_OUTPUT"
           gradle --no-daemon clean :app:assembleRelease
 
       - name: Verify APK version and permanent signing certificate
@@ -97,12 +103,43 @@ jobs:
             echo "::error::The APK certificate does not match the original permanent key."
             exit 1
           fi
-          sha256sum "$APK" > "$APK.sha256"
 
-      - name: Upload signed test APK (not a GitHub Release)
+      - name: Prepare GitHub Release assets
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.build-meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK_NAME="nihul-taktziv-v$VERSION_NAME-test.apk"
+          cp "app/build/outputs/apk/release/app-release.apk" "dist/$APK_NAME"
+          sha256sum "dist/$APK_NAME" > "dist/$APK_NAME.sha256"
+          ls -lh "dist/$APK_NAME" "dist/$APK_NAME.sha256"
+
+      - name: Upload signed test APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: budget-manager-2.8.33-signed-test-apk
-          path: app/build/outputs/apk/release/app-release.apk*
+          name: budget-manager-${{ steps.build-meta.outputs.version_name }}-signed-test-apk
+          path: dist/*
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish test pre-release in GitHub Releases
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          tag_name: v${{ steps.build-meta.outputs.version_name }}-test
+          target_commitish: ${{ github.sha }}
+          name: ניהול תקציב ${{ steps.build-meta.outputs.version_name }} – גרסת בדיקה
+          body: |
+            **זוהי גרסת בדיקה (Pre-release), ולא הגרסה הרשמית הסופית.**
+
+            יש ליצור גיבוי עדכני ולשמור עותק מחוץ לטלפון לפני ההתקנה.
+            יש להתקין מעל הגרסה הקיימת בלבד; אין להסיר את האפליקציה ואין למחוק נתונים.
+          body_path: ${{ steps.build-meta.outputs.notes_path }}
+          files: |
+            dist/nihul-taktziv-v${{ steps.build-meta.outputs.version_name }}-test.apk
+            dist/nihul-taktziv-v${{ steps.build-meta.outputs.version_name }}-test.apk.sha256
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          token: ${{ secrets.GITHUB_TOKEN }}
