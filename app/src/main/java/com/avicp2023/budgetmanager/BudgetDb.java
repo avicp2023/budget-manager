@@ -2162,8 +2162,11 @@ public class BudgetDb extends SQLiteOpenHelper {
         for(ContentValues row:candidates) {
             long id=row.getAsLong("id");String type=row.getAsString("type"),frequency=row.getAsString("frequency");
             long amount=row.getAsLong("amount"),categoryId=row.getAsLong("category_id");
-            String label=row.getAsString("note");
-            if(label==null||label.trim().isEmpty())label=row.getAsString("category_name");
+            String categoryLabel=row.getAsString("category_name");
+            if(categoryLabel==null||categoryLabel.trim().isEmpty())categoryLabel="קטגוריה לא ידועה";
+            String noteLabel=row.getAsString("note");
+            String label=categoryLabel+(noteLabel==null||noteLabel.trim().isEmpty()
+                    ?"": " · תיאור: "+noteLabel.trim());
 
             // Preserve warnings for manual/recurring duplicate pairs already recorded
             // in completed periods. These do not pause future recurring charges.
@@ -2182,8 +2185,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                     String manualNote=duplicates.getString(1);
                     if(manualNote==null||manualNote.trim().isEmpty())manualNote="ללא תיאור";
                     reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
-                            " ₪ — חיוב מחזורי: "+duplicates.getString(2)+
-                            ", תנועה ידנית: "+duplicates.getString(0)+" ("+manualNote+") — "+
+                            " ₪ — חיוב מחזורי: "+DateFormats.display(duplicates.getString(2))+
+                            ", תנועה ידנית: "+DateFormats.display(duplicates.getString(0))+" ("+manualNote+") — "+
                             "נמצאה התאמה לחיוב שכבר נרשם; יש לבדוק אם מדובר בכפילות.");
                     reviewNeeded=true;
                 }
@@ -2204,7 +2207,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                     if(!matches.isEmpty()) {
                         addPendingRecurringReview(database,id,due,matches.size());
                         reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
-                                " ₪ — מועד לבדיקה: "+due+" — ההוראה ממשיכה לפעול; יש לבחור אם לקשר את התנועה או לרשום תשלום נפרד.");
+                                " ₪ — מועד לבדיקה: "+DateFormats.display(due.toString())+
+                                " — ההוראה ממשיכה לפעול; יש לבחור אם לקשר את התנועה או לרשום תשלום נפרד.");
                         reviewNeeded=true;
                     }
                 }
@@ -2270,26 +2274,45 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public void acknowledgeRecurringDataStartReview() {
         setSetting("runtime_recurring_data_start_review_pending","0");
+        setSetting("runtime_recurring_data_start_review_details","");
+        setSetting("runtime_recurring_data_start_review_markers","");
+    }
+
+    private static String recurringFrequencyLabel(String frequency) {
+        if("WEEKLY".equals(frequency))return "שבועי";
+        if("BIMONTHLY".equals(frequency))return "אחת לחודשיים";
+        if("YEARLY".equals(frequency))return "שנתי";
+        if("DAILY".equals(frequency))return "יומי";
+        return "חודשי";
     }
 
     private void recordRecurringDataStartReview(SQLiteDatabase database,long ruleId,
-            String categoryName,long amount,String frequency,LocalDate skippedFrom,
+            String categoryName,String note,long amount,String frequency,LocalDate skippedFrom,
             LocalDate firstDueAtOrAfterStart,int skippedCount,LocalDate dataStart,
             boolean endedBeforeStart) {
         String details=getSetting("runtime_recurring_data_start_review_details","");
         String marker="הוראה #"+ruleId+" · תחילת נתונים "+dataStart;
-        if(details!=null&&details.contains(marker))return;
+        String markers=getSetting("runtime_recurring_data_start_review_markers","");
+        // Keep the internal identifier only in a private marker setting, never in the message.
+        if((markers!=null&&markers.contains(marker))||
+                (details!=null&&details.contains(marker)))return;
+        String category=categoryName==null||categoryName.trim().isEmpty()
+                ?"קטגוריה לא ידועה":categoryName.trim();
+        String description=note==null||note.trim().isEmpty()
+                ?"ללא תיאור":note.trim();
         String status=endedBeforeStart
                 ?" ההוראה הסתיימה לפני תאריך תחילת הנתונים, ולכן לא ייווצרו עבורה חיובים נוספים."
                 :" המועד הבא לחיוב לאחר נקודת ההתחלה הוא "+DateFormats.display(firstDueAtOrAfterStart.toString())+".";
-        String entry=marker+": "+(categoryName==null?"הוראה מחזורית":categoryName)+
+        String entry=category+" · תיאור: "+description+
                 " · "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+" ₪"+
-                " · תדירות "+frequency+" · דולגו "+skippedCount+" מועדים"+
+                " · תדירות "+recurringFrequencyLabel(frequency)+" · דולגו "+skippedCount+" מועדים"+
                 " (הראשון "+DateFormats.display(skippedFrom.toString())+")."+status;
         if(details==null||details.trim().isEmpty())
             putSetting(database,"runtime_recurring_data_start_review_details",entry);
         else
             putSetting(database,"runtime_recurring_data_start_review_details",details+"\n"+entry);
+        putSetting(database,"runtime_recurring_data_start_review_markers",
+                markers==null||markers.trim().isEmpty()?marker:markers+"\n"+marker);
         putSetting(database,"runtime_recurring_data_start_review_pending","1");
     }
 
@@ -2344,7 +2367,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     }
                     if(advances>0) {
                         boolean endedBeforeStart=configuredEnd!=null&&due.isAfter(configuredEnd);
-                        recordRecurringDataStartReview(db,id,categoryName,amount,frequency,
+                        recordRecurringDataStartReview(db,id,categoryName,note,amount,frequency,
                                 firstSkippedDue,due,advances,dataStart,endedBeforeStart);
                         changedThisRule=true;
                     }
