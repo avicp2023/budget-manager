@@ -2839,6 +2839,8 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("שחזור עותק הבטיחות האחרון",Color.rgb(37,99,235),()->restoreLatestSafetyBackup()),params(-1,45,0,8,0,0));
         backup.addView(text("לפני כל שחזור נשמר עותק בטיחות פנימי. אפשר להחזיר אותו מכאן; נשמרים שלושת העותקים האחרונים.",
                 10,Color.rgb(103,122,148),false),params(-1,-2,0,4,0,0));
+        backup.addView(text("חשוב לגבי תמונות: גיבוי שנוצר בגרסה 2.8.27 ומעלה משתמש במבנה תמונות שגרסאות 2.8.26 ומטה אינן מזהות. לפני שחזור במכשיר אחר, עדכן גם בו את האפליקציה לגרסה 2.8.27 ומעלה.",
+                10,Color.rgb(158,91,24),false),params(-1,-2,0,6,0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
         b.addView(infoCard("גרסה","ניהול תקציב "+BuildConfig.VERSION_NAME,Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
         addText(b,"הנתונים נשמרים מקומית בלבד. האפליקציה אינה דורשת הרשאת אינטרנט.",11,Color.rgb(103,122,148),false,0,10);
@@ -3750,7 +3752,7 @@ public class MainActivity extends Activity {
 
     private void restoreIntent() {
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("שחזור גיבוי")
-                .setMessage("השחזור יחליף את כל הנתונים הקיימים באפליקציה בנתונים מהקובץ. מומלץ ליצור גיבוי לפני ההמשך.")
+                .setMessage("השחזור יחליף את כל הנתונים הקיימים באפליקציה בנתונים מהקובץ. מומלץ ליצור גיבוי לפני ההמשך.\\n\\nחשוב: גיבוי מגרסה 2.8.27 ומעלה כולל תמונות בפורמט שגרסאות 2.8.26 ומטה אינן מזהות. אם משחזרים במכשיר אחר, יש לעדכן אותו תחילה לגרסה 2.8.27 ומעלה.")
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("בחירת קובץ",(d,w)->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/json");startActivityForResult(i,REQ_RESTORE);})
                 .create());
@@ -3790,8 +3792,8 @@ public class MainActivity extends Activity {
         processSelectedFile(requestCode,uri);
     }
 
-    private <T> void runFileIoOperation(String progressMessage,FileIoTask<T> task,
-            FileIoCompletion<T> completion) {
+    private <T> void runFileIoOperation(String progressMessage,String memoryFailureMessage,
+            FileIoTask<T> task,FileIoCompletion<T> completion) {
         if(fileIoRunning) {
             toast("כבר מתבצעת פעולת קובץ. המתן לסיומה.");
             return;
@@ -3824,9 +3826,7 @@ public class MainActivity extends Activity {
                 result=task.run();
             } catch(OutOfMemoryError memoryFailure) {
                 System.gc();
-                failure=new IllegalStateException(
-                        "אין די זיכרון להשלמת פעולת הקובץ. הגיבוי לא שוחזר; נסה שוב לאחר סגירת יישומים אחרים.",
-                        memoryFailure);
+                failure=new IllegalStateException(memoryFailureMessage,memoryFailure);
             } catch(Exception error) {
                 failure=error;
             }
@@ -3885,7 +3885,8 @@ public class MainActivity extends Activity {
         }
 
         if(requestCode==REQ_BACKUP) {
-            runFileIoOperation("יוצר גיבוי מלא...",()->{
+            runFileIoOperation("יוצר גיבוי מלא...",
+                    "אין די זיכרון ליצירת הגיבוי. לא ניתן לוודא שנוצר קובץ גיבוי תקין; סגור יישומים אחרים ונסה שוב.",()->{
                 String backupJson=db.exportJson();
                 db.previewBackup(backupJson);
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
@@ -3901,7 +3902,8 @@ public class MainActivity extends Activity {
         }
 
         if(requestCode==REQ_CSV) {
-            runFileIoOperation("מייצא את התנועות לקובץ CSV...",()->{
+            runFileIoOperation("מייצא את התנועות לקובץ CSV...",
+                    "אין די זיכרון לייצוא התנועות לקובץ CSV. סגור יישומים אחרים ונסה שוב.",()->{
                 String csv=db.exportCsv();
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
                     if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ CSV לכתיבה");
@@ -3920,7 +3922,8 @@ public class MainActivity extends Activity {
                     new LocalDate[]{pendingExcelMonthRange[0],pendingExcelMonthRange[1]};
             final LocalDate[] yearRange=pendingExcelYearRange==null?null:
                     new LocalDate[]{pendingExcelYearRange[0],pendingExcelYearRange[1]};
-            runFileIoOperation("מכין את דוחות החודש והשנה...",()->{
+            runFileIoOperation("מכין את דוחות החודש והשנה...",
+                    "אין די זיכרון להכנת דוחות Excel. סגור יישומים אחרים ונסה שוב.",()->{
                 if(monthRange==null||yearRange==null)
                     throw new IllegalStateException("לא ניתן להכין את דוחות החודש והשנה");
                 ExcelReportWriter.ReportData monthly=buildExcelReportData("חודשי",monthRange);
@@ -3940,7 +3943,8 @@ public class MainActivity extends Activity {
         }
 
         if(requestCode==REQ_RESTORE) {
-            runFileIoOperation("קורא ובודק את קובץ הגיבוי...",()->{
+            runFileIoOperation("קורא ובודק את קובץ הגיבוי...",
+                    "אין די זיכרון לקריאה ולבדיקה של קובץ הגיבוי. השחזור טרם התחיל; סגור יישומים אחרים ונסה שוב.",()->{
                 String backupJson;
                 try(InputStream in=getContentResolver().openInputStream(uri)) {
                     if(in==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לקריאה");
@@ -3978,7 +3982,8 @@ public class MainActivity extends Activity {
     }
 
     private void restoreLatestSafetyBackup() {
-        runFileIoOperation("בודק את עותקי הבטיחות...",()->{
+        runFileIoOperation("בודק את עותקי הבטיחות...",
+                    "אין די זיכרון לבדיקה של עותקי הבטיחות. לא בוצע שחזור; סגור יישומים אחרים ונסה שוב.",()->{
             List<String> backups=new ArrayList<>();
             for(String name:fileList())if(name.startsWith("before-restore-")&&name.endsWith(".json"))backups.add(name);
             java.util.Collections.sort(backups);
@@ -4000,7 +4005,8 @@ public class MainActivity extends Activity {
     }
 
     private void restoreBackupInBackground(String backupJson) {
-        runFileIoOperation("שומר עותק בטיחות ומשחזר את הנתונים...",()->{
+        runFileIoOperation("שומר עותק בטיחות ומשחזר את הנתונים...",
+                    "אין די זיכרון להשלמת השחזור. בדוק את הנתונים באפליקציה לפני ניסיון נוסף; אם יש ספק, שחזר את עותק הבטיחות.",()->{
             String safetyBackup=db.exportJson();
             db.previewBackup(safetyBackup);
             String safetyName="before-restore-"+System.currentTimeMillis()+".json";
