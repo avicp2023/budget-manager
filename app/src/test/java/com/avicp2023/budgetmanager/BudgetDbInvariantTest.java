@@ -2607,4 +2607,44 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("unsupported backup format must be rejected");
     }
 
+    @Test public void upgradeLinkedPaymentQueuesOtherMissedSlotsBeforeResumingRule() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().withDayOfMonth(10).minusMonths(3);
+        long ruleId=db.addRecurring("EXPENSE",36000,category,"הוראה עם חודשי פער",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+        insertRecurringTransaction(ruleId,36000,category,"תשלום שכבר קושר",
+                due.toString(),due.toString());
+        ContentValues state=new ContentValues();
+        state.put("active",0);
+        state.put("pause_reason","REVIEW");
+        state.put("next_due",due.plusMonths(1).toString());
+        state.put("anchor_date",due.toString());
+        db.getWritableDatabase().update("recurring",state,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        ContentValues pending=new ContentValues();
+        pending.put("recurring_id",ruleId);
+        pending.put("due_date",due.toString());
+        pending.put("candidate_count",0);
+        db.getWritableDatabase().insertOrThrow("recurring_pending_reviews",null,pending);
+
+        db.onUpgrade(db.getWritableDatabase(),14,15);
+
+        BudgetDb.RecurringRule upgraded=db.recurringRule(ruleId);
+        assertFalse("the rule must not automatically resume while missed slots remain",upgraded.active);
+        assertEquals("REVIEW",upgraded.pauseReason);
+        List<BudgetDb.RecurringPendingReview> reviews=db.pendingRecurringReviews();
+        assertEquals(3,reviews.size());
+        assertEquals(due.plusMonths(1).toString(),reviews.get(0).dueDate);
+        assertEquals(due.plusMonths(2).toString(),reviews.get(1).dueDate);
+        assertEquals(due.plusMonths(3).toString(),reviews.get(2).dueDate);
+        assertEquals("the next date advances beyond the queued review slots",
+                due.plusMonths(4).toString(),upgraded.nextDue);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("migration must not create charges for unreviewed dates",1,c.getInt(0));
+        }
+    }
+
 }
