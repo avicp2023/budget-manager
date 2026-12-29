@@ -2165,8 +2165,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             String categoryLabel=row.getAsString("category_name");
             if(categoryLabel==null||categoryLabel.trim().isEmpty())categoryLabel="קטגוריה לא ידועה";
             String noteLabel=row.getAsString("note");
-            String label=categoryLabel+(noteLabel==null||noteLabel.trim().isEmpty()
-                    ?"": " · תיאור: "+noteLabel.trim());
+            if(noteLabel==null||noteLabel.trim().isEmpty())noteLabel="ללא תיאור";
+            String label=categoryLabel+" · תיאור: "+noteLabel.trim();
 
             // Preserve warnings for manual/recurring duplicate pairs already recorded
             // in completed periods. These do not pause future recurring charges.
@@ -2255,7 +2255,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         String details=getSetting("runtime_recurring_repair_review_details","");
         return "נמצאו מועדי חיוב שבהם תנועה ידנית עשויה להיות קשורה להוראה. ההוראה ממשיכה לפעול, אך המועד המסוים ממתין להחלטה כדי למנוע כפילות. פתח את מסך הבית ובחר אם לקשר את התנועה הקיימת או לרשום גם את החיוב המתוכנן."+
                 (details==null||details.trim().isEmpty()?"":"\n\nפרטים לבדיקה:\n"+details)+
-                "\n\nאל תפעיל מחדש הוראה לפני שבדקת את התנועות.";
+                "\n\nבדוק את הפרטים ובחר במסך הבית אם לקשר לתנועה קיימת או לרשום גם את החיוב המתוכנן.";
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");setSetting("runtime_recurring_repair_review_details","");}
 
