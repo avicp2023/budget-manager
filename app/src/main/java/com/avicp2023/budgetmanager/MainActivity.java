@@ -2879,7 +2879,7 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("שחזור עותק הבטיחות האחרון",Color.rgb(37,99,235),()->restoreLatestSafetyBackup()),params(-1,45,0,8,0,0));
         backup.addView(text("לפני כל שחזור נשמר עותק בטיחות פנימי. אפשר להחזיר אותו מכאן; נשמרים שלושת העותקים האחרונים.",
                 10,Color.rgb(103,122,148),false),params(-1,-2,0,4,0,0));
-        backup.addView(text("חשוב לגבי תמונות: גיבוי שנוצר בגרסה 2.8.28 ומעלה משתמש במבנה תמונות שגרסאות 2.8.26 ומטה אינן מזהות. לפני שחזור במכשיר אחר, עדכן גם בו את האפליקציה לגרסה 2.8.28 ומעלה.",
+        backup.addView(text("חשוב: גיבוי שנוצר בגרסה 2.8.33 ומעלה משתמש בפורמט חדש שאינו נתמך בגרסאות קודמות. לפני שחזור במכשיר אחר, יש לעדכן גם בו את האפליקציה לגרסה 2.8.33 ומעלה. גיבויים מגרסאות קודמות עדיין נתמכים בגרסה זו.",
                 10,Color.rgb(158,91,24),false),params(-1,-2,0,6,0,0));
         b.addView(backup,params(-1,-2,0,0,0,12));
         b.addView(infoCard("גרסה","ניהול תקציב "+BuildConfig.VERSION_NAME,Color.rgb(31,103,210)),params(-1,-2,0,0,0,10));
@@ -3887,7 +3887,7 @@ public class MainActivity extends Activity {
 
     private void restoreIntent() {
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("שחזור גיבוי")
-                .setMessage("השחזור יחליף את כל הנתונים הקיימים באפליקציה בנתונים מהקובץ. מומלץ ליצור גיבוי לפני ההמשך.\n\nחשוב: גיבוי מגרסה 2.8.28 ומעלה כולל תמונות בפורמט שגרסאות 2.8.26 ומטה אינן מזהות. אם משחזרים במכשיר אחר, יש לעדכן אותו תחילה לגרסה 2.8.28 ומעלה.")
+                .setMessage("השחזור יחליף את כל הנתונים הקיימים באפליקציה בנתונים מהקובץ. מומלץ ליצור גיבוי לפני ההמשך.\n\nחשוב: גיבוי שנוצר בגרסה 2.8.33 ומעלה משתמש בפורמט חדש שאינו נתמך בגרסאות קודמות. יש לעדכן את המכשיר לגרסה 2.8.33 ומעלה לפני שחזור גיבוי חדש. גיבויים מגרסאות קודמות נתמכים בגרסה זו.")
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("בחירת קובץ",(d,w)->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/json");startActivityForResult(i,REQ_RESTORE);})
                 .create());
