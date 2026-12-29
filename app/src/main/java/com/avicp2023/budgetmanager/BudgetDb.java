@@ -212,8 +212,10 @@ public class BudgetDb extends SQLiteOpenHelper {
         if (oldVersion < 13 && newVersion >= 13) {
             migrateCategoryImageStorage(db);
         }
-        if(oldVersion<15 && newVersion>=15) {
+        if(oldVersion<14 && newVersion>=14) {
             migrateLegacyAutomaticPauseReasons(db);
+        }
+        if(oldVersion<15 && newVersion>=15) {
             repairLinkedPendingReviews(db);
         }
     }
