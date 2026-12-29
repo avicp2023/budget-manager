@@ -187,7 +187,8 @@ public class BudgetDbInvariantTest {
 
         String backup=db.exportJson();
         JSONObject root=new JSONObject(backup);
-        assertEquals(3,root.getInt("backup_version"));
+        assertEquals(4,root.getInt("backup_version"));
+        assertEquals("budget-manager-backup-v4",root.getString("format"));
         assertEquals(1,root.getJSONArray("recurring_pending_reviews").length());
         db.importJson(backup);
 
@@ -541,6 +542,7 @@ public class BudgetDbInvariantTest {
         // A 2.8.23 backup has no backup_version marker. It must also be restored
         // without guessing that its valid yearly date is an old monthly-to-yearly bug.
         JSONObject unversioned=new JSONObject(backup);
+        unversioned.put("format","budget-manager-backup-v1");
         unversioned.remove("backup_version");
         db.importJson(unversioned.toString());
         assertEquals("unversioned existing backups must not silently move annual charges",
@@ -1586,6 +1588,7 @@ public class BudgetDbInvariantTest {
         insertRecurringTransaction(id,15000,category,"חיוב קודם",originalStart.toString(),originalStart.toString());
 
         JSONObject legacyBackup=new JSONObject(db.exportJson());
+        legacyBackup.put("format","budget-manager-backup-v1");
         legacyBackup.put("backup_version",1);
         db.importJson(legacyBackup.toString());
 
@@ -2330,6 +2333,7 @@ public class BudgetDbInvariantTest {
         db.getWritableDatabase().update("recurring",pause,"_id=?",new String[]{String.valueOf(ruleId)});
 
         JSONObject backup=new JSONObject(db.exportJson());
+        backup.put("format","budget-manager-backup-v1");
         backup.put("backup_version",2);
         backup.getJSONArray("recurring").getJSONObject(0).remove("pause_reason");
         db.importJson(backup.toString());
@@ -2383,6 +2387,183 @@ public class BudgetDbInvariantTest {
         BudgetDb.RecurringRule after=db.recurringRule(ruleId);
         assertFalse(after.active);
         assertEquals("USER",after.pauseReason);
+    }
+
+    @Test public void processingFindsExactPaymentMethodNineDaysBeforeDueAndDoesNotDuplicate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(10);
+        LocalDate paid=due.minusDays(9);
+        long manualId=db.addTransaction("EXPENSE",350000,category,"שכירות ששולמה מוקדם",
+                paid.toString(),"העברה בנקאית");
+        db.setSetting("data_start_date",paid.toString());
+        long ruleId=db.addRecurring("EXPENSE",350000,category,"שכר דירה",
+                "העברה בנקאית","MONTHLY",due.toString(),"","NONE",0);
+
+        db.processRecurring();
+
+        assertEquals("a matching payment outside the seven-day window must wait for review",
+                1,db.pendingRecurringReviewCount());
+        List<BudgetDb.ManualOccurrenceMatch> matches=
+                db.previewManualTransactionsForDue(ruleId,due.toString());
+        assertEquals(1,matches.size());
+        assertEquals(manualId,matches.get(0).transactionId);
+        assertEquals("the matching payment remains a manual transaction until the user decides",
+                0,matches.get(0).amountExact?0:1); // exact amount is expected
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(ruleId),due.toString()})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the scheduled payment must not be duplicated",0,c.getInt(0));
+        }
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(0,c.getLong(0));
+        }
+    }
+
+    @Test public void resolvingMigratedReviewQueuesAllLaterOverdueSlotsBeforeResuming() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusMonths(3);
+        long manualId=db.addTransaction("EXPENSE",24000,category,"תשלום ראשון",
+                due.toString(),"כרטיס אשראי");
+        long ruleId=db.addRecurring("EXPENSE",24000,category,"חיוב חודשי לבדיקה",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+        ContentValues paused=new ContentValues();
+        paused.put("active",0);paused.put("pause_reason","REVIEW");
+        db.getWritableDatabase().update("recurring",paused,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        ContentValues pending=new ContentValues();
+        pending.put("recurring_id",ruleId);pending.put("due_date",due.toString());
+        pending.put("candidate_count",1);
+        db.getWritableDatabase().insertOrThrow("recurring_pending_reviews",null,pending);
+
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString());
+
+        BudgetDb.RecurringRule after=db.recurringRule(ruleId);
+        assertFalse("the rule must stay paused while later missed slots await a decision",after.active);
+        assertEquals("REVIEW",after.pauseReason);
+        List<BudgetDb.RecurringPendingReview> reviews=db.pendingRecurringReviews();
+        assertEquals("three later monthly slots are now explicit decisions",3,reviews.size());
+        assertEquals(due.plusMonths(1).toString(),reviews.get(0).dueDate);
+        assertEquals(due.plusMonths(2).toString(),reviews.get(1).dueDate);
+        assertEquals(due.plusMonths(3).toString(),reviews.get(2).dueDate);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("no later overdue charge may be silently generated",1,c.getInt(0));
+        }
+    }
+
+    @Test public void restoreReviewSemanticsSurviveRepeatedBackupRestore() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long ruleId=db.addRecurring("EXPENSE",4500,category,"הוראה מגיבוי ישן",
+                "כרטיס אשראי","MONTHLY",LocalDate.now().plusMonths(1).toString(),"","NONE",0);
+        ContentValues pause=new ContentValues();
+        pause.put("active",0);pause.put("pause_reason","USER");
+        db.getWritableDatabase().update("recurring",pause,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        JSONObject legacy=new JSONObject(db.exportJson());
+        legacy.put("format","budget-manager-backup-v1");
+        legacy.put("backup_version",2);
+        legacy.getJSONArray("recurring").getJSONObject(0).remove("pause_reason");
+
+        db.importJson(legacy.toString());
+        assertTrue(db.pendingRecurringReviews().get(0).restoreReview);
+        String firstBackup=db.exportJson();
+        JSONObject firstRoot=new JSONObject(firstBackup);
+        assertEquals(4,firstRoot.getInt("backup_version"));
+        assertEquals(-1,firstRoot.getJSONArray("recurring_pending_reviews")
+                .getJSONObject(0).getInt("candidate_count"));
+
+        db.importJson(firstBackup);
+        List<BudgetDb.RecurringPendingReview> afterSecondRestore=db.pendingRecurringReviews();
+        assertEquals(1,afterSecondRestore.size());
+        assertTrue("the second restore must still display the restore decision",
+                afterSecondRestore.get(0).restoreReview);
+        assertFalse(db.recurringRule(ruleId).active);
+        assertEquals("RESTORE_REVIEW",db.recurringRule(ruleId).pauseReason);
+    }
+
+    @Test public void restoringExpiredRuleDoesNotRestoreItsPendingPrompt() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now().minusMonths(3);
+        LocalDate end=LocalDate.now().minusMonths(1);
+        long ruleId=db.addRecurring("EXPENSE",4500,category,"הוראה שהסתיימה",
+                "כרטיס אשראי","MONTHLY",firstDue.toString(),end.toString(),"DATE",0);
+        ContentValues pause=new ContentValues();
+        pause.put("active",0);pause.put("pause_reason","USER");
+        db.getWritableDatabase().update("recurring",pause,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        JSONObject backup=new JSONObject(db.exportJson());
+        JSONArray pending=new JSONArray();
+        JSONObject item=new JSONObject();
+        item.put("recurring_id",ruleId);
+        item.put("due_date",firstDue.toString());
+        item.put("candidate_count",0);
+        pending.put(item);
+        backup.put("recurring_pending_reviews",pending);
+
+        db.importJson(backup.toString());
+
+        assertFalse(db.recurringRule(ruleId).active);
+        assertEquals("ENDED",db.recurringRule(ruleId).pauseReason);
+        assertEquals("an ended instruction must not leave an impossible review prompt",
+                0,db.pendingRecurringReviewCount());
+    }
+
+    @Test public void dateOnlyChangePreviewMatchesDateActuallySavedWhenPeriodAlreadyHasCharge() {
+        LocalDate today=LocalDate.now();
+        LocalDate original=today.plusDays(2);
+        LocalDate alreadyCharged=today.withDayOfMonth(1);
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long ruleId=db.addRecurring("EXPENSE",10000,category,"חיוב חודשי",
+                "כרטיס אשראי","MONTHLY",original.toString(),"","NONE",0);
+        insertRecurringTransaction(ruleId,10000,category,"חיוב שכבר נרשם",
+                alreadyCharged.toString(),alreadyCharged.toString());
+        LocalDate requested=original.plusDays(3);
+
+        String preview=db.previewRecurringNextDue(ruleId,"MONTHLY",requested.toString());
+
+        assertTrue("the occupied period should move the scheduled date forward",
+                !preview.equals(requested.toString()));
+        assertEquals("preview must not change the live rule",original.toString(),
+                db.recurringRule(ruleId).nextDue);
+        db.updateRecurring(ruleId,"EXPENSE",10000,category,"חיוב חודשי",
+                "כרטיס אשראי","MONTHLY",requested.toString(),"","NONE",0);
+        assertEquals("the confirmed preview is the date stored in the database",
+                preview,db.recurringRule(ruleId).nextDue);
+    }
+
+    @Test public void upgradedLegacyInstallShowsOneTimeNoticeWithoutReactivatingPausedRules() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long ruleId=db.addRecurring("EXPENSE",4500,category,"הוראה מושהית ישנה",
+                "כרטיס אשראי","MONTHLY",LocalDate.now().minusMonths(1).toString(),"","NONE",0);
+        db.toggleRecurring(ruleId,false);
+
+        db.onUpgrade(db.getWritableDatabase(),15,16);
+
+        assertTrue(db.shouldPromptInactiveOverdueRecurringReview());
+        String message=db.inactiveOverdueRecurringReviewMessage();
+        assertTrue(message.contains("לא הפעלנו אותן"));
+        assertTrue(message.contains("הוראה מושהית ישנה"));
+        assertFalse("the notice must never reactivate a deliberately paused rule",
+                db.recurringRule(ruleId).active);
+        db.acknowledgeInactiveOverdueRecurringReview();
+        assertFalse(db.shouldPromptInactiveOverdueRecurringReview());
+    }
+
+    @Test public void currentBackupUsesNewFormatAndLegacyFormatStillRestores() throws Exception {
+        JSONObject current=new JSONObject(db.exportJson());
+        assertEquals("budget-manager-backup-v4",current.getString("format"));
+        assertEquals(4,current.getInt("backup_version"));
+        current.put("format","budget-manager-backup-v1");
+        current.put("backup_version",3);
+        db.importJson(current.toString());
+        assertTrue("the current app must continue accepting older v1 backup format",
+                db.categories("EXPENSE").size()>0);
     }
 
 }
