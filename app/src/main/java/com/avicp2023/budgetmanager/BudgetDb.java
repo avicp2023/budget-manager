@@ -3044,9 +3044,17 @@ public class BudgetDb extends SQLiteOpenHelper {
                 v.put("payment",normalizeRecurringPayment(rulePayment));
                 int restoredActive=o.has("active")&&!o.isNull("active")?(int)backupLong(o,"active"):1;
                 boolean legacyPauseUnknown=!o.has("pause_reason")&&restoredActive==0;
+                boolean endDatePassed=end!=null&&!end.trim().isEmpty()&&
+                        LocalDate.parse(end).isBefore(LocalDate.now());
+                // Expired instructions are terminal, not ambiguous paused rules.
+                // Do not ask the user to reactivate an instruction whose end date passed.
+                if(endDatePassed) {
+                    restoredActive=0;
+                    legacyPauseUnknown=false;
+                }
                 v.put("active",restoredActive);
-                v.put("pause_reason",legacyPauseUnknown?"RESTORE_REVIEW":
-                        o.optString("pause_reason",restoredActive==1?"NONE":"USER"));
+                v.put("pause_reason",endDatePassed?"ENDED":(legacyPauseUnknown?"RESTORE_REVIEW":
+                        o.optString("pause_reason",restoredActive==1?"NONE":"USER")));
                 database.insertOrThrow("recurring",null,v);
                 if(legacyPauseUnknown) {
                     // Older backup formats did not preserve why a rule was paused.
