@@ -102,7 +102,7 @@ jobs:
       - name: Upload signed test APK (not a GitHub Release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: budget-manager-2.8.19-signed-test-apk
+          name: budget-manager-2.8.33-signed-test-apk
           path: app/build/outputs/apk/release/app-release.apk*
           if-no-files-found: error
           retention-days: 14
