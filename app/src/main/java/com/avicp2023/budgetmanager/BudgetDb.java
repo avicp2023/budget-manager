@@ -688,7 +688,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(existingManualTransactionId>0) {
                 boolean matchingManualFound=false;
                 for(ContentValues match:findManualTransactionsForDue(database,type,amount,
-                        category.id,category.name,firstDate,frequency)) {
+                        category.id,category.name,firstDate,frequency,note,payment)) {
                     if(match.getAsLong("_id")==existingManualTransactionId) {
                         matchingManualFound=true;
                         break;
@@ -1692,7 +1692,7 @@ public class BudgetDb extends SQLiteOpenHelper {
     private boolean hasMatchingManualMonthEntry(SQLiteDatabase database,RecurringRule rule,
             LocalDate due) {
         return !findManualTransactionsForDue(database,rule.type,rule.amount,rule.categoryId,
-                rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue)).isEmpty();
+                rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue),rule.note,rule.payment).isEmpty();
     }
 
     /**
@@ -1720,6 +1720,12 @@ public class BudgetDb extends SQLiteOpenHelper {
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
             String categoryName,LocalDate due,String frequency) {
         return findManualTransactionsForDue(database,type,amount,categoryId,categoryName,due,frequency,due,"","");
+    }
+
+    private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
+            String categoryName,LocalDate due,String frequency,String expectedNote,String expectedPayment) {
+        return findManualTransactionsForDue(database,type,amount,categoryId,categoryName,due,frequency,due,
+                expectedNote,expectedPayment);
     }
 
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
@@ -1860,7 +1866,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 existingPayment=occupied.get(0).getAsString("payment");
             }
             for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
-                    rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue))) {
+                    rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue),rule.note,rule.payment)) {
                 long transactionId=row.getAsLong("_id");
                 if(!seenTransactions.add(transactionId))continue;
                 out.add(new ManualOccurrenceMatch(transactionId,row.getAsString("date"),
@@ -1916,7 +1922,7 @@ public class BudgetDb extends SQLiteOpenHelper {
 
             boolean candidateFound=false;
             for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
-                    rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue))) {
+                    rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue),rule.note,rule.payment)) {
                 if(row.getAsLong("_id")==transactionId) {
                     candidateFound=true;
                     break;
@@ -2036,7 +2042,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         LocalDate due=LocalDate.parse(dueText),anchor=parseAnchor(rule.anchorDate,rule.nextDue);
         List<ManualOccurrenceMatch> out=new ArrayList<>();
         for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),rule.type,rule.amount,
-                rule.categoryId,rule.categoryName,due,rule.frequency,anchor)) {
+                rule.categoryId,rule.categoryName,due,rule.frequency,anchor,rule.note,rule.payment)) {
             long actual=row.getAsLong("amount");
             out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),actual,row.getAsString("note"),
                     due.toString(),false,0,"","",0,0,"",row.getAsString("payment"),
@@ -2099,7 +2105,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 alreadyRecorded++;
             } else {
                 List<ContentValues> matches=findManualTransactionsForDue(database,rule.type,
-                        rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency,anchor);
+                        rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency,anchor,rule.note,rule.payment);
                 if(matches.isEmpty())missing++;
                 else for(ContentValues match:matches)
                     manualMatches.add(new ManualOccurrenceMatch(
@@ -2154,7 +2160,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     alreadyRecorded++;
                 } else {
                     List<ContentValues> matches=findManualTransactionsForDue(database,rule.type,
-                            rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency);
+                            rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency,rule.note,rule.payment);
                     if(!matches.isEmpty()) {
                         manualMatches++;
                         if(registerMissing)addPendingRecurringReview(database,id,due,matches.size());
@@ -2348,7 +2354,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             while(!due.isAfter(today)&&(end==null||!due.isAfter(end))&&advanced<MAX_RECURRING_CATCH_UP_PER_RULE) {
                 if(!hasRecurringChargeInPeriod(database,id,due,frequency,-1)) {
                     List<ContentValues> matches=findManualTransactionsForDue(database,type,amount,
-                            categoryId,row.getAsString("category_name"),due,frequency,anchor);
+                            categoryId,row.getAsString("category_name"),due,frequency,anchor,
+                            row.getAsString("note"),"");
                     if(!matches.isEmpty()) {
                         addPendingRecurringReview(database,id,due,matches.size());
                         reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
