@@ -447,7 +447,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT p.recurring_id,p.due_date,r.frequency,r.anchor_date,r.next_due,"+
                         "COALESCE(r.end_date,''),r.pause_reason "+
                         "FROM recurring_pending_reviews p JOIN recurring r ON r._id=p.recurring_id "+
-                        "WHERE p.candidate_count>=0",null)) {
+                        "WHERE p.candidate_count>=0 ORDER BY p.due_date,p.recurring_id",null)) {
             while(c.moveToNext()) {
                 long id=c.getLong(0);
                 LocalDate due;
