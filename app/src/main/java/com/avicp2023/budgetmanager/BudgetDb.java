@@ -90,22 +90,28 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     private static void migrateCategoryImageColumn(SQLiteDatabase database,
             String table,String column) {
-        List<ContentValues> rows=new ArrayList<>();
-        try(Cursor c=database.rawQuery(
-                "SELECT _id,"+column+" FROM "+table+" WHERE "+column+" LIKE 'IMG:%'",null)) {
-            while(c.moveToNext()) {
-                ContentValues row=new ContentValues();
-                row.put("_id",c.getLong(0));
-                row.put("image",c.getString(1));
-                rows.add(row);
+        // Stage only unique image payloads in SQLite's temporary storage. Keeping a
+        // ContentValues object for every transaction made upgrades scale with the
+        // number of rows (and could exhaust the app heap on large databases).
+        final String stagingTable="migration_category_images";
+        database.execSQL("DROP TABLE IF EXISTS temp."+stagingTable);
+        database.execSQL("CREATE TEMP TABLE "+stagingTable+" (image TEXT PRIMARY KEY)");
+        try {
+            database.execSQL("INSERT OR IGNORE INTO temp."+stagingTable+"(image) "+
+                    "SELECT DISTINCT "+column+" FROM "+table+" WHERE "+column+" LIKE 'IMG:%'");
+            try(Cursor images=database.rawQuery(
+                    "SELECT image FROM temp."+stagingTable,null)) {
+                while(images.moveToNext()) {
+                    String legacyImage=images.getString(0);
+                    String reference=storeCategoryIcon(database,legacyImage);
+                    ContentValues update=new ContentValues();
+                    update.put(column,reference);
+                    // One update converts every row that used this image.
+                    database.update(table,update,column+"=?",new String[]{legacyImage});
+                }
             }
-        }
-        for(ContentValues row:rows) {
-            String reference=storeCategoryIcon(database,row.getAsString("image"));
-            ContentValues update=new ContentValues();
-            update.put(column,reference);
-            database.update(table,update,"_id=?",
-                    new String[]{String.valueOf(row.getAsLong("_id"))});
+        } finally {
+            database.execSQL("DROP TABLE IF EXISTS temp."+stagingTable);
         }
     }
 
