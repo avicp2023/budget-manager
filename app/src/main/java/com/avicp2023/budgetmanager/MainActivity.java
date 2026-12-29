@@ -1610,7 +1610,7 @@ public class MainActivity extends Activity {
                 String endDate=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
                 if(endDate==null)return false;
                 List<BudgetDb.ManualOccurrenceMatch> matches=existing==null
-                        ?db.previewManualTransactionsForNewRecurring(type,value,selected,dt,frequency)
+                        ?db.previewManualTransactionsForNewRecurring(type,value,selected,dt,frequency,description,pay)
                         :db.previewMatchingManualOccurrenceDetails(
                                 existing.id,type,value,selected.id,dt,frequency,description,endDate);
                 if(!matches.isEmpty()) {
