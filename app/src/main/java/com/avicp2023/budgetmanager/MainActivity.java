@@ -1756,6 +1756,7 @@ public class MainActivity extends Activity {
     private class RecurrenceEndControls {
         Spinner mode;
         Runnable modeChanged;
+        Runnable frequencyChanged;
         EditText endDate;
         EditText months;
         TextView endDateLabel;
@@ -1815,6 +1816,7 @@ public class MainActivity extends Activity {
             frequencySpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
                 public void onItemSelected(android.widget.AdapterView<?> p,View v,int position,long id){
                     refreshDurationPreview(controls,anchorDate,existing,frequencySpinner);
+                    if(controls.frequencyChanged!=null)controls.frequencyChanged.run();
                 }
                 public void onNothingSelected(android.widget.AdapterView<?> p){}
             });
@@ -3598,14 +3600,10 @@ public class MainActivity extends Activity {
                 }
                 public void afterTextChanged(android.text.Editable s){}
             });
-            freq.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-                public void onItemSelected(android.widget.AdapterView<?> parent,View view,
-                        int position,long itemId) {
-                    nextDuePreviewConfirmed[0]=false;
-                    refreshNextDuePreview.run();
-                }
-                public void onNothingSelected(android.widget.AdapterView<?> parent){}
-            });
+            if(endControls!=null)endControls.frequencyChanged=()->{
+                nextDuePreviewConfirmed[0]=false;
+                refreshNextDuePreview.run();
+            };
             refreshNextDuePreview.run();
         }
         if(endControls!=null)endControls.endDate.addTextChangedListener(new android.text.TextWatcher(){
