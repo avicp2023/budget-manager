@@ -2968,15 +2968,15 @@ public class MainActivity extends Activity {
             if(matches.isEmpty()) {
                 message.append("\n\nלא נמצאה כרגע תנועה ידנית מתאימה. אפשר לרשום את החיוב המתוכנן בנפרד או לדלג על המועד.");
                 showTrackedAlert(new AlertDialog.Builder(this).setTitle(title).setMessage(message.toString())
-                        .setNeutralButton("דלג על המועד הזה",(d,w)->skipPendingRecurringReview(review))
-                        .setNegativeButton("לא עכשיו",null)
+                        .setNeutralButton("לא עכשיו",null)
+                        .setNegativeButton("דלג על המועד הזה",(d,w)->confirmSkipPendingRecurringReview(review))
                         .setPositiveButton("רשום חיוב נפרד",(d,w)->resolvePendingRecurringAsSeparate(review)).create());
                 return;
             }
             showTrackedAlert(new AlertDialog.Builder(this).setTitle(title).setMessage(message.toString())
                     .setNegativeButton("קישור לתנועה קיימת",(d,w)->chooseManualRecurringCandidate(review,matches))
-                    .setNeutralButton("תשלום נפרד — רשום גם חיוב",(d,w)->confirmPendingRecurringAsSeparate(review))
-                    .setPositiveButton("דלג על המועד הזה",(d,w)->skipPendingRecurringReview(review)).create());
+                    .setNeutralButton("לא עכשיו",null)
+                    .setPositiveButton("אפשרויות נוספות",(d,w)->showPendingRecurringActions(review,matches)).create());
         } catch(Exception error) { toast(error.getMessage()==null?"לא ניתן לבדוק את המועד":error.getMessage()); }
     }
 
@@ -3039,6 +3039,28 @@ public class MainActivity extends Activity {
         } catch(Exception error) {
             toast(error.getMessage()==null?"לא ניתן להפעיל את ההוראה":error.getMessage());
         }
+    }
+
+    private void showPendingRecurringActions(BudgetDb.RecurringPendingReview review,
+            List<BudgetDb.ManualOccurrenceMatch> matches) {
+        showTrackedAlert(new AlertDialog.Builder(this)
+                .setTitle("פעולות למועד החיוב")
+                .setMessage("בחר כיצד לטפל במועד "+DateFormats.display(review.dueDate)+".")
+                .setNegativeButton("תשלום נפרד — רשום גם חיוב",(d,w)->confirmPendingRecurringAsSeparate(review))
+                .setNeutralButton("לא עכשיו",null)
+                .setPositiveButton("דלג על המועד הזה",(d,w)->confirmSkipPendingRecurringReview(review))
+                .create());
+    }
+
+    private void confirmSkipPendingRecurringReview(BudgetDb.RecurringPendingReview review) {
+        showTrackedAlert(new AlertDialog.Builder(this)
+                .setTitle("אישור דילוג על מועד")
+                .setMessage("האם לדלג לצמיתות על מועד החיוב של "+
+                        money(review.amount)+" בתאריך "+DateFormats.display(review.dueDate)+
+                        "? לא תירשם תנועה עבור מועד זה.")
+                .setNegativeButton("חזרה",null)
+                .setPositiveButton("כן, דלג על המועד",(d,w)->skipPendingRecurringReview(review))
+                .create());
     }
 
     private void skipPendingRecurringReview(BudgetDb.RecurringPendingReview review) {
