@@ -1809,8 +1809,13 @@ public class BudgetDb extends SQLiteOpenHelper {
                         paidNote.equalsIgnoreCase(expectedNote.trim());
                 boolean exactPayment=expectedPayment!=null&&!expectedPayment.trim().isEmpty()&&
                         paidPayment.equals(expectedPayment.trim());
-                if(currentDistance>MANUAL_MATCH_WINDOW_DAYS&&
-                        (paidAmount!=amount||(!exactNote&&!exactPayment)))continue;
+                if(currentDistance>MANUAL_MATCH_WINDOW_DAYS) {
+                    // A future-dated transaction after the due date is commonly a
+                    // separately pre-entered upcoming payment, not a late payment
+                    // already made. Do not let it suppress today's overdue occurrence.
+                    if(paid.isAfter(due)&&paid.isAfter(LocalDate.now()))continue;
+                    if(paidAmount!=amount||(!exactNote&&!exactPayment))continue;
+                }
                 ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
                 row.put("date",c.getString(1));row.put("amount",c.getLong(2));
                 row.put("note",c.getString(3));row.put("payment",c.getString(4));
