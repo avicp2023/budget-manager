@@ -102,12 +102,14 @@ public class MainActivity extends Activity {
                 final boolean reviewPending=db!=null&&db.shouldPromptRecurringClockReview();
                 final boolean repairReviewPending=db!=null&&db.shouldPromptRecurringRepairReview();
                 final boolean dataStartReviewPending=db!=null&&db.shouldPromptRecurringDataStartReview();
+                final boolean legacyInactiveReviewPending=db!=null&&db.shouldPromptInactiveOverdueRecurringReview();
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()||locked)return;
                     if(root!=null)render();
                     if(reviewPending)showRecurringClockReviewDialog();
                     else if(repairReviewPending)showRecurringRepairReviewDialog();
                     else if(dataStartReviewPending)showRecurringDataStartReviewDialog();
+                    else if(legacyInactiveReviewPending)showLegacyInactiveOverdueRulesReviewDialog();
                 });
             }
         },"budget-recurring-processing");
@@ -130,6 +132,7 @@ public class MainActivity extends Activity {
             if(isFinishing()||isDestroyed()||locked||db==null)return;
             if(db.shouldPromptRecurringRepairReview())showRecurringRepairReviewDialog();
             else if(db.shouldPromptRecurringDataStartReview())showRecurringDataStartReviewDialog();
+            else if(db.shouldPromptInactiveOverdueRecurringReview())showLegacyInactiveOverdueRulesReviewDialog();
         });
         dialog.show();
     }
@@ -147,6 +150,7 @@ public class MainActivity extends Activity {
             recurringRepairReviewDialogVisible=false;
             if(isFinishing()||isDestroyed()||locked||db==null)return;
             if(db.shouldPromptRecurringDataStartReview())showRecurringDataStartReviewDialog();
+            else if(db.shouldPromptInactiveOverdueRecurringReview())showLegacyInactiveOverdueRulesReviewDialog();
         });
         dialog.show();
     }
@@ -163,7 +167,26 @@ public class MainActivity extends Activity {
                 .setCancelable(false)
                 .setPositiveButton("הבנתי",(d,w)->db.acknowledgeRecurringDataStartReview())
                 .create();
-        trackDialog(dialog,()->recurringDataStartReviewDialogVisible=false);
+        trackDialog(dialog,()->{
+            recurringDataStartReviewDialogVisible=false;
+            if(isFinishing()||isDestroyed()||locked||db==null)return;
+            if(db.shouldPromptInactiveOverdueRecurringReview())showLegacyInactiveOverdueRulesReviewDialog();
+        });
+        dialog.show();
+    }
+
+    private boolean legacyInactiveOverdueReviewDialogVisible=false;
+    private void showLegacyInactiveOverdueRulesReviewDialog() {
+        if(legacyInactiveOverdueReviewDialogVisible||locked||isFinishing()||isDestroyed()||db==null||
+                !db.shouldPromptInactiveOverdueRecurringReview())return;
+        legacyInactiveOverdueReviewDialogVisible=true;
+        AlertDialog dialog=new AlertDialog.Builder(this)
+                .setTitle("בדיקת הוראות מחזוריות מושהות")
+                .setMessage(db.inactiveOverdueRecurringReviewMessage())
+                .setCancelable(false)
+                .setPositiveButton("הבנתי",(d,w)->db.acknowledgeInactiveOverdueRecurringReview())
+                .create();
+        trackDialog(dialog,()->legacyInactiveOverdueReviewDialogVisible=false);
         dialog.show();
     }
 
@@ -3681,13 +3704,10 @@ public class MainActivity extends Activity {
         Runnable refreshNextDuePreview=()->{
             if(existing==null)return;
             String selectedFrequency=frequencyCodes[freq.getSelectedItemPosition()];
-            if(selectedFrequency.equals(existing.frequency)) {
-                nextDuePreview.setVisibility(View.GONE);
-                return;
-            }
             String enteredDate=DateFormats.toIsoForward(
                     next.getText().toString().trim(),LocalDate.now());
-            if(enteredDate==null) {
+            if(enteredDate==null||
+                    (selectedFrequency.equals(existing.frequency)&&enteredDate.equals(existing.nextDue))) {
                 nextDuePreview.setVisibility(View.GONE);
                 return;
             }
@@ -3695,9 +3715,9 @@ public class MainActivity extends Activity {
                 String savedDate=db.previewRecurringNextDue(existing.id,selectedFrequency,enteredDate);
                 String message=savedDate.equals(enteredDate)
                         ?"מועד החיוב הבא שיישמר: "+displayEndDate(savedDate)+"."
-                        :"שים לב: לאחר שינוי התדירות, מועד החיוב הבא שיישמר יהיה "+
+                        :"שים לב: לפי לוח ההוראה והחיובים שכבר קיימים, מועד החיוב הבא שיישמר הוא "+
                                 displayEndDate(savedDate)+" ולא "+displayEndDate(enteredDate)+
-                                ". החישוב שומר על יום העוגן המקורי של ההוראה.";
+                                ". בדוק ואשר לפני השמירה.";
                 nextDuePreview.setText(message);
                 nextDuePreview.setTextColor(savedDate.equals(enteredDate)
                         ?Color.rgb(45,92,158):Color.rgb(158,91,24));
@@ -3739,12 +3759,12 @@ public class MainActivity extends Activity {
             if(n==null){next.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
-            if(existing!=null&&!frequency.equals(existing.frequency)) {
+            if(existing!=null&&(!frequency.equals(existing.frequency)||!n.equals(existing.nextDue))) {
                 String savedDatePreview=db.previewRecurringNextDue(existing.id,frequency,n);
                 if(!savedDatePreview.equals(n)&&!nextDuePreviewConfirmed[0]) {
                     showTrackedAlert(new AlertDialog.Builder(this)
                             .setTitle("אישור מועד החיוב הבא")
-                            .setMessage("בעקבות שינוי ההוראה, מועד החיוב הבא שיישמר הוא "+
+                            .setMessage("לפי לוח ההוראה והחיובים שכבר נרשמו, מועד החיוב הבא שיישמר הוא "+
                                     displayEndDate(savedDatePreview)+" ולא "+
                                     displayEndDate(n)+". האם לשמור לפי המועד המחושב?")
                             .setNegativeButton("חזרה לעריכה",null)
