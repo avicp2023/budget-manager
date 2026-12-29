@@ -2088,7 +2088,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                         ?c.getString(0):c.getString(1).trim();
                 message.append("\n\n").append(label).append(" · ")
                         .append(String.format(java.util.Locale.US,"%.2f ₪",c.getLong(2)/100.0))
-                        .append(" · מועד הבא: ").append(c.getString(3));
+                        .append(" · מועד הבא: ").append(DateFormats.display(c.getString(3)));
                 shown++;
             }
         }
