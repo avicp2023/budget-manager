@@ -2253,9 +2253,9 @@ public class BudgetDb extends SQLiteOpenHelper {
     public boolean shouldPromptRecurringRepairReview(){return "1".equals(getSetting("runtime_recurring_repair_review_pending",""));}
     public String recurringRepairReviewMessage(){
         String details=getSetting("runtime_recurring_repair_review_details","");
-        return "נמצאו מועדי חיוב שבהם תנועה ידנית עשויה להיות קשורה להוראה. ההוראה ממשיכה לפעול, אך המועד המסוים ממתין להחלטה כדי למנוע כפילות. פתח את מסך הבית ובחר אם לקשר את התנועה הקיימת או לרשום גם את החיוב המתוכנן."+
+        return "נמצאו מועדי חיוב שבהם תנועה ידנית עשויה להיות קשורה להוראה. ההוראה ממשיכה לפעול, אך המועד המסוים ממתין להחלטה כדי למנוע כפילות."+
                 (details==null||details.trim().isEmpty()?"":"\n\nפרטים לבדיקה:\n"+details)+
-                "\n\nבדוק את הפרטים ובחר במסך הבית אם לקשר לתנועה קיימת או לרשום גם את החיוב המתוכנן.";
+                "\n\nפתח את מסך הבית ובחר אם לקשר לתנועה קיימת או לרשום גם את החיוב המתוכנן.";
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");setSetting("runtime_recurring_repair_review_details","");}
 
@@ -2293,6 +2293,12 @@ public class BudgetDb extends SQLiteOpenHelper {
         String details=getSetting("runtime_recurring_data_start_review_details","");
         String marker="הוראה #"+ruleId+" · תחילת נתונים "+dataStart;
         String markers=getSetting("runtime_recurring_data_start_review_markers","");
+        // Older builds kept acknowledged details. Start a clean message after a prior
+        // acknowledgement, while preserving multiple entries in the currently pending review.
+        if(!"1".equals(getSetting("runtime_recurring_data_start_review_pending","0"))) {
+            details="";
+            markers="";
+        }
         // Keep the internal identifier only in a private marker setting, never in the message.
         if((markers!=null&&markers.contains(marker))||
                 (details!=null&&details.contains(marker)))return;
