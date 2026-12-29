@@ -2873,8 +2873,16 @@ public class BudgetDb extends SQLiteOpenHelper {
         try (Cursor c = database.rawQuery("SELECT key,value FROM settings", null)) { while(c.moveToNext()){String key=c.getString(0);if(!key.startsWith("runtime_"))settings.put(key,c.getString(1));} }
         root.put("categories", cats); root.put("transactions", txs); root.put("recurring", rules);
         JSONArray pendingReviews=new JSONArray();
-        try(Cursor c=database.rawQuery("SELECT recurring_id,due_date FROM recurring_pending_reviews ORDER BY due_date,recurring_id",null)) {
-            while(c.moveToNext()) { JSONObject item=new JSONObject();item.put("recurring_id",c.getLong(0));item.put("due_date",c.getString(1));pendingReviews.put(item); }
+        try(Cursor c=database.rawQuery("SELECT recurring_id,due_date,candidate_count FROM recurring_pending_reviews ORDER BY due_date,recurring_id",null)) {
+            while(c.moveToNext()) {
+                JSONObject item=new JSONObject();
+                item.put("recurring_id",c.getLong(0));
+                item.put("due_date",c.getString(1));
+                // Negative values identify a restore-review decision. Preserve this
+                // state across another backup instead of converting it to a normal charge review.
+                item.put("candidate_count",c.getInt(2));
+                pendingReviews.put(item);
+            }
         }
         root.put("settings", settings);root.put("icon_images",iconImages);root.put("recurring_pending_reviews",pendingReviews);
         // Keep backups compact; custom images are stored once in icon_images and
@@ -3034,8 +3042,22 @@ public class BudgetDb extends SQLiteOpenHelper {
             JSONArray pendingReviews=root.optJSONArray("recurring_pending_reviews");
             if(pendingReviews!=null)for(int i=0;i<pendingReviews.length();i++) {
                 JSONObject item=pendingReviews.getJSONObject(i);ContentValues pending=new ContentValues();
-                pending.put("recurring_id",backupLong(item,"recurring_id"));pending.put("due_date",item.getString("due_date"));
-                pending.put("created_at",LocalDate.now().toString());pending.put("candidate_count",0);
+                long pendingRuleId=backupLong(item,"recurring_id");
+                String pendingDue=item.getString("due_date");
+                pending.put("recurring_id",pendingRuleId);pending.put("due_date",pendingDue);
+                pending.put("created_at",LocalDate.now().toString());
+                int restoredCandidateCount=item.has("candidate_count")
+                        ?item.optInt("candidate_count",0):0;
+                // A legacy rule whose pause reason is unknown must remain a restore
+                // decision after a backup/restore cycle. Never turn it into an ordinary
+                // "register separate charge" prompt.
+                try(Cursor ruleCursor=database.rawQuery(
+                        "SELECT pause_reason FROM recurring WHERE _id=?",
+                        new String[]{String.valueOf(pendingRuleId)})) {
+                    if(ruleCursor.moveToFirst()&&"RESTORE_REVIEW".equals(ruleCursor.getString(0)))
+                        restoredCandidateCount=-1;
+                }
+                pending.put("candidate_count",restoredCandidateCount);
                 database.insertOrThrow("recurring_pending_reviews",null,pending);
             }
             JSONArray keys=settings.names();
