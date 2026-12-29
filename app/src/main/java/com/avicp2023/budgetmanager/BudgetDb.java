@@ -1755,8 +1755,16 @@ public class BudgetDb extends SQLiteOpenHelper {
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
             String categoryName,LocalDate due,String frequency,LocalDate scheduleAnchor,
             String expectedNote,String expectedPayment) {
-        LocalDate start=due.minusDays(MANUAL_MATCH_WINDOW_DAYS);
-        LocalDate finish=due.plusDays(MANUAL_MATCH_WINDOW_DAYS+1L);
+        LocalDate previous=previousRecurringDue(due,frequency,scheduleAnchor);
+        LocalDate following=nextDate(due,frequency,scheduleAnchor);
+        long halfCycleDays=Math.max(MANUAL_MATCH_WINDOW_DAYS,
+                ChronoUnit.DAYS.between(previous,following)/2L);
+        // Search up to half a recurrence cycle so a distinctly identifiable
+        // early/late payment can be reviewed instead of silently duplicated.
+        // Wider-than-seven-day candidates are accepted only with exact amount
+        // and an exact non-empty note or payment-method match.
+        LocalDate start=due.minusDays(halfCycleDays);
+        LocalDate finish=due.plusDays(halfCycleDays+1L);
         long tolerance=manualOccurrenceAmountTolerance(amount);
         long minAmount=Math.max(1,amount-tolerance),maxAmount=amount+tolerance;
         String sql="SELECT _id,date,amount,COALESCE(note,''),COALESCE(payment,'') FROM transactions "+
@@ -1775,8 +1783,6 @@ public class BudgetDb extends SQLiteOpenHelper {
         String payment=expectedPayment==null?"":expectedPayment.trim();
         args.add(payment);args.add(payment);args.add(String.valueOf(amount));
 
-        LocalDate previous=previousRecurringDue(due,frequency,scheduleAnchor);
-        LocalDate following=nextDate(due,frequency,scheduleAnchor);
         List<ContentValues> matches=new ArrayList<>();
         try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
             while(c.moveToNext()) {
@@ -1784,12 +1790,21 @@ public class BudgetDb extends SQLiteOpenHelper {
                 try { paid=LocalDate.parse(c.getString(1)); }
                 catch(Exception invalidDate) { continue; }
                 long currentDistance=Math.abs(ChronoUnit.DAYS.between(due,paid));
-                if(currentDistance>MANUAL_MATCH_WINDOW_DAYS)continue;
+                if(currentDistance>halfCycleDays)continue;
                 long previousDistance=Math.abs(ChronoUnit.DAYS.between(previous,paid));
                 long followingDistance=Math.abs(ChronoUnit.DAYS.between(following,paid));
                 // Ties are intentionally not auto-associated: the user must resolve
                 // a genuinely ambiguous payment instead of risking a wrong month.
                 if(currentDistance>=previousDistance||currentDistance>=followingDistance)continue;
+                long paidAmount=c.getLong(2);
+                String paidNote=c.getString(3)==null?"":c.getString(3).trim();
+                String paidPayment=c.getString(4)==null?"":c.getString(4).trim();
+                boolean exactNote=expectedNote!=null&&!expectedNote.trim().isEmpty()&&
+                        paidNote.equalsIgnoreCase(expectedNote.trim());
+                boolean exactPayment=expectedPayment!=null&&!expectedPayment.trim().isEmpty()&&
+                        paidPayment.equals(expectedPayment.trim());
+                if(currentDistance>MANUAL_MATCH_WINDOW_DAYS&&
+                        (paidAmount!=amount||(!exactNote&&!exactPayment)))continue;
                 ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
                 row.put("date",c.getString(1));row.put("amount",c.getLong(2));
                 row.put("note",c.getString(3));row.put("payment",c.getString(4));
