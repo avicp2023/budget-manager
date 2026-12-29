@@ -2565,4 +2565,46 @@ public class BudgetDbInvariantTest {
                 db.categories("EXPENSE").size()>0);
     }
 
+    @Test public void distantManualMatchRequiresExactAmountAndExactNoteOrPayment() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(10);
+        long exactNote=db.addTransaction("EXPENSE",25000,category,"ארנונה",
+                due.minusDays(9).toString(),"מזומן");
+        long wrongDetails=db.addTransaction("EXPENSE",25000,category,"קנייה אחרת",
+                due.plusDays(9).toString(),"מזומן");
+        long wrongAmount=db.addTransaction("EXPENSE",25100,category,"ארנונה",
+                due.plusDays(8).toString(),"מזומן");
+        long ruleId=db.addRecurring("EXPENSE",25000,category,"ארנונה",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+
+        List<BudgetDb.ManualOccurrenceMatch> matches=
+                db.previewManualTransactionsForDue(ruleId,due.toString());
+
+        assertEquals("only the exact amount plus exact note is a valid distant match",1,matches.size());
+        assertEquals(exactNote,matches.get(0).transactionId);
+        assertFalse(matches.stream().anyMatch(m->m.transactionId==wrongDetails));
+        assertFalse(matches.stream().anyMatch(m->m.transactionId==wrongAmount));
+    }
+
+    @Test public void unsupportedBackupFormatIsRejectedBeforeExistingDataIsReplaced() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long existingId=db.addTransaction("EXPENSE",12345,category,"נתון קיים",
+                LocalDate.now().toString(),"מזומן");
+        JSONObject unsupported=new JSONObject(db.exportJson());
+        unsupported.put("format","budget-manager-backup-v5");
+        try {
+            db.importJson(unsupported.toString());
+        } catch(Exception expected) {
+            try(Cursor c=db.getReadableDatabase().rawQuery(
+                    "SELECT COUNT(*) FROM transactions WHERE _id=?",
+                    new String[]{String.valueOf(existingId)})) {
+                assertTrue(c.moveToFirst());
+                assertEquals("unsupported files must be rejected before clearing local data",
+                        1,c.getInt(0));
+                return;
+            }
+        }
+        throw new AssertionError("unsupported backup format must be rejected");
+    }
+
 }
