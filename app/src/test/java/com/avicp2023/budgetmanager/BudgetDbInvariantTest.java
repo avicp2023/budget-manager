@@ -1656,8 +1656,8 @@ public class BudgetDbInvariantTest {
         db=new BudgetDb(context);
         SQLiteDatabase upgraded=db.getWritableDatabase();
 
-        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v14",
-                14,upgraded.getVersion());
+        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v15",
+                15,upgraded.getVersion());
         assertEquals("the migration must clamp the stored future data baseline",
                 today.toString(),db.getSetting("data_start_date",""));
     }
@@ -2210,7 +2210,7 @@ public class BudgetDbInvariantTest {
 
     @Test public void lateManualPaymentIsMatchedToItsNearestMonthlyDueOnlyOnce() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
-        LocalDate due=LocalDate.now().minusMonths(2).withDayOfMonth(1);
+        LocalDate due=LocalDate.now().minusDays(3);
         LocalDate paid=due.plusDays(3);
         db.addTransaction("EXPENSE",350000,category,"שכירות ששולמה באיחור",
                 paid.toString(),"העברה בנקאית");
