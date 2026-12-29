@@ -1389,6 +1389,49 @@ public class BudgetDb extends SQLiteOpenHelper {
         }
     }
 
+    private static final class RecurringScheduleResolution {
+        final LocalDate requestedNext;
+        final LocalDate anchor;
+        final LocalDate effectiveNext;
+        RecurringScheduleResolution(LocalDate requestedNext,LocalDate anchor,LocalDate effectiveNext) {
+            this.requestedNext=requestedNext;
+            this.anchor=anchor;
+            this.effectiveNext=effectiveNext;
+        }
+    }
+
+    /**
+     * Computes the exact next date that updateRecurring will store, without changing
+     * the database. The edit dialog uses this to show the user the result before saving.
+     */
+    public String previewRecurringNextDue(long id,String frequency,String nextDue) {
+        if(hasPendingRecurringReviews(id))
+            throw new IllegalStateException("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
+        RecurringRule existing=recurringRule(id);
+        if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
+        return resolveRecurringScheduleForUpdate(getReadableDatabase(),id,existing,frequency,nextDue)
+                .effectiveNext.toString();
+    }
+
+    private RecurringScheduleResolution resolveRecurringScheduleForUpdate(SQLiteDatabase database,
+            long id,RecurringRule existing,String frequency,String nextDue) {
+        boolean frequencyChanged=!existing.frequency.equals(frequency);
+        boolean nextDateUnchanged=nextDue.equals(existing.nextDue);
+        LocalDate requestedNext=LocalDate.parse(nextDue);
+        LocalDate anchor=nextDateUnchanged
+                ?parseAnchor(existing.anchorDate,existing.nextDue):requestedNext;
+        // Preserve the original calendar anniversary when only the frequency changes.
+        if(frequencyChanged&&nextDateUnchanged)
+            requestedNext=nextDueAfterLatestRecordedOccurrence(
+                    database,id,frequency,anchor,requestedNext);
+        anchor=RecurringDates.alignAnchorToCurrentDue(requestedNext,frequency,anchor);
+        boolean monthWindowFrequency="BIMONTHLY".equals(frequency)||"YEARLY".equals(frequency);
+        LocalDate effectiveNext=existing.frequency.equals(frequency)||!monthWindowFrequency
+                ?nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor)
+                :nextUnoccupiedRecurringDueForNewFrequency(database,id,requestedNext,frequency,anchor);
+        return new RecurringScheduleResolution(requestedNext,anchor,effectiveNext);
+    }
+
     /** Update a recurring instruction and synchronize only future fields that still match the old rule. */
     public void updateRecurring(long id,String type,long amount,Category category,String note,
                                 String payment,String frequency,String nextDue,String endDate,
@@ -1403,17 +1446,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             RecurringRule existing=recurringRule(id);
             if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
             boolean frequencyChanged=!existing.frequency.equals(frequency);
-            boolean nextDateUnchanged=nextDue.equals(existing.nextDue);
-            LocalDate requestedNext=LocalDate.parse(nextDue);
-            LocalDate anchor=nextDateUnchanged
-                    ?parseAnchor(existing.anchorDate,existing.nextDue):requestedNext;
-            // When the user changes only the frequency, keep the original calendar
-            // anniversary. For example, a monthly rule first charged on 27 Dec must
-            // become due on 27 Dec next year, not inherit the old monthly slot of 27 Jan.
-            if(frequencyChanged&&nextDateUnchanged)
-                requestedNext=nextDueAfterLatestRecordedOccurrence(
-                        database,id,frequency,anchor,requestedNext);
-            anchor=RecurringDates.alignAnchorToCurrentDue(requestedNext,frequency,anchor);
+            RecurringScheduleResolution schedule=resolveRecurringScheduleForUpdate(
+                    database,id,existing,frequency,nextDue);
+            LocalDate requestedNext=schedule.requestedNext;
+            LocalDate anchor=schedule.anchor;
+            LocalDate effectiveNext=schedule.effectiveNext;
             LocalDate originalStart=parseAnchor(existing.startDate,existing.anchorDate);
             // Moving the next due date before the original start also moves the start boundary.
             if(requestedNext.isBefore(originalStart))originalStart=requestedNext;
@@ -1439,10 +1476,6 @@ public class BudgetDb extends SQLiteOpenHelper {
                 database.setTransactionSuccessful();
                 return;
             }
-            boolean monthWindowFrequency="BIMONTHLY".equals(frequency)||"YEARLY".equals(frequency);
-            LocalDate effectiveNext=existing.frequency.equals(frequency)||!monthWindowFrequency
-                    ?nextUnoccupiedRecurringDue(database,id,requestedNext,frequency,anchor)
-                    :nextUnoccupiedRecurringDueForNewFrequency(database,id,requestedNext,frequency,anchor);
             boolean endBeforeNext=resolved!=null&&!resolved.trim().isEmpty()&&LocalDate.parse(resolved).isBefore(effectiveNext);
             ContentValues v=new ContentValues();
             if(frequencyChanged) {
@@ -2129,8 +2162,11 @@ public class BudgetDb extends SQLiteOpenHelper {
         for(ContentValues row:candidates) {
             long id=row.getAsLong("id");String type=row.getAsString("type"),frequency=row.getAsString("frequency");
             long amount=row.getAsLong("amount"),categoryId=row.getAsLong("category_id");
-            String label=row.getAsString("note");
-            if(label==null||label.trim().isEmpty())label=row.getAsString("category_name");
+            String categoryLabel=row.getAsString("category_name");
+            if(categoryLabel==null||categoryLabel.trim().isEmpty())categoryLabel="קטגוריה לא ידועה";
+            String noteLabel=row.getAsString("note");
+            if(noteLabel==null||noteLabel.trim().isEmpty())noteLabel="ללא תיאור";
+            String label=categoryLabel+" · תיאור: "+noteLabel.trim();
 
             // Preserve warnings for manual/recurring duplicate pairs already recorded
             // in completed periods. These do not pause future recurring charges.
@@ -2149,8 +2185,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                     String manualNote=duplicates.getString(1);
                     if(manualNote==null||manualNote.trim().isEmpty())manualNote="ללא תיאור";
                     reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
-                            " ₪ — חיוב מחזורי: "+duplicates.getString(2)+
-                            ", תנועה ידנית: "+duplicates.getString(0)+" ("+manualNote+") — "+
+                            " ₪ — חיוב מחזורי: "+DateFormats.display(duplicates.getString(2))+
+                            ", תנועה ידנית: "+DateFormats.display(duplicates.getString(0))+" ("+manualNote+") — "+
                             "נמצאה התאמה לחיוב שכבר נרשם; יש לבדוק אם מדובר בכפילות.");
                     reviewNeeded=true;
                 }
@@ -2171,7 +2207,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                     if(!matches.isEmpty()) {
                         addPendingRecurringReview(database,id,due,matches.size());
                         reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
-                                " ₪ — מועד לבדיקה: "+due+" — ההוראה ממשיכה לפעול; יש לבחור אם לקשר את התנועה או לרשום תשלום נפרד.");
+                                " ₪ — מועד לבדיקה: "+DateFormats.display(due.toString())+
+                                " — ההוראה ממשיכה לפעול; יש לבחור אם לקשר את התנועה או לרשום תשלום נפרד.");
                         reviewNeeded=true;
                     }
                 }
@@ -2216,9 +2253,9 @@ public class BudgetDb extends SQLiteOpenHelper {
     public boolean shouldPromptRecurringRepairReview(){return "1".equals(getSetting("runtime_recurring_repair_review_pending",""));}
     public String recurringRepairReviewMessage(){
         String details=getSetting("runtime_recurring_repair_review_details","");
-        return "נמצאו מועדי חיוב שבהם תנועה ידנית עשויה להיות קשורה להוראה. ההוראה ממשיכה לפעול, אך המועד המסוים ממתין להחלטה כדי למנוע כפילות. פתח את מסך הבית ובחר אם לקשר את התנועה הקיימת או לרשום גם את החיוב המתוכנן."+
+        return "נמצאו מועדי חיוב שבהם תנועה ידנית עשויה להיות קשורה להוראה. ההוראה ממשיכה לפעול, אך המועד המסוים ממתין להחלטה כדי למנוע כפילות."+
                 (details==null||details.trim().isEmpty()?"":"\n\nפרטים לבדיקה:\n"+details)+
-                "\n\nאל תפעיל מחדש הוראה לפני שבדקת את התנועות.";
+                "\n\nפתח את מסך הבית ובחר אם לקשר לתנועה קיימת או לרשום גם את החיוב המתוכנן.";
     }
     public void acknowledgeRecurringRepairReview(){setSetting("runtime_recurring_repair_review_pending","0");setSetting("runtime_recurring_repair_review_details","");}
 
@@ -2237,26 +2274,51 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public void acknowledgeRecurringDataStartReview() {
         setSetting("runtime_recurring_data_start_review_pending","0");
+        setSetting("runtime_recurring_data_start_review_details","");
+        setSetting("runtime_recurring_data_start_review_markers","");
+    }
+
+    private static String recurringFrequencyLabel(String frequency) {
+        if("WEEKLY".equals(frequency))return "שבועי";
+        if("BIMONTHLY".equals(frequency))return "אחת לחודשיים";
+        if("YEARLY".equals(frequency))return "שנתי";
+        if("DAILY".equals(frequency))return "יומי";
+        return "חודשי";
     }
 
     private void recordRecurringDataStartReview(SQLiteDatabase database,long ruleId,
-            String categoryName,long amount,String frequency,LocalDate skippedFrom,
+            String categoryName,String note,long amount,String frequency,LocalDate skippedFrom,
             LocalDate firstDueAtOrAfterStart,int skippedCount,LocalDate dataStart,
             boolean endedBeforeStart) {
         String details=getSetting("runtime_recurring_data_start_review_details","");
         String marker="הוראה #"+ruleId+" · תחילת נתונים "+dataStart;
-        if(details!=null&&details.contains(marker))return;
+        String markers=getSetting("runtime_recurring_data_start_review_markers","");
+        // Older builds kept acknowledged details. Start a clean message after a prior
+        // acknowledgement, while preserving multiple entries in the currently pending review.
+        if(!"1".equals(getSetting("runtime_recurring_data_start_review_pending","0"))) {
+            details="";
+            markers="";
+        }
+        // Keep the internal identifier only in a private marker setting, never in the message.
+        if((markers!=null&&markers.contains(marker))||
+                (details!=null&&details.contains(marker)))return;
+        String category=categoryName==null||categoryName.trim().isEmpty()
+                ?"קטגוריה לא ידועה":categoryName.trim();
+        String description=note==null||note.trim().isEmpty()
+                ?"ללא תיאור":note.trim();
         String status=endedBeforeStart
                 ?" ההוראה הסתיימה לפני תאריך תחילת הנתונים, ולכן לא ייווצרו עבורה חיובים נוספים."
                 :" המועד הבא לחיוב לאחר נקודת ההתחלה הוא "+DateFormats.display(firstDueAtOrAfterStart.toString())+".";
-        String entry=marker+": "+(categoryName==null?"הוראה מחזורית":categoryName)+
+        String entry=category+" · תיאור: "+description+
                 " · "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+" ₪"+
-                " · תדירות "+frequency+" · דולגו "+skippedCount+" מועדים"+
+                " · תדירות "+recurringFrequencyLabel(frequency)+" · דולגו "+skippedCount+" מועדים"+
                 " (הראשון "+DateFormats.display(skippedFrom.toString())+")."+status;
         if(details==null||details.trim().isEmpty())
             putSetting(database,"runtime_recurring_data_start_review_details",entry);
         else
             putSetting(database,"runtime_recurring_data_start_review_details",details+"\n"+entry);
+        putSetting(database,"runtime_recurring_data_start_review_markers",
+                markers==null||markers.trim().isEmpty()?marker:markers+"\n"+marker);
         putSetting(database,"runtime_recurring_data_start_review_pending","1");
     }
 
@@ -2311,7 +2373,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     }
                     if(advances>0) {
                         boolean endedBeforeStart=configuredEnd!=null&&due.isAfter(configuredEnd);
-                        recordRecurringDataStartReview(db,id,categoryName,amount,frequency,
+                        recordRecurringDataStartReview(db,id,categoryName,note,amount,frequency,
                                 firstSkippedDue,due,advances,dataStart,endedBeforeStart);
                         changedThisRule=true;
                     }

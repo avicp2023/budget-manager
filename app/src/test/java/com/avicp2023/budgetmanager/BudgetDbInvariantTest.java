@@ -1349,6 +1349,49 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void previewRecurringNextDueMatchesTheDateActuallySavedWhenChangingFrequency() {
+        LocalDate today=LocalDate.now();
+        LocalDate anchor=today.minusMonths(3).withDayOfMonth(10);
+        LocalDate oldNext=anchor.plusMonths(1);
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        long id=db.addRecurring("EXPENSE",10000,category,"חיוב חודשי","כרטיס אשראי",
+                "MONTHLY",oldNext.toString(),"","NONE",0);
+        ContentValues schedule=new ContentValues();
+        schedule.put("anchor_date",anchor.toString());
+        schedule.put("start_date",anchor.toString());
+        schedule.put("schedule_start_date",oldNext.toString());
+        db.getWritableDatabase().update("recurring",schedule,"_id=?",
+                new String[]{String.valueOf(id)});
+        insertRecurringTransaction(id,10000,category,"חיוב קודם",anchor.toString(),anchor.toString());
+
+        String preview=db.previewRecurringNextDue(id,"YEARLY",oldNext.toString());
+        assertEquals("preview must preserve the original yearly anniversary",
+                anchor.plusYears(1).toString(),preview);
+        assertEquals("preview must not modify the stored rule",oldNext.toString(),db.recurringRule(id).nextDue);
+
+        db.updateRecurring(id,"EXPENSE",10000,category,"חיוב חודשי","כרטיס אשראי",
+                "YEARLY",oldNext.toString(),"","NONE",0);
+        assertEquals("the date shown by preview must be the date actually saved",
+                preview,db.recurringRule(id).nextDue);
+
+        LocalDate manuallyChosen=today.plusMonths(2).withDayOfMonth(15);
+        long secondId=db.addRecurring("EXPENSE",10000,category,"חיוב עם תאריך ידני","כרטיס אשראי",
+                "MONTHLY",oldNext.toString(),"","NONE",0);
+        ContentValues secondSchedule=new ContentValues();
+        secondSchedule.put("anchor_date",anchor.toString());
+        secondSchedule.put("start_date",anchor.toString());
+        secondSchedule.put("schedule_start_date",oldNext.toString());
+        db.getWritableDatabase().update("recurring",secondSchedule,"_id=?",
+                new String[]{String.valueOf(secondId)});
+        insertRecurringTransaction(secondId,10000,category,"חיוב קודם",anchor.toString(),anchor.toString());
+
+        String manualPreview=db.previewRecurringNextDue(secondId,"YEARLY",manuallyChosen.toString());
+        assertEquals("an explicitly changed date remains authoritative",manuallyChosen.toString(),manualPreview);
+        db.updateRecurring(secondId,"EXPENSE",10000,category,"חיוב עם תאריך ידני","כרטיס אשראי",
+                "YEARLY",manuallyChosen.toString(),"","NONE",0);
+        assertEquals(manualPreview,db.recurringRule(secondId).nextDue);
+    }
+
     @Test public void monthlyRecurrenceIgnoresBudgetCycleDaysTwentyNineThroughThirtyOne() {
         LocalDate today=LocalDate.now(),baseline=today.minusMonths(3).withDayOfMonth(1);
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
@@ -1948,11 +1991,32 @@ public class BudgetDbInvariantTest {
         assertTrue(message.contains("דולגו "+expectedSkipped+" מועדים"));
         assertTrue(message.contains(DateFormats.display(firstDue.toString())));
         assertTrue(message.contains(DateFormats.display(expectedFirstEligible.toString())));
+        assertTrue(message.contains("תיאור: בדיקת גבול נתונים"));
+        assertTrue(message.contains("תדירות חודשי"));
+        assertFalse("internal recurring IDs must not be shown",message.contains("הוראה #"));
+        assertFalse("frequency codes must be translated",message.contains("MONTHLY"));
         db.acknowledgeRecurringDataStartReview();
         assertFalse(db.shouldPromptRecurringDataStartReview());
+        assertEquals("acknowledging the message should clear its old details","",
+                db.getSetting("runtime_recurring_data_start_review_details",""));
+        assertEquals("acknowledging the message should clear its deduplication markers","",
+                db.getSetting("runtime_recurring_data_start_review_markers",""));
         assertEquals(expectedFirstEligible.plusMonths(
                 RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,"MONTHLY",firstDue)),
                 LocalDate.parse(db.recurringRule(ruleId).nextDue));
+
+        // Simulate acknowledged details left behind by an older app version.
+        db.setSetting("runtime_recurring_data_start_review_pending","0");
+        db.setSetting("runtime_recurring_data_start_review_details","פרטים ישנים שאסור להציג שוב");
+        db.setSetting("runtime_recurring_data_start_review_markers","סמנים ישנים");
+        LocalDate secondFirstDue=dataStart.minusMonths(2).withDayOfMonth(3);
+        db.addRecurring("EXPENSE",9900,category,"בדיקה חדשה","כרטיס אשראי",
+                "MONTHLY",secondFirstDue.toString(),"","NONE",0);
+        db.processRecurring();
+        String nextMessage=db.recurringDataStartReviewMessage();
+        assertTrue(nextMessage.contains("תיאור: בדיקה חדשה"));
+        assertFalse("details acknowledged in an older version must not reappear",
+                nextMessage.contains("פרטים ישנים שאסור להציג שוב"));
     }
 
     @Test public void customCategoryImagesAreStoredOnceAndBackupRoundTrips() throws Exception {
