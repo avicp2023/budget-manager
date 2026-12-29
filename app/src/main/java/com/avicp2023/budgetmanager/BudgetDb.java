@@ -854,12 +854,18 @@ public class BudgetDb extends SQLiteOpenHelper {
      */
     public List<ManualOccurrenceMatch> previewManualTransactionsForNewRecurring(
             String type,long amount,Category category,String firstDate,String frequency) {
+        return previewManualTransactionsForNewRecurring(type,amount,category,firstDate,frequency,"","");
+    }
+
+    public List<ManualOccurrenceMatch> previewManualTransactionsForNewRecurring(
+            String type,long amount,Category category,String firstDate,String frequency,
+            String expectedNote,String expectedPayment) {
         if(category==null||amount<=0)
             throw new IllegalArgumentException("נתוני ההוראה אינם תקינים");
         LocalDate due=LocalDate.parse(firstDate);
         List<ManualOccurrenceMatch> out=new ArrayList<>();
         for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),type,amount,
-                category.id,category.name,due,frequency)) {
+                category.id,category.name,due,frequency,expectedNote,expectedPayment)) {
             out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),
                     row.getAsLong("amount"),row.getAsString("note"),due.toString()));
         }
