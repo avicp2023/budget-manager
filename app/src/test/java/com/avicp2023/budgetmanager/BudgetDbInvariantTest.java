@@ -2004,6 +2004,19 @@ public class BudgetDbInvariantTest {
         assertEquals(expectedFirstEligible.plusMonths(
                 RecurringDates.countOccurrencesThrough(expectedFirstEligible,today,"MONTHLY",firstDue)),
                 LocalDate.parse(db.recurringRule(ruleId).nextDue));
+
+        // Simulate acknowledged details left behind by an older app version.
+        db.setSetting("runtime_recurring_data_start_review_pending","0");
+        db.setSetting("runtime_recurring_data_start_review_details","פרטים ישנים שאסור להציג שוב");
+        db.setSetting("runtime_recurring_data_start_review_markers","סמנים ישנים");
+        LocalDate secondFirstDue=dataStart.minusMonths(2).withDayOfMonth(3);
+        db.addRecurring("EXPENSE",9900,category,"בדיקה חדשה","כרטיס אשראי",
+                "MONTHLY",secondFirstDue.toString(),"","NONE",0);
+        db.processRecurring();
+        String nextMessage=db.recurringDataStartReviewMessage();
+        assertTrue(nextMessage.contains("תיאור: בדיקה חדשה"));
+        assertFalse("details acknowledged in an older version must not reappear",
+                nextMessage.contains("פרטים ישנים שאסור להציג שוב"));
     }
 
     @Test public void customCategoryImagesAreStoredOnceAndBackupRoundTrips() throws Exception {
