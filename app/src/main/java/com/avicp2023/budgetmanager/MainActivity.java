@@ -3624,7 +3624,7 @@ public class MainActivity extends Activity {
             if(n==null){next.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
             if(rejectDateBeforeDataStart(n,existing==null?null:existing.nextDue,next))return false;
             String frequency=frequencyCodes[freq.getSelectedItemPosition()];
-            if(existing!=null) {
+            if(existing!=null&&!frequency.equals(existing.frequency)) {
                 String savedDatePreview=db.previewRecurringNextDue(existing.id,frequency,n);
                 if(!savedDatePreview.equals(n)&&!nextDuePreviewConfirmed[0]) {
                     showTrackedAlert(new AlertDialog.Builder(this)
@@ -3752,7 +3752,7 @@ public class MainActivity extends Activity {
 
     private void restoreIntent() {
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("שחזור גיבוי")
-                .setMessage("השחזור יחליף את כל הנתונים הקיימים באפליקציה בנתונים מהקובץ. מומלץ ליצור גיבוי לפני ההמשך.\\n\\nחשוב: גיבוי מגרסה 2.8.27 ומעלה כולל תמונות בפורמט שגרסאות 2.8.26 ומטה אינן מזהות. אם משחזרים במכשיר אחר, יש לעדכן אותו תחילה לגרסה 2.8.27 ומעלה.")
+                .setMessage("השחזור יחליף את כל הנתונים הקיימים באפליקציה בנתונים מהקובץ. מומלץ ליצור גיבוי לפני ההמשך.\n\nחשוב: גיבוי מגרסה 2.8.27 ומעלה כולל תמונות בפורמט שגרסאות 2.8.26 ומטה אינן מזהות. אם משחזרים במכשיר אחר, יש לעדכן אותו תחילה לגרסה 2.8.27 ומעלה.")
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("בחירת קובץ",(d,w)->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/json");startActivityForResult(i,REQ_RESTORE);})
                 .create());
