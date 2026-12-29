@@ -467,8 +467,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             database.delete("recurring_pending_reviews",
                     "recurring_id=? AND due_date=? AND candidate_count>=0",
                     new String[]{String.valueOf(id),dueText});
-            if(!"REVIEW".equals(row.getAsString("pause_reason"))||
-                    hasPendingRecurringReviews(database,id))continue;
+            boolean anotherPending=false;
+            try(Cursor remaining=database.rawQuery(
+                    "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
+                    new String[]{String.valueOf(id)})) { anotherPending=remaining.moveToFirst(); }
+            if(!"REVIEW".equals(row.getAsString("pause_reason"))||anotherPending)continue;
             LocalDate due=LocalDate.parse(dueText),next=LocalDate.parse(row.getAsString("next"));
             LocalDate anchor=parseAnchor(row.getAsString("anchor"),row.getAsString("next"));
             if(!next.isAfter(due))next=nextDate(due,row.getAsString("frequency"),anchor);
