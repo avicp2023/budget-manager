@@ -2025,12 +2025,14 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void upgradingVersion12MigratesRepeatedImageCopiesWithoutLosingThem() {
+    @Test public void upgradingVersion12MigratesManyRepeatedImagesWithoutPerRowHeapGrowth() {
         db.close();
         db=null;
         context.deleteDatabase("budget_manager.db");
         String image="IMG:"+android.util.Base64.encodeToString(
                 new byte[]{11,12,13,14,15},android.util.Base64.NO_WRAP);
+        String secondImage="IMG:"+android.util.Base64.encodeToString(
+                new byte[]{21,22,23,24,25},android.util.Base64.NO_WRAP);
         LocalDate today=LocalDate.now();
         LegacyV12Database legacy=new LegacyV12Database(context);
         SQLiteDatabase old=legacy.getWritableDatabase();
@@ -2040,14 +2042,24 @@ public class BudgetDbInvariantTest {
         category.put("monthly_budget",0);category.put("weekly_budget",0);category.put("yearly_budget",0);
         old.insertOrThrow("categories",null,category);
 
-        ContentValues transaction=new ContentValues();
-        transaction.put("_id",88);transaction.put("type","EXPENSE");
-        transaction.put("amount",1000);transaction.put("category_id",77);
-        transaction.put("category_name","קטגוריה ישנה");transaction.put("category_icon",image);
-        transaction.put("note","legacy image transaction");transaction.put("date",today.toString());
-        transaction.put("payment","כרטיס אשראי");transaction.put("recurring_id",99);
-        transaction.put("recurring_due",today.toString());
-        old.insertOrThrow("transactions",null,transaction);
+        old.beginTransaction();
+        try {
+            for(int i=0;i<12000;i++) {
+                ContentValues transaction=new ContentValues();
+                transaction.put("_id",88+i);transaction.put("type","EXPENSE");
+                transaction.put("amount",1000);transaction.put("category_id",77);
+                transaction.put("category_name","קטגוריה ישנה");
+                transaction.put("category_icon",i%2==0?image:secondImage);
+                transaction.put("note","legacy image transaction "+i);
+                transaction.put("date",today.toString());
+                transaction.put("payment","כרטיס אשראי");transaction.put("recurring_id",99);
+                transaction.put("recurring_due",today.toString());
+                old.insertOrThrow("transactions",null,transaction);
+            }
+            old.setTransactionSuccessful();
+        } finally {
+            old.endTransaction();
+        }
 
         ContentValues recurring=new ContentValues();
         recurring.put("_id",99);recurring.put("type","EXPENSE");recurring.put("amount",1000);
@@ -2069,11 +2081,19 @@ public class BudgetDbInvariantTest {
         db.getWritableDatabase();
 
         assertEquals(image,findCategory(77).icon);
-        assertEquals(image,db.transactions("legacy image transaction","ALL").get(0).categoryIcon);
         assertEquals(image,db.recurringRule(99).categoryIcon);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),COUNT(DISTINCT category_icon),"+
+                        "SUM(CASE WHEN category_icon LIKE 'IMG:%' THEN 1 ELSE 0 END) "+
+                        "FROM transactions",null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals(12000,c.getInt(0));
+            assertEquals("every distinct legacy image should be converted exactly once",2,c.getInt(1));
+            assertEquals("no legacy image payload should remain in transaction rows",0,c.getInt(2));
+        }
         try(Cursor c=db.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM category_images",null)) {
             assertTrue(c.moveToFirst());
-            assertEquals("migration should collapse the three legacy copies to one blob",1,c.getInt(0));
+            assertEquals("the three tables should share only their two distinct image blobs",2,c.getInt(0));
         }
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT icon FROM categories WHERE _id=77",null)) {
