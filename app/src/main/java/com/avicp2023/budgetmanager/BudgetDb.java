@@ -2811,12 +2811,19 @@ public class BudgetDb extends SQLiteOpenHelper {
             return false;
         // If another active rule has the same exact occurrence identity, this one
         // manual payment cannot safely be assigned automatically to either rule.
-        String competitorSql="SELECT 1 FROM recurring WHERE _id<>? AND active=1 AND type=? "+
-                "AND amount=? AND next_due=? AND category_id=? "+
-                "AND LOWER(TRIM(COALESCE(note,'')))=LOWER(TRIM(?)) LIMIT 1";
+        long tolerance=manualOccurrenceAmountTolerance(amount);
+        long minAmount=Math.max(1,amount-tolerance),maxAmount=amount+tolerance;
+        // Check both a rule's current due date and any due date already waiting for
+        // review. The first rule may have advanced next_due after queuing this same
+        // manual transaction, so checking next_due alone is not sufficient.
+        String competitorSql="SELECT 1 FROM recurring r WHERE r._id<>? AND r.type=? "+
+                "AND r.category_id=? AND (r.next_due=? OR EXISTS ("+
+                "SELECT 1 FROM recurring_pending_reviews p WHERE p.recurring_id=r._id AND p.due_date=?)) "+
+                "AND ((r.amount>=? AND r.amount<=?) OR "+
+                "LOWER(TRIM(COALESCE(r.note,'')))=LOWER(TRIM(?))) LIMIT 1";
         try(Cursor competitor=database.rawQuery(competitorSql,new String[]{
-                String.valueOf(recurringId),type,String.valueOf(amount),due.toString(),
-                String.valueOf(categoryId),expectedNote.trim()})) {
+                String.valueOf(recurringId),type,String.valueOf(categoryId),due.toString(),
+                due.toString(),String.valueOf(minAmount),String.valueOf(maxAmount),expectedNote.trim()})) {
             if(competitor.moveToFirst())return false;
         }
         ContentValues link=new ContentValues();

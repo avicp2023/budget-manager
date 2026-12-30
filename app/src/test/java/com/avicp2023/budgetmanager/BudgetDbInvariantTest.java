@@ -2897,4 +2897,27 @@ public class BudgetDbInvariantTest {
     }
 
 
+    @Test public void sameDayManualPaymentIsNotAutoLinkedWhenAnotherRuleCanClaimIt() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        db.addTransaction("EXPENSE",50000,category,"חשבון חשמל",
+                due.toString(),"הוראת קבע");
+        long firstRule=db.addRecurring("EXPENSE",50000,category,"חשבון חשמל",
+                "הוראת קבע","MONTHLY",due.toString(),"","NONE",0);
+        long secondRule=db.addRecurring("EXPENSE",50000,category,"חשבון חשמל",
+                "הוראת קבע","MONTHLY",due.toString(),"","NONE",0);
+
+        db.processRecurring();
+
+        assertEquals("both rules must wait for an explicit choice when one payment could match either",
+                2,db.pendingRecurringReviewCount());
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id IN (?,?)",
+                new String[]{String.valueOf(firstRule),String.valueOf(secondRule)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("no ambiguous manual payment may be assigned automatically",0,c.getInt(0));
+        }
+    }
+
+
 }
