@@ -1752,6 +1752,31 @@ public class BudgetDbInvariantTest {
         }
     }
 
+    @Test public void versionTwelveMigrationIgnoresUnrelatedSameCategoryPurchaseDuringAnnualRepair() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(1);
+        long id=db.addRecurring("EXPENSE",17500,category,"תשלום שנתי",
+                "כרטיס אשראי","YEARLY",due.toString(),"","NONE",0);
+        db.addTransaction("EXPENSE",3000,category,"קפה",
+                due.toString(),"מזומן");
+
+        db.onUpgrade(db.getWritableDatabase(),11,12);
+
+        assertTrue("an unrelated same-category purchase must not pause the yearly rule",
+                db.recurringRule(id).active);
+        assertEquals(0,db.pendingRecurringReviewCount());
+        assertFalse(db.shouldPromptRecurringRepairReview());
+        assertTrue("the overdue yearly charge should be processed normally",
+                db.processRecurring());
+        assertEquals(0,db.pendingRecurringReviewCount());
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(id)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(1,rows.getInt(0));
+        }
+    }
+
     @Test public void versionTwelveMigrationDoesNotPauseFutureRuleForHistoricManualDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(1);

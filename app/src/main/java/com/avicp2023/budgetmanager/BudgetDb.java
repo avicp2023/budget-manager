@@ -2759,11 +2759,12 @@ public class BudgetDb extends SQLiteOpenHelper {
                     List<ContentValues> matches=findManualTransactionsForDue(database,type,amount,
                             categoryId,row.getAsString("category_name"),due,frequency,anchor,
                             row.getAsString("note"),"");
-                    if(!matches.isEmpty()) {
-                        addPendingRecurringReview(database,id,due,matches.size());
+                    List<ContentValues> meaningful=meaningfulManualCandidates(matches,amount,row.getAsString("note"));
+                    if(!meaningful.isEmpty()) {
+                        addPendingRecurringReview(database,id,due,meaningful.size());
                         reviewDetails.add(label+" — "+String.format(java.util.Locale.US,"%.2f",amount/100.0)+
                                 " ₪ — מועד לבדיקה: "+DateFormats.display(due.toString())+
-                                " — ההוראה ממשיכה לפעול; יש לבחור אם לקשר את התנועה או לרשום תשלום נפרד.");
+                                " — נמצאה תנועה בסכום קרוב או בתיאור זהה; יש לבחור אם לקשר אותה או לרשום תשלום נפרד.");
                         reviewNeeded=true;
                     }
                 }
