@@ -352,4 +352,23 @@ public class RecurringDatesTest {
         }
     }
 
+
+    @Test public void monthlyAnchorOnDecember30SurvivesYearBoundaryAndFebruaryClamping() {
+        LocalDate anchor=LocalDate.of(2026,12,30);
+        LocalDate january=RecurringDates.next(anchor,"MONTHLY",anchor);
+        assertEquals(LocalDate.of(2027,1,30),january);
+        LocalDate february=RecurringDates.next(january,"MONTHLY",anchor);
+        assertEquals(LocalDate.of(2027,2,28),february);
+        assertEquals(LocalDate.of(2027,3,30),RecurringDates.next(february,"MONTHLY",anchor));
+    }
+
+    @Test public void monthlyAnchorOnDecember31SurvivesYearBoundaryAndFebruaryClamping() {
+        LocalDate anchor=LocalDate.of(2026,12,31);
+        LocalDate january=RecurringDates.next(anchor,"MONTHLY",anchor);
+        assertEquals(LocalDate.of(2027,1,31),january);
+        LocalDate february=RecurringDates.next(january,"MONTHLY",anchor);
+        assertEquals(LocalDate.of(2027,2,28),february);
+        assertEquals(LocalDate.of(2027,3,31),RecurringDates.next(february,"MONTHLY",anchor));
+    }
+
 }
