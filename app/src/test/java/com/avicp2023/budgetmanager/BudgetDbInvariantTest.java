@@ -2872,8 +2872,8 @@ public class BudgetDbInvariantTest {
 
     @Test public void exactInstructionDescriptionFindsChangedManualAmountWithoutCreatingDuplicate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
-        LocalDate due=LocalDate.now().minusDays(10);
-        LocalDate paid=due.minusDays(10);
+        LocalDate due=LocalDate.now().minusDays(3);
+        LocalDate paid=due.minusDays(3);
         long manualId=db.addTransaction("EXPENSE",80000,category,"חשבון חשמל",
                 paid.toString(),"העברה בנקאית");
         long ruleId=db.addRecurring("EXPENSE",50000,category,"חשבון חשמל",
