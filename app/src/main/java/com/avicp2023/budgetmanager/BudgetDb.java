@@ -1912,12 +1912,13 @@ public class BudgetDb extends SQLiteOpenHelper {
             String expectedNote,String expectedPayment) {
         LocalDate previous=previousRecurringDue(due,frequency,scheduleAnchor);
         LocalDate following=nextDate(due,frequency,scheduleAnchor);
+        long previousCycleDays=ChronoUnit.DAYS.between(previous,due);
+        long nextCycleDays=ChronoUnit.DAYS.between(due,following);
         long halfCycleDays=Math.max(MANUAL_MATCH_WINDOW_DAYS,
-                ChronoUnit.DAYS.between(previous,following)/2L);
-        // Search up to half a recurrence cycle so a distinctly identifiable
-        // early/late payment can be reviewed instead of silently duplicated.
-        // Wider-than-seven-day candidates are accepted only with exact amount
-        // and an exact non-empty note or payment-method match.
+                Math.min(previousCycleDays,nextCycleDays)/2L);
+        // Search within half of the nearest adjacent recurrence cycle. The
+        // nearest-slot checks below narrow the effective window when cycles
+        // are short or adjacent dates are uneven (for example month ends).
         LocalDate start=due.minusDays(halfCycleDays);
         LocalDate finish=due.plusDays(halfCycleDays+1L);
         String sql="SELECT _id,date,amount,COALESCE(note,''),COALESCE(payment,'') FROM transactions "+
@@ -1929,10 +1930,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         String note=expectedNote==null?"":expectedNote.trim();
         String payment=expectedPayment==null?"":expectedPayment.trim();
         // Every same-category/type transaction in the nearest half-cycle is a
-        // review candidate. Amount, note and payment method rank candidates, but
-        // cannot suppress a weak candidate inside the manual review window.
-        // Beyond seven days, the stricter exact-amount + exact-note/payment rule
-        // below applies.
+        // review candidate, regardless of amount, note or payment method.
+        // Those fields only rank/display candidates; they do not hide weak matches.
         sql+="1=1 ORDER BY ABS(julianday(date)-julianday(?)),CASE WHEN amount=? THEN 0 ELSE 1 END,"+
                 "CASE WHEN ?<>'' AND LOWER(TRIM(COALESCE(note,'')))=LOWER(TRIM(?)) THEN 0 ELSE 1 END,"+
                 "CASE WHEN ?<>'' AND COALESCE(payment,'')=? THEN 0 ELSE 1 END,ABS(amount-?),date,_id LIMIT 100";
@@ -1954,19 +1953,10 @@ public class BudgetDb extends SQLiteOpenHelper {
                 // a genuinely ambiguous payment instead of risking a wrong month.
                 if(currentDistance>=previousDistance||currentDistance>=followingDistance)continue;
                 long paidAmount=c.getLong(2);
-                String paidNote=c.getString(3)==null?"":c.getString(3).trim();
-                String paidPayment=c.getString(4)==null?"":c.getString(4).trim();
-                boolean exactNote=expectedNote!=null&&!expectedNote.trim().isEmpty()&&
-                        paidNote.equalsIgnoreCase(expectedNote.trim());
-                boolean exactPayment=expectedPayment!=null&&!expectedPayment.trim().isEmpty()&&
-                        paidPayment.equals(expectedPayment.trim());
-                if(currentDistance>MANUAL_MATCH_WINDOW_DAYS) {
-                    // A future-dated transaction after the due date is commonly a
-                    // separately pre-entered upcoming payment, not a late payment
-                    // already made. Do not let it suppress today's overdue occurrence.
-                    if(paid.isAfter(due)&&paid.isAfter(LocalDate.now()))continue;
-                    if(paidAmount!=amount||(!exactNote&&!exactPayment))continue;
-                }
+                // A future-dated transaction after the due date is commonly a
+                // separately pre-entered upcoming payment, not a payment already
+                // made. Never offer it as a past-due manual match.
+                if(paid.isAfter(due)&&paid.isAfter(LocalDate.now()))continue;
                 ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
                 row.put("date",c.getString(1));row.put("amount",c.getLong(2));
                 row.put("note",c.getString(3));row.put("payment",c.getString(4));

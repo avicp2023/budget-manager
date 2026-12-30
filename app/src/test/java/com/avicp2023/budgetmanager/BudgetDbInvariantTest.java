@@ -2264,9 +2264,9 @@ public class BudgetDbInvariantTest {
         List<BudgetDb.ManualOccurrenceMatch> matches=
                 db.previewManualTransactionsForNewRecurring("EXPENSE",25000,category,due.toString(),"MONTHLY");
 
-        assertEquals("only the payment within the defined seven-day window should be offered",1,matches.size());
-        assertEquals(sevenDaysLate,matches.get(0).transactionId);
-        assertFalse(matches.stream().anyMatch(m->m.transactionId==eightDaysLate));
+        assertEquals("both same-category/type payments within half a monthly cycle should be offered",2,matches.size());
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==sevenDaysLate));
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==eightDaysLate));
         assertFalse(matches.stream().anyMatch(m->m.transactionId==oldPurchase));
     }
 
@@ -2602,10 +2602,13 @@ public class BudgetDbInvariantTest {
         List<BudgetDb.ManualOccurrenceMatch> matches=
                 db.previewManualTransactionsForDue(ruleId,due.toString());
 
-        assertEquals("only the exact amount plus exact note is a valid distant match",1,matches.size());
-        assertEquals(exactNote,matches.get(0).transactionId);
-        assertFalse(matches.stream().anyMatch(m->m.transactionId==wrongDetails));
-        assertFalse(matches.stream().anyMatch(m->m.transactionId==wrongAmount));
+        assertEquals("all same-category/type payments inside half a cycle remain candidates",3,matches.size());
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==exactNote));
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==wrongDetails));
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==wrongAmount));
+        BudgetDb.ManualOccurrenceMatch changedAmount=matches.stream()
+                .filter(m->m.transactionId==wrongAmount).findFirst().orElseThrow();
+        assertFalse("different amount is shown but never auto-matched",changedAmount.amountExact);
     }
 
     @Test public void unsupportedBackupFormatIsRejectedBeforeExistingDataIsReplaced() throws Exception {
