@@ -693,7 +693,24 @@ public class MainActivity extends Activity {
                     " אפשר לקשר תנועה מתאימה או להשאיר את שתי התנועות.";
         return review.ruleActive
                 ?"ההוראה ממשיכה לפעול, אך החיוב למועד הזה טרם נרשם. בחר כיצד לטפל בתנועה הידנית."
-                :"ההוראה מושהית והחיוב למועד הזה טרם נרשם. יש להשלים את ההחלטה לפני חידושה.";
+                :"ההוראה מושהית והחיוב למועד הזה טרם נרשם. אפשר להפעיל את ההוראה; ההחלטה על התנועה הידנית תישאר פתוחה לטיפול בנפרד.";
+    }
+
+    static String buildManualRecurringLinkAmountsText(long scheduledAmount,long manualAmount,
+            boolean meaningfulCandidate) {
+        long difference=Math.abs(manualAmount-scheduledAmount);
+        String message="סכום ההוראה: "+String.format(Locale.US,"%.2f ₪",scheduledAmount/100.0)+
+                "\nסכום התנועה הידנית: "+String.format(Locale.US,"%.2f ₪",manualAmount/100.0)+
+                "\nהפרש: "+String.format(Locale.US,"%.2f ₪",difference/100.0)+".";
+        if(!meaningfulCandidate)
+            message+="\n\nזו התאמה חלשה (הסכום רחוק או התיאור שונה). יש לאשר רק אם שתי התנועות מתעדות את אותו חיוב. התנועה הידנית תישמר בסכומה המקורי.";
+        else if(difference>0)
+            message+="\nהתנועה הידנית תישמר בסכומה המקורי ולא תשונה לסכום ההוראה.";
+        return message;
+    }
+
+    static String restoredPausedReviewManualDueCountText(BudgetDb.RecurringActivationPreview preview) {
+        return "מועדים עם תנועה ידנית אפשרית: "+preview.manualReviewDueCount;
     }
 
     private void renderHome() {
@@ -3047,7 +3064,7 @@ public class MainActivity extends Activity {
                     .append("מועדים שהגיעו או עברו: ").append(preview.overdueOccurrences).append("\n")
                     .append("חיובים חסרים ללא תנועה תואמת: ").append(preview.missingOccurrences).append("\n")
                     .append("סכום החיובים החסרים: ").append(money(preview.missingTotalAmount)).append("\n")
-                    .append("מועדים עם תנועה ידנית אפשרית: ").append(preview.manualMatches.size()).append("\n")
+                    .append(restoredPausedReviewManualDueCountText(preview)).append("\n")
                     .append("מועדים שכבר רשומים: ").append(preview.alreadyRecordedOccurrences)
                     .append("\n\nבחר אם להשאיר את ההוראה מושהית או להפעיל אותה.");
             if(!preview.manualMatches.isEmpty()) {
@@ -3141,15 +3158,11 @@ public class MainActivity extends Activity {
             boolean meaningful=db.isMeaningfulManualCandidate(review.recurringId,match.transactionId);
             labels[i]=DateFormats.display(match.date)+" · "+money(match.amount)+" · "+payment+
                     " · "+(match.amountExact?"סכום זהה":"סכום שונה")+" · "+note+
-                    (meaningful?" · התאמה אפשרית":" · התאמה חלשה — לא ניתן לקשר");
+                    (meaningful?" · התאמה אפשרית":" · התאמה חלשה — נדרש אישור מפורש");
         }
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("בחר את התנועה ששילמה את החיוב")
                 .setItems(labels,(dialog,which)->{
                     BudgetDb.ManualOccurrenceMatch selected=matches.get(which);
-                    if(!db.isMeaningfulManualCandidate(review.recurringId,selected.transactionId)) {
-                        toast("התנועה נמצאת באותה קטגוריה בלבד. הסכום והתיאור אינם מתאימים מספיק כדי להחליף את החיוב.");
-                        return;
-                    }
                     confirmPendingRecurringLink(review,selected);
                 })
                 .setNegativeButton("ביטול",null).create());
@@ -3160,11 +3173,15 @@ public class MainActivity extends Activity {
         String note=match.note==null||match.note.trim().isEmpty()?"ללא תיאור":match.note.trim();
         long replaceId=review.chargeAlreadyRegistered
                 ?db.recurringOccurrenceIdForDue(review.recurringId,review.dueDate):0;
-        String message="לשייך את התנועה מ־"+DateFormats.display(match.date)+" בסך "+money(match.amount)+
-                " ("+note+") למועד ההוראה "+DateFormats.display(review.dueDate)+"?";
-        if(!match.amountExact)message+="\n\nשים לב: הסכום שונה מסכום ההוראה. התנועה תישמר בסכומה המקורי.";
+        BudgetDb.RecurringRule currentRule=db.recurringRule(review.recurringId);
+        long scheduledAmount=currentRule==null?review.amount:currentRule.amount;
+        boolean meaningful=db.isMeaningfulManualCandidate(review.recurringId,match.transactionId);
+        String message="לשייך את התנועה מ־"+DateFormats.display(match.date)+" ("+note+") למועד ההוראה "+
+                DateFormats.display(review.dueDate)+"?\n\n"+
+                buildManualRecurringLinkAmountsText(scheduledAmount,match.amount,meaningful);
         if(replaceId>0)
-            message+="\n\nכבר נרשם חיוב מחזורי למועד הזה. רק לאחר אישורך החיוב שנוצר יוחלף בתנועה הידנית.";
+            message+="\n\nכבר נרשם חיוב מחזורי של "+money(review.amount)+
+                    " למועד הזה. רק לאחר אישורך החיוב הקיים יוסר והתנועה הידנית תישמר במקומו.";
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("אישור קישור תנועה").setMessage(message)
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("כן, זו אותה הוצאה",(d,w)->{
@@ -3173,7 +3190,7 @@ public class MainActivity extends Activity {
                         boolean autoPaused=rule!=null&&!rule.active&&"REVIEW".equals(rule.pauseReason);
                         boolean userPaused=rule!=null&&!rule.active&&!autoPaused&&!"ENDED".equals(rule.pauseReason);
                         db.linkManualTransactionToRecurring(review.recurringId,match.transactionId,
-                                review.dueDate,replaceId);
+                                review.dueDate,replaceId,true);
                         String status=autoPaused?" ההוראה שהושהתה אוטומטית חזרה לפעול."
                                 :(userPaused?" ההוראה נשארה מושהית, כי היא הושהתה ידנית.":"");
                         toast("התנועה קושרה למועד החיוב."+status);
@@ -3365,9 +3382,11 @@ public class MainActivity extends Activity {
                         String selectedPayment=selected.manualPayment==null||
                                 selected.manualPayment.trim().isEmpty()
                                 ?"לא צוין":selected.manualPayment.trim();
+                        boolean meaningful=db.isMeaningfulManualCandidate(rule.id,selected.transactionId);
                         String message="התנועה הידנית מ־"+DateFormats.display(selected.date)+
-                                " בסך "+money(selected.amount)+" ("+description+"; "+selectedPayment+") תשויך למועד "+
-                                DateFormats.display(selected.matchedDue)+" של ההוראה.";
+                                " ("+description+"; "+selectedPayment+") תשויך למועד "+
+                                DateFormats.display(selected.matchedDue)+" של ההוראה.\n\n"+
+                                buildManualRecurringLinkAmountsText(rule.amount,selected.amount,meaningful);
                         if(replacing) {
                             String oldDescription=selected.existingNote==null||
                                     selected.existingNote.trim().isEmpty()
@@ -3395,7 +3414,7 @@ public class MainActivity extends Activity {
                                     try {
                                         db.linkManualTransactionToRecurring(rule.id,
                                                 selected.transactionId,selected.matchedDue,
-                                                selected.existingTransactionId);
+                                                selected.existingTransactionId,true);
                                         toast(replacing
                                                 ?"התנועה הידנית נשמרה במקום התנועה המחזורית הקודמת."
                                                 :(!rule.active&&"REVIEW".equals(rule.pauseReason)

@@ -2958,7 +2958,7 @@ public class BudgetDbInvariantTest {
     }
 
 
-    @Test public void weakManualMatchDoesNotBlockRecurringChargeAndCanReplaceItOnExplicitLink() {
+        @Test public void weakManualMatchDoesNotBlockRecurringChargeAndCanReplaceItOnExplicitLink() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
         long manualId=db.addTransaction("EXPENSE",99100,category,"קנייה מזדמנת",
@@ -2980,19 +2980,24 @@ public class BudgetDbInvariantTest {
         assertTrue(generatedId>0);
         try {
             db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId);
-            throw new AssertionError("a weak category-only purchase must never replace a recurring charge");
+            throw new AssertionError("weak candidates must be rejected by the default database API");
         } catch(IllegalStateException expected) {
-            assertTrue(expected.getMessage().contains("הסכום והתיאור אינם מתאימים"));
+            assertTrue(expected.getMessage().contains("מועמדת חלשה"));
         }
+        assertTrue("the generated row must remain intact until a user explicitly confirms",
+                db.recurringOccurrenceIdForDue(ruleId,due.toString())==generatedId);
 
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
+        assertEquals(0,db.pendingRecurringReviewCount());
+        assertEquals(manualId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
         try(Cursor rows=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*),SUM(CASE WHEN recurring_id=? THEN 1 ELSE 0 END),"+
-                        "SUM(CASE WHEN _id=? AND recurring_id=0 THEN 1 ELSE 0 END) "+
-                        "FROM transactions WHERE (recurring_id=? AND recurring_due=?) OR _id=?",
-                new String[]{String.valueOf(ruleId),String.valueOf(manualId),String.valueOf(ruleId),
-                        due.toString(),String.valueOf(manualId)})) {
+                "SELECT COUNT(*),SUM(CASE WHEN _id=? AND recurring_id=? THEN 1 ELSE 0 END),"+
+                        "SUM(CASE WHEN recurring_id=? AND recurring_due=? THEN 1 ELSE 0 END) "+
+                        "FROM transactions WHERE _id=? OR (recurring_id=? AND recurring_due=?)",
+                new String[]{String.valueOf(manualId),String.valueOf(ruleId),String.valueOf(ruleId),
+                        due.toString(),String.valueOf(manualId),String.valueOf(ruleId),due.toString()})) {
             assertTrue(rows.moveToFirst());
-            assertEquals(2,rows.getInt(0));
+            assertEquals(1,rows.getInt(0));
             assertEquals(1,rows.getInt(1));
             assertEquals(1,rows.getInt(2));
         }
@@ -3256,6 +3261,9 @@ public class BudgetDbInvariantTest {
                 1,LocalDate.now().toString(),10000,"דיור","שכירות","MONTHLY",false,false,true);
         String message=MainActivity.pendingRecurringDecisionStatusText(paused);
         assertTrue(message.contains("ההוראה מושהית"));
+        assertTrue(message.contains("אפשר להפעיל את ההוראה"));
+        assertTrue(message.contains("ההחלטה על התנועה הידנית תישאר פתוחה"));
+        assertFalse(message.contains("לפני חידושה"));
         assertFalse(message.contains("ההוראה ממשיכה לפעול"));
     }
 
@@ -3274,6 +3282,85 @@ public class BudgetDbInvariantTest {
         assertTrue(summary.contains("חיובים שכבר נרשמו: 1"));
         assertTrue(summary.contains("חיובים שעדיין לא נרשמו: 6"));
         assertTrue(summary.contains("הוראות מושהות: 3"));
+    }
+
+    @Test public void variableRent3700Against3500CanBeLinkedOnlyAfterExplicitConfirmation() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",370000,category,"שכר דירה ששולם",
+                due.minusDays(2).toString(),"העברה בנקאית");
+        long ruleId=db.addRecurring("EXPENSE",350000,category,"rent",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+
+        db.processRecurring();
+
+        assertEquals(0,db.pendingRecurringReviewCount());
+        long generatedId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
+        assertTrue(generatedId>0);
+        assertFalse(db.isMeaningfulManualCandidate(ruleId,manualId));
+        try {
+            db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId);
+            throw new AssertionError("the default link API must not silently accept a weak candidate");
+        } catch(IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("מועמדת חלשה"));
+        }
+
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
+
+        assertEquals(manualId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),MAX(amount),MAX(recurring_id),MAX(recurring_due) "+
+                        "FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(ruleId),due.toString()})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(1,rows.getInt(0));
+            assertEquals(370000L,rows.getLong(1));
+            assertEquals(ruleId,rows.getLong(2));
+            assertEquals(due.toString(),rows.getString(3));
+        }
+    }
+
+    @Test public void variableElectricity420Against300CanBeLinkedAfterExplicitConfirmation() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",42000,category,"חשבון חשמל",
+                due.minusDays(2).toString(),"הוראת קבע");
+        long ruleId=db.addRecurring("EXPENSE",30000,category,"חשמל",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+
+        db.processRecurring();
+
+        long generatedId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
+        assertTrue(generatedId>0);
+        assertFalse(db.isMeaningfulManualCandidate(ruleId,manualId));
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
+        assertEquals(manualId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),MAX(amount) FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(ruleId),due.toString()})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(1,rows.getInt(0));
+            assertEquals(42000L,rows.getLong(1));
+        }
+    }
+
+    @Test public void manualLinkConfirmationDisplaysBothAmountsAndDifferenceForWeakCandidate() {
+        String message=MainActivity.buildManualRecurringLinkAmountsText(350000,370000,false);
+        assertTrue(message.contains("3,500.00 ₪"));
+        assertTrue(message.contains("3,700.00 ₪"));
+        assertTrue(message.contains("200.00 ₪"));
+        assertTrue(message.contains("התאמה חלשה"));
+    }
+
+    @Test public void restoredPausedReviewCountsDistinctDueDatesNotCandidateRows() {
+        String due=LocalDate.now().toString();
+        BudgetDb.ManualOccurrenceMatch row=new BudgetDb.ManualOccurrenceMatch(
+                1,due,10000,"תשלום ידני",due);
+        BudgetDb.RecurringActivationPreview preview=new BudgetDb.RecurringActivationPreview(
+                6,0,0,6,java.util.Collections.nCopies(18,row),0,due);
+        String text=MainActivity.restoredPausedReviewManualDueCountText(preview);
+        assertTrue(text.contains("6"));
+        assertFalse(text.contains("18"));
     }
 
     @Test public void sameDayManualPaymentIsNotAutoLinkedWhenAnotherRuleCanClaimIt() {

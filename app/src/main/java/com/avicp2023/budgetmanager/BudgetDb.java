@@ -2086,11 +2086,21 @@ public class BudgetDb extends SQLiteOpenHelper {
      * is removed only after the caller confirms the replacement in the UI.
      */
     public void linkManualTransactionToRecurring(long recurringId,long transactionId,String dueDate) {
-        linkManualTransactionToRecurring(recurringId,transactionId,dueDate,0);
+        linkManualTransactionToRecurring(recurringId,transactionId,dueDate,0,false);
     }
 
     public void linkManualTransactionToRecurring(long recurringId,long transactionId,String dueDate,
             long replaceTransactionId) {
+        linkManualTransactionToRecurring(recurringId,transactionId,dueDate,replaceTransactionId,false);
+    }
+
+    /**
+     * A weak same-category candidate may be linked only when the caller has just
+     * obtained an explicit user confirmation that the manual transaction is the
+     * same real-world payment. Existing overloads remain conservative by default.
+     */
+    public void linkManualTransactionToRecurring(long recurringId,long transactionId,String dueDate,
+            long replaceTransactionId,boolean userConfirmedWeakCandidate) {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
@@ -2131,8 +2141,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             }
             if(!candidateFound)
                 throw new IllegalStateException("התנועה אינה מתאימה עוד למועד החיוב. בדוק את הסכום, הקטגוריה והתאריך.");
-            if(!meaningfulCandidate)
-                throw new IllegalStateException("התנועה נמצאת באותה קטגוריה אך הסכום והתיאור אינם מתאימים לחיוב. לא ניתן להחליף באמצעותה את החיוב המתוכנן.");
+            if(!meaningfulCandidate&&!userConfirmedWeakCandidate)
+                throw new IllegalStateException("התנועה היא מועמדת חלשה. כדי לקשר אותה יש להציג ולאשר במפורש את סכום ההוראה ואת סכום התנועה הידנית.");
 
             if(replaceTransactionId>0) {
                 int removed=database.delete("transactions","_id=? AND recurring_id=?",
