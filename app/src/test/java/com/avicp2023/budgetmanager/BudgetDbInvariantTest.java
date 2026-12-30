@@ -2490,6 +2490,7 @@ public class BudgetDbInvariantTest {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDue=LocalDate.now().minusMonths(3);
         LocalDate end=LocalDate.now().minusMonths(1);
+        db.setSetting("data_start_date",firstDue.toString());
         long ruleId=db.addRecurring("EXPENSE",4500,category,"הוראה שהסתיימה",
                 "כרטיס אשראי","MONTHLY",firstDue.toString(),end.toString(),"DATE",0);
         ContentValues pause=new ContentValues();
