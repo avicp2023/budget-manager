@@ -6,6 +6,7 @@ on:
       - "fix/**"
     paths:
       - "app/**"
+      - ".github/release-notes/**"
       - "gradle/**"
       - "gradlew"
       - "gradle.properties"
