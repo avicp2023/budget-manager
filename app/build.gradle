@@ -23,8 +23,8 @@ android {
         applicationId 'com.avicp2023.budgetmanager'
         minSdk 26
         targetSdk 35
-        versionCode 71
-        versionName '2.8.37'
+        versionCode 72
+        versionName '2.9'
     }
 
     compileOptions {
