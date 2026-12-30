@@ -477,7 +477,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT p.recurring_id,p.due_date,r.frequency,r.anchor_date,r.next_due,"+
                         "COALESCE(r.end_date,''),r.pause_reason "+
                         "FROM recurring_pending_reviews p JOIN recurring r ON r._id=p.recurring_id "+
-                        "WHERE p.candidate_count>=0 ORDER BY p.due_date,p.recurring_id",null)) {
+                        "ORDER BY p.due_date,p.recurring_id",null)) {
             while(c.moveToNext()) {
                 long id=c.getLong(0);
                 LocalDate due;
@@ -495,13 +495,14 @@ public class BudgetDb extends SQLiteOpenHelper {
         for(ContentValues row:stale) {
             long id=row.getAsLong("id");String dueText=row.getAsString("due");
             database.delete("recurring_pending_reviews",
-                    "recurring_id=? AND due_date=? AND candidate_count>=0",
+                    "recurring_id=? AND due_date=?",
                     new String[]{String.valueOf(id),dueText});
             boolean anotherPending=false;
             try(Cursor remaining=database.rawQuery(
                     "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
                     new String[]{String.valueOf(id)})) { anotherPending=remaining.moveToFirst(); }
-            if(!"REVIEW".equals(row.getAsString("pause_reason"))||anotherPending)continue;
+            String resolvedPause=row.getAsString("pause_reason");
+            if((!"REVIEW".equals(resolvedPause)&&!"RESTORE_REVIEW".equals(resolvedPause))||anotherPending)continue;
             LocalDate due=LocalDate.parse(dueText),next=LocalDate.parse(row.getAsString("next"));
             LocalDate anchor=parseAnchor(row.getAsString("anchor"),row.getAsString("next"));
             if(!next.isAfter(due))next=nextDate(due,row.getAsString("frequency"),anchor);
@@ -568,7 +569,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         try(Cursor c=database.rawQuery(
                 "SELECT p.recurring_id,p.due_date,r.frequency FROM recurring_pending_reviews p "+
                         "JOIN recurring r ON r._id=p.recurring_id "+
-                        "WHERE p.candidate_count>=0 AND r.active=0 AND r.pause_reason='USER' "+
+                        "WHERE p.candidate_count>=0 AND r.active=0 AND r.pause_reason IN ('USER','RESTORE_REVIEW') "+
                         "AND p.due_date=r.next_due AND p.due_date<=? "+
                         "AND (r.end_date IS NULL OR TRIM(r.end_date)='' OR p.due_date<=r.end_date)",
                 new String[]{LocalDate.now().toString()})) {
@@ -587,7 +588,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                     "recurring_id=? AND due_date=? AND candidate_count>=0",
                     new String[]{String.valueOf(id),due.toString()});
             ContentValues rule=new ContentValues();rule.put("active",0);rule.put("pause_reason","RESTORE_REVIEW");
-            database.update("recurring",rule,"_id=? AND active=0 AND pause_reason='USER'",
+            database.update("recurring",rule,"_id=? AND active=0 AND pause_reason IN ('USER','RESTORE_REVIEW')",
                     new String[]{String.valueOf(id)});
         }
     }
@@ -2432,13 +2433,13 @@ public class BudgetDb extends SQLiteOpenHelper {
         try {
             RecurringRule rule=recurringRule(id);
             if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
-            // A restore-review marker is not a paid occurrence. Remove it only after
-            // the user explicitly chose to reactivate this legacy paused instruction.
+            // Read the saved due date before deleting the restore marker. The marker
+            // represents an unresolved installment; deleting it first would lose its date.
+            LocalDate due=LocalDate.parse(rule.nextDue);
+            due=earliestRestoreReviewDue(database,id,due);
             database.delete("recurring_pending_reviews","recurring_id=? AND candidate_count<0",
                     new String[]{String.valueOf(id)});
             LocalDate today=LocalDate.now();
-            LocalDate due=LocalDate.parse(rule.nextDue);
-            due=earliestRestoreReviewDue(database,id,due);
             LocalDate anchor=RecurringDates.alignAnchorToCurrentDue(due,rule.frequency,
                     parseAnchor(rule.anchorDate,rule.nextDue));
             LocalDate end=rule.endDate==null||rule.endDate.trim().isEmpty()
@@ -3324,12 +3325,16 @@ public class BudgetDb extends SQLiteOpenHelper {
                 String rulePayment=o.isNull("payment")?"הוראת קבע":o.optString("payment","הוראת קבע");
                 v.put("payment",normalizeRecurringPayment(rulePayment));
                 int restoredActive=o.has("active")&&!o.isNull("active")?(int)backupLong(o,"active"):1;
-                boolean legacyPauseUnknown=!o.has("pause_reason")&&restoredActive==0;
-                // Keep the saved rule state until pending/overdue dates are reconciled.
-                // An expired end date alone does not mean every scheduled installment was processed.
+                boolean nextDueBeyondEnd=end!=null&&!end.trim().isEmpty()&&
+                        LocalDate.parse(next).isAfter(LocalDate.parse(end));
+                boolean legacyPauseUnknown=!o.has("pause_reason")&&restoredActive==0&&!nextDueBeyondEnd;
+                boolean legacyPauseAlreadyEnded=!o.has("pause_reason")&&restoredActive==0&&nextDueBeyondEnd;
+                // Ask for restore review only when next_due is still on/before end_date.
+                // If no valid installment remains, mark the old instruction as ended.
                 v.put("active",restoredActive);
                 v.put("pause_reason",legacyPauseUnknown?"RESTORE_REVIEW":
-                        o.optString("pause_reason",restoredActive==1?"NONE":"USER"));
+                        (legacyPauseAlreadyEnded?"ENDED":
+                                o.optString("pause_reason",restoredActive==1?"NONE":"USER")));
                 database.insertOrThrow("recurring",null,v);
                 if(legacyPauseUnknown) {
                     // Older backup formats did not preserve why a rule was paused.
@@ -3342,6 +3347,17 @@ public class BudgetDb extends SQLiteOpenHelper {
                 JSONObject item=pendingReviews.getJSONObject(i);ContentValues pending=new ContentValues();
                 long pendingRuleId=backupLong(item,"recurring_id");
                 String pendingDue=item.getString("due_date");
+                boolean pendingBeyondEnd=false;
+                try(Cursor ruleCursor=database.rawQuery(
+                        "SELECT end_date FROM recurring WHERE _id=?",
+                        new String[]{String.valueOf(pendingRuleId)})) {
+                    if(ruleCursor.moveToFirst()&&!ruleCursor.isNull(0)) {
+                        String pendingEnd=ruleCursor.getString(0);
+                        if(pendingEnd!=null&&!pendingEnd.trim().isEmpty())
+                            pendingBeyondEnd=LocalDate.parse(pendingDue).isAfter(LocalDate.parse(pendingEnd));
+                    }
+                }
+                if(pendingBeyondEnd)continue;
                 pending.put("recurring_id",pendingRuleId);pending.put("due_date",pendingDue);
                 pending.put("created_at",LocalDate.now().toString());
                 int restoredCandidateCount=item.has("candidate_count")

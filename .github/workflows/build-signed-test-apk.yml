@@ -1,4 +1,4 @@
-name: Build signed test APK and publish GitHub pre-release (review branch)
+name: Build signed test APK artifact only (no GitHub Release)
 
 on:
   push:
@@ -21,7 +21,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-test-apk:
@@ -104,7 +104,7 @@ jobs:
             exit 1
           fi
 
-      - name: Prepare GitHub Release assets
+      - name: Prepare signed test artifact
         shell: bash
         env:
           VERSION_NAME: ${{ steps.build-meta.outputs.version_name }}
@@ -124,22 +124,3 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish test pre-release in GitHub Releases
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
-        with:
-          tag_name: v${{ steps.build-meta.outputs.version_name }}-test
-          target_commitish: ${{ github.sha }}
-          name: ניהול תקציב ${{ steps.build-meta.outputs.version_name }} – גרסת בדיקה
-          body: |
-            **זוהי גרסת בדיקה (Pre-release), ולא הגרסה הרשמית הסופית.**
-
-            יש ליצור גיבוי עדכני ולשמור עותק מחוץ לטלפון לפני ההתקנה.
-            יש להתקין מעל הגרסה הקיימת בלבד; אין להסיר את האפליקציה ואין למחוק נתונים.
-          body_path: ${{ steps.build-meta.outputs.notes_path }}
-          files: |
-            dist/nihul-taktziv-v${{ steps.build-meta.outputs.version_name }}-test.apk
-            dist/nihul-taktziv-v${{ steps.build-meta.outputs.version_name }}-test.apk.sha256
-          prerelease: true
-          make_latest: false
-          fail_on_unmatched_files: true
-          token: ${{ secrets.GITHUB_TOKEN }}

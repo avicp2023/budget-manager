@@ -2690,6 +2690,10 @@ public class BudgetDbInvariantTest {
         db.setSetting("data_start_date",firstDue.toString());
         long ruleId=db.addRecurring("EXPENSE",50000,category,"מועד אחרון לבדיקה",
                 "הוראת קבע","MONTHLY",end.toString(),end.toString(),"DATE",0);
+        ContentValues advanced=new ContentValues();
+        advanced.put("next_due",end.plusMonths(1).toString());
+        db.getWritableDatabase().update("recurring",advanced,"_id=?",
+                new String[]{String.valueOf(ruleId)});
         insertRecurringTransaction(ruleId,50000,category,"תשלום ראשון",firstDue.toString(),firstDue.toString());
         insertRecurringTransaction(ruleId,50000,category,"תשלום שני",
                 firstDue.plusMonths(1).toString(),firstDue.plusMonths(1).toString());
@@ -2710,6 +2714,87 @@ public class BudgetDbInvariantTest {
                 new String[]{String.valueOf(ruleId),finalDue.toString()})) {
             assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0));
         }
+    }
+
+    @Test public void upgradeRepairsLegacyRestoreReviewPendingMarkerFrom232() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(12);
+        LocalDate end=due.plusMonths(2);
+        long ruleId=db.addRecurring("EXPENSE",15700,category,"מצב שחזור 2.8.32",
+                "הוראת קבע","MONTHLY",due.toString(),end.toString(),"DATE",0);
+        ContentValues pause=new ContentValues();
+        pause.put("active",0);pause.put("pause_reason","RESTORE_REVIEW");
+        db.getWritableDatabase().update("recurring",pause,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        ContentValues pending=new ContentValues();
+        pending.put("recurring_id",ruleId);pending.put("due_date",due.toString());
+        pending.put("candidate_count",0);
+        db.getWritableDatabase().insertOrThrow("recurring_pending_reviews",null,pending);
+
+        db.onUpgrade(db.getWritableDatabase(),16,17);
+
+        List<BudgetDb.RecurringPendingReview> reviews=db.pendingRecurringReviews();
+        assertEquals(1,reviews.size());
+        assertTrue("the actual 2.8.32 RESTORE_REVIEW state must become a persistent restore decision",
+                reviews.get(0).restoreReview);
+        assertEquals("RESTORE_REVIEW",db.recurringRule(ruleId).pauseReason);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("migration must not create a charge",0,c.getInt(0));
+        }
+    }
+
+    @Test public void legacyRestoreOfRuleWithNextDueAfterEndDoesNotCreatePhantomQuestion() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now().minusMonths(4).withDayOfMonth(8);
+        LocalDate end=firstDue.plusMonths(1);
+        LocalDate nextAfterEnd=end.plusMonths(1);
+        long ruleId=db.addRecurring("EXPENSE",18500,category,"הוראה שפג תוקפה",
+                "הוראת קבע","MONTHLY",firstDue.toString(),end.toString(),"DATE",0);
+        ContentValues stale=new ContentValues();
+        stale.put("active",0);stale.put("pause_reason","USER");
+        stale.put("next_due",nextAfterEnd.toString());
+        db.getWritableDatabase().update("recurring",stale,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        JSONObject backup=new JSONObject(db.exportJson());
+        backup.put("format","budget-manager-backup-v1");
+        backup.put("backup_version",3);
+        backup.getJSONArray("recurring").getJSONObject(0).remove("pause_reason");
+
+        db.importJson(backup.toString());
+
+        assertEquals("an instruction with next_due beyond end_date must be terminal",
+                "ENDED",db.recurringRule(ruleId).pauseReason);
+        assertEquals("no stale restore decision should be created",0,db.pendingRecurringReviewCount());
+        assertFalse(db.shouldPromptInactiveOverdueRecurringReview());
+    }
+
+    @Test public void linkedOccurrenceResolvesRestoreReviewMarkerAndResumesRule() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusMonths(6);
+        long ruleId=db.addRecurring("EXPENSE",19900,category,"הוראה שנתית שכבר שולמה",
+                "הוראת קבע","YEARLY",due.toString(),"","NONE",0);
+        insertRecurringTransaction(ruleId,19900,category,"תשלום שכבר קושר",
+                due.toString(),due.toString());
+        ContentValues pause=new ContentValues();
+        pause.put("active",0);pause.put("pause_reason","RESTORE_REVIEW");
+        db.getWritableDatabase().update("recurring",pause,"_id=?",
+                new String[]{String.valueOf(ruleId)});
+        ContentValues pending=new ContentValues();
+        pending.put("recurring_id",ruleId);pending.put("due_date",due.toString());
+        pending.put("candidate_count",-1);
+        db.getWritableDatabase().insertOrThrow("recurring_pending_reviews",null,pending);
+
+        db.onUpgrade(db.getWritableDatabase(),14,15);
+
+        BudgetDb.RecurringRule repaired=db.recurringRule(ruleId);
+        assertTrue("a linked occurrence resolves the restore marker without leaving a false pause",
+                repaired.active);
+        assertEquals("NONE",repaired.pauseReason);
+        assertEquals(due.plusYears(1).toString(),repaired.nextDue);
+        assertEquals(0,db.pendingRecurringReviewCount());
     }
 
     @Test public void restoreFromLegacyBackupShowsNoticeForQuietlyPausedOverdueRule() throws Exception {
