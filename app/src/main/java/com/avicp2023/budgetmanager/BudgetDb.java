@@ -1919,17 +1919,23 @@ public class BudgetDb extends SQLiteOpenHelper {
         long tolerance=manualOccurrenceAmountTolerance(amount);
         long minAmount=Math.max(1,amount-tolerance),maxAmount=amount+tolerance;
         String sql="SELECT _id,date,amount,COALESCE(note,''),COALESCE(payment,'') FROM transactions "+
-                "WHERE recurring_id=0 AND type=? AND amount>=? AND amount<=? AND date>=? AND date<? AND ";
+                "WHERE recurring_id=0 AND type=? AND date>=? AND date<? AND ";
         List<String> args=new ArrayList<>();
-        args.add(type);args.add(String.valueOf(minAmount));args.add(String.valueOf(maxAmount));
-        args.add(start.toString());args.add(finish.toString());
-        if(categoryId>0){sql+="category_id=? ";args.add(String.valueOf(categoryId));}
-        else {sql+="category_name=? ";args.add(categoryName==null?"":categoryName);}
+        args.add(type);args.add(start.toString());args.add(finish.toString());
+        if(categoryId>0){sql+="category_id=? AND ";args.add(String.valueOf(categoryId));}
+        else {sql+="category_name=? AND ";args.add(categoryName==null?"":categoryName);}
+        String note=expectedNote==null?"":expectedNote.trim();
+        // An exact instruction description remains a useful review candidate even
+        // when the real bill amount changed beyond the normal tolerance. It is never
+        // auto-linked solely on this basis; the user still confirms the match.
+        sql+="((amount>=? AND amount<=?) OR (?<>'' AND "+
+                "LOWER(TRIM(COALESCE(note,'')))=LOWER(TRIM(?)))) ";
+        args.add(String.valueOf(minAmount));args.add(String.valueOf(maxAmount));
+        args.add(note);args.add(note);
         sql+="ORDER BY ABS(julianday(date)-julianday(?)),CASE WHEN amount=? THEN 0 ELSE 1 END,"+
                 "CASE WHEN ?<>'' AND LOWER(TRIM(COALESCE(note,'')))=LOWER(TRIM(?)) THEN 0 ELSE 1 END,"+
                 "CASE WHEN ?<>'' AND COALESCE(payment,'')=? THEN 0 ELSE 1 END,ABS(amount-?),date,_id LIMIT 100";
         args.add(due.toString());args.add(String.valueOf(amount));
-        String note=expectedNote==null?"":expectedNote.trim();
         args.add(note);args.add(note);
         String payment=expectedPayment==null?"":expectedPayment.trim();
         args.add(payment);args.add(payment);args.add(String.valueOf(amount));
@@ -1954,6 +1960,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                         paidNote.equalsIgnoreCase(expectedNote.trim());
                 boolean exactPayment=expectedPayment!=null&&!expectedPayment.trim().isEmpty()&&
                         paidPayment.equals(expectedPayment.trim());
+                boolean amountWithinTolerance=paidAmount>=minAmount&&paidAmount<=maxAmount;
+                if(!amountWithinTolerance&&!exactNote)continue;
                 if(currentDistance>MANUAL_MATCH_WINDOW_DAYS) {
                     // A future-dated transaction after the due date is commonly a
                     // separately pre-entered upcoming payment, not a late payment
@@ -2783,6 +2791,41 @@ public class BudgetDb extends SQLiteOpenHelper {
         putSetting(database,"runtime_recurring_data_start_review_pending","1");
     }
 
+    /**
+     * A same-day payment is linked automatically only when exactly one manual
+     * transaction matches the due date, amount, category/type and non-empty rule
+     * description. Similar payments and ambiguous matches remain explicit reviews.
+     */
+    private boolean linkUnambiguousSameDayManualPayment(SQLiteDatabase database,long recurringId,
+            String type,long amount,long categoryId,LocalDate due,LocalDate today,String expectedNote,
+            List<ContentValues> matches) {
+        if(!due.equals(today)||matches.size()!=1||expectedNote==null||expectedNote.trim().isEmpty())
+            return false;
+        ContentValues match=matches.get(0);
+        LocalDate paid;
+        try { paid=LocalDate.parse(match.getAsString("date")); }
+        catch(Exception invalid) { return false; }
+        if(!paid.equals(due)||match.getAsLong("amount")!=amount||
+                !expectedNote.trim().equalsIgnoreCase(
+                        match.getAsString("note")==null?"":match.getAsString("note").trim()))
+            return false;
+        // If another active rule has the same exact occurrence identity, this one
+        // manual payment cannot safely be assigned automatically to either rule.
+        String competitorSql="SELECT 1 FROM recurring WHERE _id<>? AND active=1 AND type=? "+
+                "AND amount=? AND next_due=? AND category_id=? "+
+                "AND LOWER(TRIM(COALESCE(note,'')))=LOWER(TRIM(?)) LIMIT 1";
+        try(Cursor competitor=database.rawQuery(competitorSql,new String[]{
+                String.valueOf(recurringId),type,String.valueOf(amount),due.toString(),
+                String.valueOf(categoryId),expectedNote.trim()})) {
+            if(competitor.moveToFirst())return false;
+        }
+        ContentValues link=new ContentValues();
+        link.put("recurring_id",recurringId);
+        link.put("recurring_due",due.toString());
+        return database.update("transactions",link,"_id=? AND recurring_id=0",
+                new String[]{String.valueOf(match.getAsLong("_id"))})==1;
+    }
+
     public boolean processRecurring() {
         SQLiteDatabase db = getWritableDatabase();
         LocalDate today = LocalDate.now();
@@ -2850,8 +2893,13 @@ public class BudgetDb extends SQLiteOpenHelper {
                             if(hasPendingRecurringReview(db,id,due)) {
                                 changedThisRule=true;
                             } else if(!manualMatches.isEmpty()) {
-                                addPendingRecurringReview(db,id,due,manualMatches.size());
-                                changedThisRule=true;
+                                if(linkUnambiguousSameDayManualPayment(db,id,type,amount,categoryId,
+                                        due,today,note,manualMatches)) {
+                                    changedThisRule=true;
+                                } else {
+                                    addPendingRecurringReview(db,id,due,manualMatches.size());
+                                    changedThisRule=true;
+                                }
                             } else {
                                 long inserted=addTransaction(type,amount,categoryId,categoryName,categoryIcon,
                                         note,due.toString(),payment,id,due.toString());

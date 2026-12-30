@@ -2841,4 +2841,60 @@ public class BudgetDbInvariantTest {
         }
     }
 
+
+    @Test public void finalDueOnUpdateDayLinksOnlyOneExactManualPaymentAndEndsRule() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",50000,category,"חשבון חשמל",
+                due.toString(),"הוראת קבע");
+        long ruleId=db.addRecurring("EXPENSE",50000,category,"חשבון חשמל",
+                "הוראת קבע","MONTHLY",due.toString(),due.toString(),"DATE",0);
+
+        db.processRecurring();
+
+        BudgetDb.RecurringRule rule=db.recurringRule(ruleId);
+        assertFalse("a rule whose final due date is today must end after processing",rule.active);
+        assertEquals("ENDED",rule.pauseReason);
+        assertEquals(due.plusMonths(1).toString(),rule.nextDue);
+        assertEquals("an exact, unique same-day payment is linked rather than duplicated or left for review",
+                0,db.pendingRecurringReviewCount());
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),SUM(CASE WHEN recurring_id=? AND recurring_due=? THEN 1 ELSE 0 END),"+
+                        "SUM(CASE WHEN recurring_id=0 THEN 1 ELSE 0 END) "+
+                        "FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(ruleId),due.toString(),String.valueOf(manualId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals(1,c.getInt(0));
+            assertEquals(1,c.getInt(1));
+            assertEquals(0,c.getInt(2));
+        }
+    }
+
+    @Test public void exactInstructionDescriptionFindsChangedManualAmountWithoutCreatingDuplicate() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(10);
+        LocalDate paid=due.minusDays(10);
+        long manualId=db.addTransaction("EXPENSE",80000,category,"חשבון חשמל",
+                paid.toString(),"העברה בנקאית");
+        long ruleId=db.addRecurring("EXPENSE",50000,category,"חשבון חשמל",
+                "הוראת קבע","MONTHLY",due.toString(),"","NONE",0);
+
+        db.processRecurring();
+
+        List<BudgetDb.RecurringPendingReview> pending=db.pendingRecurringReviews();
+        assertEquals("exact description with a changed bill amount must be sent for review",1,pending.size());
+        assertEquals(due.toString(),pending.get(0).dueDate);
+        List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(ruleId,due.toString());
+        assertEquals(1,matches.size());
+        assertEquals(manualId,matches.get(0).transactionId);
+        assertFalse(matches.get(0).amountExact);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("the system must not silently create a second charge",0,c.getInt(0));
+        }
+    }
+
+
 }
