@@ -217,7 +217,7 @@ public class BudgetDbInvariantTest {
             db.updateRecurring(id,"EXPENSE",6500,category,"הוראה ששונתה",
                     "כרטיס אשראי","MONTHLY",db.recurringRule(id).nextDue,"","NONE",0);
         } catch(IllegalStateException expected) {
-            assertEquals("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.",
+            assertEquals("יש מועדי חיוב שטרם נרשמו וממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.",
                     expected.getMessage());
             assertEquals(5000L,db.recurringRule(id).amount);
             return;
@@ -2302,7 +2302,7 @@ public class BudgetDbInvariantTest {
             db.updateRecurringFromTransaction(ruleId,linkedTransactionId,"EXPENSE",7000,category,
                     "שינוי לא אמור להישמר",firstDue.toString(),"כרטיס אשראי","MONTHLY","");
         } catch(IllegalStateException expected) {
-            assertEquals("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.",
+            assertEquals("יש מועדי חיוב שטרם נרשמו וממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.",
                     expected.getMessage());
             assertEquals(5000L,db.recurringRule(ruleId).amount);
             return;
