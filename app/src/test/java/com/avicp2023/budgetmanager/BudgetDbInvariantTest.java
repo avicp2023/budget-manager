@@ -2251,13 +2251,13 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void manualMatchingAcceptsSevenDaysButRejectsEightDaysAndOldPurchases() {
+    @Test public void manualMatchingShowsSevenAndEightDayPaymentsInsideHalfMonthlyCycle() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
-        LocalDate due=LocalDate.now().plusDays(20);
-        long sevenDaysLate=db.addTransaction("EXPENSE",25000,category,"תשלום שבעה ימים אחרי",
-                due.plusDays(7).toString(),"כרטיס אשראי");
-        long eightDaysLate=db.addTransaction("EXPENSE",25000,category,"תשלום שמונה ימים אחרי",
-                due.plusDays(8).toString(),"כרטיס אשראי");
+        LocalDate due=LocalDate.now().minusDays(20);
+        long sevenDaysEarly=db.addTransaction("EXPENSE",25000,category,"תשלום שבעה ימים לפני",
+                due.minusDays(7).toString(),"כרטיס אשראי");
+        long eightDaysEarly=db.addTransaction("EXPENSE",25000,category,"תשלום שמונה ימים לפני",
+                due.minusDays(8).toString(),"כרטיס אשראי");
         long oldPurchase=db.addTransaction("EXPENSE",25000,category,"קנייה ישנה",
                 due.minusDays(21).toString(),"כרטיס אשראי");
 
@@ -2265,8 +2265,8 @@ public class BudgetDbInvariantTest {
                 db.previewManualTransactionsForNewRecurring("EXPENSE",25000,category,due.toString(),"MONTHLY");
 
         assertEquals("both same-category/type payments within half a monthly cycle should be offered",2,matches.size());
-        assertTrue(matches.stream().anyMatch(m->m.transactionId==sevenDaysLate));
-        assertTrue(matches.stream().anyMatch(m->m.transactionId==eightDaysLate));
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==sevenDaysEarly));
+        assertTrue(matches.stream().anyMatch(m->m.transactionId==eightDaysEarly));
         assertFalse(matches.stream().anyMatch(m->m.transactionId==oldPurchase));
     }
 
