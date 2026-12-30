@@ -3017,9 +3017,10 @@ public class MainActivity extends Activity {
                             (d,w)->chooseManualRecurringCandidate(review,matches))
                     .setNeutralButton("לא עכשיו",null)
                     .setPositiveButton(review.chargeAlreadyRegistered?"השאר את שתי התנועות":"אפשרויות נוספות",
-                            (d,w)->review.chargeAlreadyRegistered
-                                    ?confirmPendingRecurringAsSeparate(review)
-                                    :showPendingRecurringActions(review,matches)).create());
+                            (d,w)->{
+                                if(review.chargeAlreadyRegistered)confirmPendingRecurringAsSeparate(review);
+                                else showPendingRecurringActions(review,matches);
+                            }).create());
         } catch(Exception error) {
             toast(error.getMessage()==null?"לא ניתן לבדוק את המועד":error.getMessage());
         }
