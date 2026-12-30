@@ -90,6 +90,8 @@ public class MainActivity extends Activity {
     private int transactionFilterPosition=0;
     private int transactionPeriodPosition=0;
     private int transactionListScrollY=0;
+    private static final int TRANSACTION_PAGE_SIZE=50;
+    private int transactionVisibleLimit=TRANSACTION_PAGE_SIZE;
     private ScrollView transactionListScroll;
 
     private void processRecurringInBackground() {
@@ -286,6 +288,16 @@ public class MainActivity extends Activity {
         if(pendingImportedCategoryIcon!=null)
             outState.putString("pending_imported_category_icon",pendingImportedCategoryIcon);
         super.onSaveInstanceState(outState);
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Keep the current screen and any open input dialog intact. Calling render()
+        // here would discard unsaved values entered in transaction/category forms.
+        if(root!=null)root.requestLayout();
+        if(pageHost!=null)pageHost.requestLayout();
+        if(bottomBar!=null)bottomBar.requestLayout();
+        if(transactionListScroll!=null)transactionListScroll.requestLayout();
     }
 
     @Override protected void onPause() {
@@ -1356,7 +1368,8 @@ public class MainActivity extends Activity {
         LinearLayout list=new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         b.addView(list);
-        Runnable refresh=()->{
+        Runnable[] refreshAction={null};
+        refreshAction[0]=()->{
             list.removeAllViews();
             summary.removeAllViews();
             String f=filter.getSelectedItemPosition()==1?"INCOME":
@@ -1364,19 +1377,18 @@ public class MainActivity extends Activity {
             LocalDate[] range=transactionSearchDateRange(period.getSelectedItemPosition());
             String start=range==null?null:range[0].toString();
             String end=range==null?null:range[1].toString();
+            String query=search.getText().toString();
+            BudgetDb.TransactionListSummary allMatches=db.transactionListSummary(query,f,start,end);
             List<BudgetDb.TransactionRecord> items=db.transactions(
-                    search.getText().toString(),f,start,end);
-            long incomeTotal=0,expenseTotal=0;
-            for(BudgetDb.TransactionRecord item:items){
-                if("INCOME".equals(item.type))incomeTotal+=item.amount;
-                else expenseTotal+=item.amount;
-            }
+                    query,f,start,end,transactionVisibleLimit,0);
             LinearLayout totals=card();
-            totals.addView(text("נמצאו "+items.size()+" תנועות",13,Color.rgb(20,48,91),true));
-            totals.addView(text("סך התנועות (הכנסות + הוצאות): "+money(incomeTotal+expenseTotal),
+            totals.addView(text("נמצאו "+allMatches.count+" תנועות",13,Color.rgb(20,48,91),true));
+            totals.addView(text("סך התנועות (הכנסות + הוצאות): "+
+                    money(allMatches.incomeTotal+allMatches.expenseTotal),
                     19,Color.rgb(37,99,235),true));
-            totals.addView(text("הכנסות: "+money(incomeTotal)+"  ·  הוצאות: "+
-                    money(expenseTotal)+"  ·  מאזן: "+money(incomeTotal-expenseTotal),
+            totals.addView(text("הכנסות: "+money(allMatches.incomeTotal)+"  ·  הוצאות: "+
+                    money(allMatches.expenseTotal)+"  ·  מאזן: "+
+                    money(allMatches.incomeTotal-allMatches.expenseTotal),
                     11,Color.rgb(103,122,148),false));
             if(range!=null)totals.addView(text("טווח: "+DateFormats.display(start)+" – "+
                     DateFormats.display(end),10,Color.rgb(103,122,148),false));
@@ -1384,16 +1396,29 @@ public class MainActivity extends Activity {
             if(items.isEmpty())list.addView(emptyMessage("לא נמצאו תנועות מתאימות."));
             for(BudgetDb.TransactionRecord t:items)
                 list.addView(transactionCard(t),params(-1,-2,0,0,0,8));
+            if(allMatches.count>items.size()) {
+                long remaining=allMatches.count-items.size();
+                long nextPage=Math.min((long)TRANSACTION_PAGE_SIZE,remaining);
+                list.addView(actionButton("טען עוד "+nextPage+" תנועות",Color.rgb(31,103,210),()->{
+                    transactionVisibleLimit+=TRANSACTION_PAGE_SIZE;
+                    refreshAction[0].run();
+                    if(transactionListScroll!=null)
+                        transactionListScroll.post(()->transactionListScroll.fullScroll(View.FOCUS_DOWN));
+                }),params(-1,44,0,6,0,10));
+                list.addView(text("הוצגו "+items.size()+" מתוך "+allMatches.count+" תנועות",
+                        10,Color.rgb(103,122,148),false),params(-1,-2,0,0,0,8));
+            }
         };
         android.os.Handler searchHandler=new android.os.Handler(android.os.Looper.getMainLooper());
         Runnable debouncedRefresh=()->{
-            if(search.isAttachedToWindow())refresh.run();
+            if(search.isAttachedToWindow())refreshAction[0].run();
         };
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int before,int count){
                 transactionSearchText=s.toString();
                 transactionListScrollY=0;
+                transactionVisibleLimit=TRANSACTION_PAGE_SIZE;
                 searchHandler.removeCallbacks(debouncedRefresh);
                 searchHandler.postDelayed(debouncedRefresh,250L);
             }
@@ -1405,13 +1430,14 @@ public class MainActivity extends Activity {
                         if(p==filter)transactionFilterPosition=pos;
                         if(p==period)transactionPeriodPosition=pos;
                         transactionListScrollY=0;
-                        refresh.run();
+                        transactionVisibleLimit=TRANSACTION_PAGE_SIZE;
+                        refreshAction[0].run();
                     }
                     public void onNothingSelected(android.widget.AdapterView<?> p){}
                 };
         filter.setOnItemSelectedListener(refreshListener);
         period.setOnItemSelectedListener(refreshListener);
-        refresh.run();
+        refreshAction[0].run();
         if(transactionListScroll!=null) {
             int restoreY=transactionListScrollY;
             transactionListScroll.post(()->transactionListScroll.scrollTo(0,restoreY));

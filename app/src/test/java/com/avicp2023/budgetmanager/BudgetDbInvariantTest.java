@@ -3474,4 +3474,57 @@ public class BudgetDbInvariantTest {
         for(BudgetDb.RecurringPendingReview review:db.pendingRecurringReviews())
             assertFalse(review.chargeAlreadyRegistered);
     }
+
+    @Test public void transactionPagesAreOrderedAndWholeResultSummaryIncludesEveryMatch() {
+        LocalDate today=LocalDate.now();
+        String start=today.minusDays(20).toString();
+        String end=today.toString();
+        db.setDataStartDate(start);
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        for(int i=0;i<6;i++) {
+            db.addTransaction("EXPENSE",1000L*(i+1),category,"עמוד "+i,
+                    today.minusDays(i).toString(),"מזומן");
+        }
+
+        List<BudgetDb.TransactionRecord> firstPage=db.transactions("", "ALL",start,end,2,0);
+        List<BudgetDb.TransactionRecord> secondPage=db.transactions("", "ALL",start,end,2,2);
+        BudgetDb.TransactionListSummary summary=db.transactionListSummary("", "ALL",start,end);
+
+        assertEquals(2,firstPage.size());
+        assertEquals(2,secondPage.size());
+        assertEquals("עמוד 0",firstPage.get(0).note);
+        assertEquals("עמוד 1",firstPage.get(1).note);
+        assertEquals("עמוד 2",secondPage.get(0).note);
+        assertEquals(6L,summary.count);
+        assertEquals(0L,summary.incomeTotal);
+        assertEquals(21000L,summary.expenseTotal);
+        assertEquals(1,db.transactions("עמוד 4","ALL",start,end,50,0).size());
+    }
+
+    @Test public void deletedAndRecreatedCategoryWithSameNameIsShownAsOneStatisticsCategory() {
+        LocalDate today=LocalDate.now();
+        String start=today.minusDays(10).toString();
+        db.setDataStartDate(start);
+        String categoryName="קטגוריה שנמחקה ונוצרה מחדש";
+        long deletedId=db.addCategory(categoryName,"📦","EXPENSE",0,0,0);
+        BudgetDb.Category deleted=findCategory(deletedId);
+        db.addTransaction("EXPENSE",12500,deleted,"הוצאה היסטורית",
+                today.minusDays(1).toString(),"מזומן");
+        db.deleteCategory(deletedId);
+
+        long recreatedId=db.addCategory(categoryName,"🧾","EXPENSE",0,0,0);
+        BudgetDb.Category recreated=findCategory(recreatedId);
+        db.addTransaction("EXPENSE",27500,recreated,"הוצאה חדשה",
+                today.toString(),"מזומן");
+
+        List<BudgetDb.CategoryTotal> totals=db.categoryTotalsIncludingRecurringForecast(
+                start,today.toString(),"EXPENSE");
+
+        assertEquals(1,totals.size());
+        assertEquals(categoryName,totals.get(0).name);
+        assertEquals(recreatedId,totals.get(0).categoryId);
+        assertEquals("🧾",totals.get(0).icon);
+        assertEquals(40000L,totals.get(0).total);
+    }
+
 }

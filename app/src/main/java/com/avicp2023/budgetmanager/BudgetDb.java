@@ -1190,48 +1190,82 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     public List<TransactionRecord> transactions(String query,String filter,String start,String end) {
+        return transactions(query,filter,start,end,0,0);
+    }
+
+    /** Returns one ordered slice of the transaction list. A zero limit preserves the legacy unpaged query. */
+    public List<TransactionRecord> transactions(String query,String filter,String start,String end,
+                                                  int limit,int offset) {
+        if(limit<0||offset<0)throw new IllegalArgumentException("limit and offset must not be negative");
+        TransactionSelection selection=transactionSelection(query,filter,start,end);
+        List<String> args=new ArrayList<>(selection.args);
+        StringBuilder sql=new StringBuilder("SELECT * FROM transactions")
+                .append(selection.whereSql).append(" ORDER BY date DESC, _id DESC");
+        if(limit>0) {
+            sql.append(" LIMIT ? OFFSET ?");
+            args.add(String.valueOf(limit));
+            args.add(String.valueOf(offset));
+        } else if(offset>0) {
+            sql.append(" LIMIT -1 OFFSET ?");
+            args.add(String.valueOf(offset));
+        }
+        List<TransactionRecord> out=new ArrayList<>();
+        try(Cursor c=getReadableDatabase().rawQuery(sql.toString(),args.toArray(new String[0]))) {
+            while(c.moveToNext())out.add(readTransaction(c));
+        }
+        return out;
+    }
+
+    /** Whole-result totals for the transaction screen; unlike the visible page, these include every match. */
+    public TransactionListSummary transactionListSummary(String query,String filter,String start,String end) {
+        TransactionSelection selection=transactionSelection(query,filter,start,end);
+        String sql="SELECT COUNT(*), " +
+                "COALESCE(SUM(CASE WHEN type='INCOME' THEN amount ELSE 0 END),0), " +
+                "COALESCE(SUM(CASE WHEN type='EXPENSE' THEN amount ELSE 0 END),0) " +
+                "FROM transactions"+selection.whereSql;
+        try(Cursor c=getReadableDatabase().rawQuery(sql,selection.args.toArray(new String[0]))) {
+            if(c.moveToFirst())return new TransactionListSummary(c.getLong(0),c.getLong(1),c.getLong(2));
+        }
+        return new TransactionListSummary(0,0,0);
+    }
+
+    private TransactionSelection transactionSelection(String query,String filter,String start,String end) {
         start=(start==null||start.trim().isEmpty())?dataStartDate():clampToDataStart(start);
-        List<TransactionRecord> out = new ArrayList<>();
-        StringBuilder sql = new StringBuilder("SELECT * FROM transactions WHERE 1=1");
-        List<String> args = new ArrayList<>();
-        if (!"ALL".equals(filter)) { sql.append(" AND type=?"); args.add(filter); }
-        if (query != null && !query.trim().isEmpty()) {
+        StringBuilder where=new StringBuilder(" WHERE 1=1");
+        List<String> args=new ArrayList<>();
+        if(!"ALL".equals(filter)){where.append(" AND type=?");args.add(filter);}
+        if(query!=null&&!query.trim().isEmpty()) {
             TransactionSearchQuery parsed=TransactionSearchQuery.parse(query);
-            String value=parsed.value;
-            String q="%"+escapeLikeLiteral(value)+"%";
+            String q="%"+escapeLikeLiteral(parsed.value)+"%";
             switch(parsed.mode) {
                 case DATE_OR_AMOUNT:
-                    sql.append(" AND (date=? OR amount=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
+                    where.append(" AND (date=? OR amount=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
                     args.add(parsed.exactDate);args.add(String.valueOf(parsed.amountCents));
                     args.add(q);args.add(q);args.add(q);
                     break;
                 case DATE:
-                    sql.append(" AND (date=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
+                    where.append(" AND (date=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
                     args.add(parsed.exactDate);args.add(q);args.add(q);args.add(q);
                     break;
                 case AMOUNT:
-                    sql.append(" AND (amount=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
+                    where.append(" AND (amount=? OR note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\')");
                     args.add(String.valueOf(parsed.amountCents));args.add(q);args.add(q);args.add(q);
                     break;
                 default:
-                    sql.append(" AND (note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\' OR date LIKE ? ESCAPE '\\')");
+                    where.append(" AND (note LIKE ? ESCAPE '\\' OR category_name LIKE ? ESCAPE '\\' OR payment LIKE ? ESCAPE '\\' OR date LIKE ? ESCAPE '\\')");
                     args.add(q);args.add(q);args.add(q);args.add(q);
                     break;
             }
         }
-        if(start!=null&&!start.trim().isEmpty()){
-            sql.append(" AND date>=?");
-            args.add(start);
-        }
-        if(end!=null&&!end.trim().isEmpty()){
-            sql.append(" AND date<=?");
-            args.add(end);
-        }
-        sql.append(" ORDER BY date DESC, _id DESC");
-        try (Cursor c = getReadableDatabase().rawQuery(sql.toString(), args.toArray(new String[0]))) {
-            while (c.moveToNext()) out.add(readTransaction(c));
-        }
-        return out;
+        if(start!=null&&!start.trim().isEmpty()){where.append(" AND date>=?");args.add(start);}
+        if(end!=null&&!end.trim().isEmpty()){where.append(" AND date<=?");args.add(end);}
+        return new TransactionSelection(where.toString(),args);
+    }
+
+    private static class TransactionSelection {
+        final String whereSql;
+        final List<String> args;
+        TransactionSelection(String whereSql,List<String> args){this.whereSql=whereSql;this.args=args;}
     }
 
     public List<TransactionRecord> paymentTransactions(String payment,String type,String start,String end) {
@@ -1493,24 +1527,46 @@ public class BudgetDb extends SQLiteOpenHelper {
         return FinanceInsights.periodBreakdown(recorded,futureEntered,scheduled);
     }
 
+    private static String categoryStatisticsKey(String type,String name) {
+        return (type==null?"":type)+"::"+(name==null?"":name.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
     public List<CategoryTotal> categoryTotalsIncludingRecurringForecast(String start,String end,String type) {
         Map<String,CategoryTotal> totals=new LinkedHashMap<>();
-        for(CategoryTotal item:categoryTotals(start,end,type)) {
-            String key=CategoryIdentity.key(item.categoryId,item.name,item.icon);
-            CategoryTotal existing=totals.get(key);
-            if(existing==null)totals.put(key,item); else existing.total+=item.total;
-        }
         Map<Long,Category> categoryLabels=new LinkedHashMap<>();
-        for(Category category:categories("ALL"))categoryLabels.put(category.id,category);
+        Map<String,Category> categoryLabelsByName=new LinkedHashMap<>();
+        for(Category category:categories("ALL")) {
+            categoryLabels.put(category.id,category);
+            if("ALL".equals(type)||type.equals(category.type))
+                categoryLabelsByName.put(categoryStatisticsKey(category.type,category.name),category);
+        }
+
+        // Old transactions can retain an ID for a category that was deleted and later
+        // recreated. Use the current category name as the statistics identity so those
+        // historical rows and new rows appear together, while type remains distinct.
+        for(CategoryTotal historical:categoryTotals(start,end,type)) {
+            Category label=categoryLabelsByName.get(categoryStatisticsKey(type,historical.name));
+            String displayName=label==null?historical.name:label.name;
+            String displayIcon=label==null?historical.icon:label.icon;
+            long displayId=label==null?historical.categoryId:label.id;
+            String key=categoryStatisticsKey(type,displayName);
+            CategoryTotal existing=totals.get(key);
+            if(existing==null)totals.put(key,new CategoryTotal(displayId,displayName,displayIcon,historical.total));
+            else existing.total=Math.addExact(existing.total,historical.total);
+        }
+
         for(RecurringForecastItem forecast:recurringForecastItems(type,0,start,end)) {
             RecurringRule rule=forecast.rule;
             Category label=categoryLabels.get(rule.categoryId);
+            if(label==null)
+                label=categoryLabelsByName.get(categoryStatisticsKey(type,rule.categoryName));
             String displayName=label==null?rule.categoryName:label.name;
             String displayIcon=label==null?rule.categoryIcon:label.icon;
-            String key=CategoryIdentity.key(rule.categoryId,displayName,displayIcon);
+            long displayId=label==null?rule.categoryId:label.id;
+            String key=categoryStatisticsKey(type,displayName);
             CategoryTotal item=totals.get(key);
             if(item==null) {
-                item=new CategoryTotal(rule.categoryId,displayName,displayIcon,0);
+                item=new CategoryTotal(displayId,displayName,displayIcon,0);
                 totals.put(key,item);
             }
             item.total=Math.addExact(item.total,rule.amount);
@@ -3882,6 +3938,12 @@ public class BudgetDb extends SQLiteOpenHelper {
     public static class TransactionRecord {
         public long id, amount, categoryId, recurringId; public String type, categoryName, categoryIcon, note, date, payment;
         public TransactionRecord(long id,String type,long amount,long categoryId,String name,String icon,String note,String date,String payment,long recurringId){this.id=id;this.type=type;this.amount=amount;this.categoryId=categoryId;this.categoryName=name;this.categoryIcon=icon;this.note=note;this.date=date;this.payment=payment;this.recurringId=recurringId;}
+    }
+    public static class TransactionListSummary {
+        public final long count,incomeTotal,expenseTotal;
+        public TransactionListSummary(long count,long incomeTotal,long expenseTotal) {
+            this.count=count;this.incomeTotal=incomeTotal;this.expenseTotal=expenseTotal;
+        }
     }
     public static class CategoryTotal {
         public long categoryId,total;
