@@ -477,7 +477,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT p.recurring_id,p.due_date,r.frequency,r.anchor_date,r.next_due,"+
                         "COALESCE(r.end_date,''),r.pause_reason "+
                         "FROM recurring_pending_reviews p JOIN recurring r ON r._id=p.recurring_id "+
-                        "ORDER BY p.due_date,p.recurring_id",null)) {
+                        "WHERE p.candidate_count>=0 ORDER BY p.due_date,p.recurring_id",null)) {
             while(c.moveToNext()) {
                 long id=c.getLong(0);
                 LocalDate due;
@@ -495,14 +495,17 @@ public class BudgetDb extends SQLiteOpenHelper {
         for(ContentValues row:stale) {
             long id=row.getAsLong("id");String dueText=row.getAsString("due");
             database.delete("recurring_pending_reviews",
-                    "recurring_id=? AND due_date=?",
+                    "recurring_id=? AND due_date=? AND candidate_count>=0",
                     new String[]{String.valueOf(id),dueText});
             boolean anotherPending=false;
             try(Cursor remaining=database.rawQuery(
                     "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
                     new String[]{String.valueOf(id)})) { anotherPending=remaining.moveToFirst(); }
             String resolvedPause=row.getAsString("pause_reason");
-            if((!"REVIEW".equals(resolvedPause)&&!"RESTORE_REVIEW".equals(resolvedPause))||anotherPending)continue;
+            // Restore-review markers require an explicit user decision. Only an ordinary
+            // REVIEW may be resumed automatically after its already-linked occurrence
+            // has been reconciled.
+            if(!"REVIEW".equals(resolvedPause)||anotherPending)continue;
             LocalDate due=LocalDate.parse(dueText),next=LocalDate.parse(row.getAsString("next"));
             LocalDate anchor=parseAnchor(row.getAsString("anchor"),row.getAsString("next"));
             if(!next.isAfter(due))next=nextDate(due,row.getAsString("frequency"),anchor);
