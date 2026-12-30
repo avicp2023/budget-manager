@@ -4324,6 +4324,9 @@ public class MainActivity extends Activity {
                         throw new IllegalStateException("הקובץ שנשמר אינו זהה לגיבוי המקורי. הקובץ יוסר ולא יוצג כגיבוי תקין.");
                     String verifiedSummary=db.previewBackup(savedJson);
                     return new BackupWriteResult(verifiedSummary);
+                } catch(OutOfMemoryError memoryFailure) {
+                    deleteIncompleteBackupDocument(uri);
+                    throw memoryFailure;
                 } catch(Exception error) {
                     deleteIncompleteBackupDocument(uri);
                     throw error;
