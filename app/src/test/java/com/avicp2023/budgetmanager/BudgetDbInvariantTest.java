@@ -3258,7 +3258,7 @@ public class BudgetDbInvariantTest {
 
     @Test public void pendingReviewStatusTextReflectsPausedInstruction() {
         BudgetDb.RecurringPendingReview paused=new BudgetDb.RecurringPendingReview(
-                1,LocalDate.now().toString(),10000,"דיור","שכירות","MONTHLY",false,false,true);
+                1,LocalDate.now().toString(),10000,"דיור","שכירות","MONTHLY",false,false,false);
         String message=MainActivity.pendingRecurringDecisionStatusText(paused);
         assertTrue(message.contains("ההוראה מושהית"));
         assertTrue(message.contains("אפשר להפעיל את ההוראה"));

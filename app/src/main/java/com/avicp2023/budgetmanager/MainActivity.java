@@ -699,9 +699,9 @@ public class MainActivity extends Activity {
     static String buildManualRecurringLinkAmountsText(long scheduledAmount,long manualAmount,
             boolean meaningfulCandidate) {
         long difference=Math.abs(manualAmount-scheduledAmount);
-        String message="סכום ההוראה: "+String.format(Locale.US,"%.2f ₪",scheduledAmount/100.0)+
-                "\nסכום התנועה הידנית: "+String.format(Locale.US,"%.2f ₪",manualAmount/100.0)+
-                "\nהפרש: "+String.format(Locale.US,"%.2f ₪",difference/100.0)+".";
+        String message="סכום ההוראה: "+String.format(Locale.US,"%,.2f ₪",scheduledAmount/100.0)+
+                "\nסכום התנועה הידנית: "+String.format(Locale.US,"%,.2f ₪",manualAmount/100.0)+
+                "\nהפרש: "+String.format(Locale.US,"%,.2f ₪",difference/100.0)+".";
         if(!meaningfulCandidate)
             message+="\n\nזו התאמה חלשה (הסכום רחוק או התיאור שונה). יש לאשר רק אם שתי התנועות מתעדות את אותו חיוב. התנועה הידנית תישמר בסכומה המקורי.";
         else if(difference>0)
