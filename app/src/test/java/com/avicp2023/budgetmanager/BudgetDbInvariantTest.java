@@ -2512,8 +2512,8 @@ public class BudgetDbInvariantTest {
         List<BudgetDb.RecurringPendingReview> restored=db.pendingRecurringReviews();
         assertEquals("the original pending decision and all later missed installments must remain",
                 3,restored.size());
-        assertTrue(restored.stream().anyMatch(item->item.dueDate.equals(firstDue.toString())));
-        assertTrue(restored.stream().anyMatch(item->item.dueDate.equals(end.toString())));
+        assertTrue(restored.stream().anyMatch(reviewItem->reviewItem.dueDate.equals(firstDue.toString())));
+        assertTrue(restored.stream().anyMatch(reviewItem->reviewItem.dueDate.equals(end.toString())));
         assertTrue(LocalDate.parse(db.recurringRule(ruleId).nextDue).isAfter(end));
     }
 
