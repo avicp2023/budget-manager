@@ -1,4 +1,4 @@
-name: Build signed test APK and publish GitHub pre-release
+name: Build signed test APK and publish GitHub pre-release (review branch)
 
 on:
   push:
