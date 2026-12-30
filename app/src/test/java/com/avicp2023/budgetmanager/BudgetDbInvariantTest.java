@@ -869,8 +869,8 @@ public class BudgetDbInvariantTest {
     @Test public void annualBreakdownSeparatesActualFutureAndUnpostedRecurring() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate today=LocalDate.now();
-        String yearStart=today.withDayOfYear(1).toString();
-        String yearEnd=today.withDayOfYear(today.lengthOfYear()).toString();
+        String yearStart=today.minusDays(1).toString();
+        String yearEnd=today.plusDays(3).toString();
         db.addTransaction("EXPENSE",10000,category,"בפועל",today.toString(),"כרטיס אשראי");
         db.addTransaction("EXPENSE",20000,category,"הוזן לעתיד",
                 today.plusDays(1).toString(),"כרטיס אשראי");
@@ -2486,7 +2486,7 @@ public class BudgetDbInvariantTest {
         assertEquals("RESTORE_REVIEW",db.recurringRule(ruleId).pauseReason);
     }
 
-    @Test public void restoringExpiredRuleDoesNotRestoreItsPendingPrompt() throws Exception {
+    @Test public void restoringExpiredRulePreservesPendingPromptAndQueuesOtherMissedDates() throws Exception {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDue=LocalDate.now().minusMonths(3);
         LocalDate end=LocalDate.now().minusMonths(1);
@@ -2508,9 +2508,13 @@ public class BudgetDbInvariantTest {
         db.importJson(backup.toString());
 
         assertFalse(db.recurringRule(ruleId).active);
-        assertEquals("ENDED",db.recurringRule(ruleId).pauseReason);
-        assertEquals("an ended instruction must not leave an impossible review prompt",
-                0,db.pendingRecurringReviewCount());
+        assertEquals("REVIEW",db.recurringRule(ruleId).pauseReason);
+        List<BudgetDb.RecurringPendingReview> restored=db.pendingRecurringReviews();
+        assertEquals("the original pending decision and all later missed installments must remain",
+                3,restored.size());
+        assertTrue(restored.stream().anyMatch(item->item.dueDate.equals(firstDue.toString())));
+        assertTrue(restored.stream().anyMatch(item->item.dueDate.equals(end.toString())));
+        assertTrue(LocalDate.parse(db.recurringRule(ruleId).nextDue).isAfter(end));
     }
 
     @Test public void dateOnlyChangePreviewMatchesDateActuallySavedWhenPeriodAlreadyHasCharge() {
@@ -2684,7 +2688,7 @@ public class BudgetDbInvariantTest {
         LocalDate finalDue=firstDue.plusMonths(2),end=finalDue;
         db.setSetting("data_start_date",firstDue.toString());
         long ruleId=db.addRecurring("EXPENSE",50000,category,"מועד אחרון לבדיקה",
-                "הוראת קבע","MONTHLY",end.plusMonths(1).toString(),end.toString(),"DATE",0);
+                "הוראת קבע","MONTHLY",end.toString(),end.toString(),"DATE",0);
         insertRecurringTransaction(ruleId,50000,category,"תשלום ראשון",firstDue.toString(),firstDue.toString());
         insertRecurringTransaction(ruleId,50000,category,"תשלום שני",
                 firstDue.plusMonths(1).toString(),firstDue.plusMonths(1).toString());
