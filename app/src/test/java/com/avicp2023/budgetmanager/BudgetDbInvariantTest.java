@@ -2771,7 +2771,7 @@ public class BudgetDbInvariantTest {
         assertFalse(db.shouldPromptInactiveOverdueRecurringReview());
     }
 
-    @Test public void linkedOccurrenceResolvesRestoreReviewMarkerAndResumesRule() {
+    @Test public void linkedOccurrenceDoesNotResolveRestoreReviewMarkerOrResumeRule() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusMonths(6);
         long ruleId=db.addRecurring("EXPENSE",19900,category,"הוראה שנתית שכבר שולמה",
@@ -2790,11 +2790,19 @@ public class BudgetDbInvariantTest {
         db.onUpgrade(db.getWritableDatabase(),14,15);
 
         BudgetDb.RecurringRule repaired=db.recurringRule(ruleId);
-        assertTrue("a linked occurrence resolves the restore marker without leaving a false pause",
+        assertFalse("an already-linked payment must never resume a restore-review instruction",
                 repaired.active);
-        assertEquals("NONE",repaired.pauseReason);
-        assertEquals(due.plusYears(1).toString(),repaired.nextDue);
-        assertEquals(0,db.pendingRecurringReviewCount());
+        assertEquals("RESTORE_REVIEW",repaired.pauseReason);
+        assertEquals("the unresolved restore date must remain unchanged",due.toString(),repaired.nextDue);
+        List<BudgetDb.RecurringPendingReview> reviews=db.pendingRecurringReviews();
+        assertEquals("the restore marker must remain for an explicit user decision",1,reviews.size());
+        assertTrue(reviews.get(0).restoreReview);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());
+            assertEquals("reconciliation must not create another payment",1,c.getInt(0));
+        }
     }
 
     @Test public void restoreFromLegacyBackupShowsNoticeForQuietlyPausedOverdueRule() throws Exception {
