@@ -617,8 +617,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         List<ContentValues> rows=new ArrayList<>();
         try(Cursor c=database.rawQuery(
                 "SELECT _id,frequency,next_due,anchor_date,end_date,active,pause_reason "+
-                        "FROM recurring WHERE end_date IS NOT NULL AND TRIM(end_date)<>'' AND end_date<=?",
-                new String[]{LocalDate.now().toString()})) {
+                        "FROM recurring WHERE end_date IS NOT NULL AND TRIM(end_date)<>'' AND end_date<=? "+
+                        "AND NOT (end_date=? AND next_due=?)",
+                new String[]{LocalDate.now().toString(),LocalDate.now().toString(),LocalDate.now().toString()})) {
             while(c.moveToNext()) {
                 ContentValues row=new ContentValues();
                 row.put("id",c.getLong(0));row.put("frequency",c.getString(1));
@@ -1620,8 +1621,8 @@ public class BudgetDb extends SQLiteOpenHelper {
      * the database. The edit dialog uses this to show the user the result before saving.
      */
     public String previewRecurringNextDue(long id,String frequency,String nextDue) {
-        if(hasPendingRecurringReviews(id))
-            throw new IllegalStateException("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
+        if(hasUnpostedPendingRecurringReviews(id))
+            throw new IllegalStateException("יש מועדי חיוב שטרם נרשמו וממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
         RecurringRule existing=recurringRule(id);
         if(existing==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
         return resolveRecurringScheduleForUpdate(getReadableDatabase(),id,existing,frequency,nextDue)
@@ -1654,8 +1655,8 @@ public class BudgetDb extends SQLiteOpenHelper {
         SQLiteDatabase database=getWritableDatabase();
         database.beginTransaction();
         try {
-            if(hasPendingRecurringReviews(id))
-                throw new IllegalStateException("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
+            if(hasUnpostedPendingRecurringReviews(id))
+                throw new IllegalStateException("יש מועדי חיוב שטרם נרשמו וממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
             requireValidAmount(amount);
             RecurringRule existing=recurringRule(id);
@@ -1808,8 +1809,8 @@ public class BudgetDb extends SQLiteOpenHelper {
     public void updateRecurringFromTransaction(long recurringId,long transactionId,String type,long amount,Category category,String note,String date,String payment,String frequency,String endDate){
         SQLiteDatabase database=getWritableDatabase();database.beginTransaction();
         try{
-            if(hasPendingRecurringReviews(recurringId))
-                throw new IllegalStateException("יש מועדי חיוב שממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
+            if(hasUnpostedPendingRecurringReviews(recurringId))
+                throw new IllegalStateException("יש מועדי חיוב שטרם נרשמו וממתינים להחלטה. יש לפתור אותם לפני שינוי ההוראה.");
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");requireValidAmount(amount);
             String due,oldDate,oldType,oldNote,oldPayment;long oldAmount,oldCat;
             try(Cursor c=database.rawQuery("SELECT COALESCE(NULLIF(recurring_due,''),date),date,type,amount,COALESCE(category_id,0),COALESCE(note,''),COALESCE(payment,'') FROM transactions WHERE _id=? AND recurring_id=?",new String[]{String.valueOf(transactionId),String.valueOf(recurringId)})){
@@ -1881,6 +1882,27 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     private long manualOccurrenceAmountTolerance(long amount) {
         return Math.min(10000L,Math.max(500L,Math.round(amount*0.20d)));
+    }
+
+    private boolean isMeaningfulManualCandidate(ContentValues candidate,long expectedAmount,String expectedNote) {
+        if(candidate==null)return false;
+        Long actualAmount=candidate.getAsLong("amount");
+        if(actualAmount==null)return false;
+        boolean amountClose=Math.abs(actualAmount-expectedAmount)<=manualOccurrenceAmountTolerance(expectedAmount);
+        String expected=expectedNote==null?"":expectedNote.trim();
+        String actual=candidate.getAsString("note");
+        actual=actual==null?"":actual.trim();
+        boolean exactNote=!expected.isEmpty()&&expected.equalsIgnoreCase(actual);
+        return amountClose||exactNote;
+    }
+
+    private List<ContentValues> meaningfulManualCandidates(List<ContentValues> candidates,
+            long expectedAmount,String expectedNote) {
+        List<ContentValues> meaningful=new ArrayList<>();
+        if(candidates==null)return meaningful;
+        for(ContentValues candidate:candidates)
+            if(isMeaningfulManualCandidate(candidate,expectedAmount,expectedNote))meaningful.add(candidate);
+        return meaningful;
     }
 
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
@@ -2098,16 +2120,19 @@ public class BudgetDb extends SQLiteOpenHelper {
                 throw new IllegalStateException("כבר קיים חיוב משויך למועד הזה. כדי למנוע כפילות, יש לבחור במפורש החלפה של התנועה הקיימת.");
             }
 
-            boolean candidateFound=false;
+            boolean candidateFound=false,meaningfulCandidate=false;
             for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
                     rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue),rule.note,rule.payment)) {
                 if(row.getAsLong("_id")==transactionId) {
                     candidateFound=true;
+                    meaningfulCandidate=isMeaningfulManualCandidate(row,rule.amount,rule.note);
                     break;
                 }
             }
             if(!candidateFound)
                 throw new IllegalStateException("התנועה אינה מתאימה עוד למועד החיוב. בדוק את הסכום, הקטגוריה והתאריך.");
+            if(!meaningfulCandidate)
+                throw new IllegalStateException("התנועה נמצאת באותה קטגוריה אך הסכום והתיאור אינם מתאימים לחיוב. לא ניתן להחליף באמצעותה את החיוב המתוכנן.");
 
             if(replaceTransactionId>0) {
                 int removed=database.delete("transactions","_id=? AND recurring_id=?",
@@ -2366,6 +2391,34 @@ public class BudgetDb extends SQLiteOpenHelper {
                 "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
                 new String[]{String.valueOf(recurringId)})) { return c.moveToFirst(); }
     }
+
+    public boolean hasUnpostedPendingRecurringReviews(long recurringId) {
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT 1 FROM recurring_pending_reviews p WHERE p.recurring_id=? AND "+
+                        "(p.candidate_count<0 OR NOT EXISTS (SELECT 1 FROM transactions t "+
+                        "WHERE t.recurring_id=p.recurring_id AND "+
+                        "COALESCE(NULLIF(t.recurring_due,''),t.date)=p.due_date)) LIMIT 1",
+                new String[]{String.valueOf(recurringId)})) {
+            return c.moveToFirst();
+        }
+    }
+
+    public boolean isMeaningfulManualCandidate(long recurringId,long transactionId) {
+        RecurringRule rule=recurringRule(recurringId);
+        if(rule==null)return false;
+        String categoryFilter=rule.categoryId>0?"category_id=?":"category_name=?";
+        String categoryValue=rule.categoryId>0?String.valueOf(rule.categoryId):rule.categoryName;
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT amount,COALESCE(note,'') FROM transactions WHERE _id=? AND recurring_id=0 "+
+                        "AND type=? AND "+categoryFilter+" LIMIT 1",
+                new String[]{String.valueOf(transactionId),rule.type,categoryValue==null?"":categoryValue})) {
+            if(!c.moveToFirst())return false;
+            ContentValues candidate=new ContentValues();
+            candidate.put("amount",c.getLong(0));candidate.put("note",c.getString(1));
+            return isMeaningfulManualCandidate(candidate,rule.amount,rule.note);
+        }
+    }
+
     public List<ManualOccurrenceMatch> previewManualTransactionsForDue(long recurringId,String dueText) {
         RecurringRule rule=recurringRule(recurringId);if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
         LocalDate due=LocalDate.parse(dueText),anchor=parseAnchor(rule.anchorDate,rule.nextDue);
@@ -2435,7 +2488,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
             due=following;
         }
-        int overdue=0,alreadyRecorded=0,missing=0;
+        int overdue=0,alreadyRecorded=0,missing=0,manualReviewDueCount=0;
         long missingTotalAmount=0;
         List<ManualOccurrenceMatch> manualMatches=new ArrayList<>();
         while(!due.isAfter(today)&&(end==null||!due.isAfter(end))) {
@@ -2446,20 +2499,24 @@ public class BudgetDb extends SQLiteOpenHelper {
             } else {
                 List<ContentValues> matches=findManualTransactionsForDue(database,rule.type,
                         rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency,anchor,rule.note,rule.payment);
-                if(matches.isEmpty()) {
+                List<ContentValues> meaningful=meaningfulManualCandidates(matches,rule.amount,rule.note);
+                if(meaningful.isEmpty()) {
                     missing++;
                     missingTotalAmount+=rule.amount;
-                } else for(ContentValues match:matches)
-                    manualMatches.add(new ManualOccurrenceMatch(
-                            match.getAsLong("_id"),match.getAsString("date"),
-                            match.getAsLong("amount"),match.getAsString("note"),due.toString()));
+                } else {
+                    manualReviewDueCount++;
+                    for(ContentValues match:meaningful)
+                        manualMatches.add(new ManualOccurrenceMatch(
+                                match.getAsLong("_id"),match.getAsString("date"),
+                                match.getAsLong("amount"),match.getAsString("note"),due.toString()));
+                }
             }
             LocalDate following=nextDate(due,rule.frequency,anchor);
             if(!following.isAfter(due))throw new IllegalStateException("Recurring schedule did not advance");
             due=following;
         }
         return new RecurringActivationPreview(overdue,missing,alreadyRecorded,
-                manualMatches,missingTotalAmount,due.toString());
+                manualReviewDueCount,manualMatches,missingTotalAmount,due.toString());
     }
 
     /**
@@ -2475,8 +2532,6 @@ public class BudgetDb extends SQLiteOpenHelper {
         try {
             RecurringRule rule=recurringRule(id);
             if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
-            // Read the saved due date before deleting the restore marker. The marker
-            // represents an unresolved installment; deleting it first would lose its date.
             LocalDate due=LocalDate.parse(rule.nextDue);
             due=earliestRestoreReviewDue(database,id,due);
             database.delete("recurring_pending_reviews","recurring_id=? AND candidate_count<0",
@@ -2509,11 +2564,10 @@ public class BudgetDb extends SQLiteOpenHelper {
                     List<ContentValues> matches=findManualTransactionsForDue(database,rule.type,
                             rule.amount,rule.categoryId,rule.categoryName,due,rule.frequency,anchor,
                             rule.note,rule.payment);
-                    if(!matches.isEmpty()) {
+                    List<ContentValues> meaningful=meaningfulManualCandidates(matches,rule.amount,rule.note);
+                    if(!meaningful.isEmpty()) {
                         manualMatches++;
-                        // Manual candidate dates remain individually actionable even
-                        // when the user chooses to skip all other overdue occurrences.
-                        addPendingRecurringReview(database,id,due,matches.size());
+                        addPendingRecurringReview(database,id,due,meaningful.size());
                     } else if(registerMissing) {
                         long inserted=addTransaction(rule.type,rule.amount,rule.categoryId,
                                 rule.categoryName,rule.categoryIcon,rule.note,due.toString(),
@@ -2936,13 +2990,20 @@ public class BudgetDb extends SQLiteOpenHelper {
                                         due,today,note,manualMatches)) {
                                     changedThisRule=true;
                                 } else {
-                                    // A weak or ambiguous candidate is a warning, not a
-                                    // blocker: record the scheduled occurrence as well.
-                                    // A later explicit user link can replace this row safely.
-                                    addPendingRecurringReview(db,id,due,manualMatches.size());
-                                    long inserted=addTransaction(type,amount,categoryId,categoryName,categoryIcon,
-                                            note,due.toString(),payment,id,due.toString());
-                                    if(inserted>0)changedThisRule=true;
+                                    List<ContentValues> meaningful=meaningfulManualCandidates(
+                                            manualMatches,amount,note);
+                                    if(!meaningful.isEmpty()) {
+                                        // A strong possible payment remains a decision and
+                                        // the planned charge is withheld until the user resolves it.
+                                        addPendingRecurringReview(db,id,due,meaningful.size());
+                                        changedThisRule=true;
+                                    } else {
+                                        // Same-category purchases with a distant amount and
+                                        // a different description are not bill matches.
+                                        long inserted=addTransaction(type,amount,categoryId,categoryName,categoryIcon,
+                                                note,due.toString(),payment,id,due.toString());
+                                        if(inserted>0)changedThisRule=true;
+                                    }
                                 }
                             } else {
                                 long inserted=addTransaction(type,amount,categoryId,categoryName,categoryIcon,
@@ -3816,13 +3877,20 @@ public class BudgetDb extends SQLiteOpenHelper {
 
     public static class RecurringActivationPreview {
         public final int overdueOccurrences,missingOccurrences,alreadyRecordedOccurrences;
+        public final int manualReviewDueCount;
         public final long missingTotalAmount;
         public final List<ManualOccurrenceMatch> manualMatches;
         public final String nextDueAfterCatchUp;
         public RecurringActivationPreview(int overdue,int missing,int recorded,
                 List<ManualOccurrenceMatch> manualMatches,long missingTotalAmount,String nextDue) {
+            this(overdue,missing,recorded,manualMatches==null?0:manualMatches.size(),
+                    manualMatches,missingTotalAmount,nextDue);
+        }
+        public RecurringActivationPreview(int overdue,int missing,int recorded,int manualReviewDueCount,
+                List<ManualOccurrenceMatch> manualMatches,long missingTotalAmount,String nextDue) {
             this.overdueOccurrences=overdue;this.missingOccurrences=missing;
-            this.alreadyRecordedOccurrences=recorded;this.missingTotalAmount=missingTotalAmount;
+            this.alreadyRecordedOccurrences=recorded;this.manualReviewDueCount=manualReviewDueCount;
+            this.missingTotalAmount=missingTotalAmount;
             this.manualMatches=new ArrayList<>(manualMatches);
             this.nextDueAfterCatchUp=nextDue;
         }
