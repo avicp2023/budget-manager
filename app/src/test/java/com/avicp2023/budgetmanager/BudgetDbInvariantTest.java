@@ -56,10 +56,11 @@ public class BudgetDbInvariantTest {
         assertEquals("the due date is consumed while its decision stays pending",
                 due.plusMonths(1).toString(),rule.nextDue);
         assertEquals(1,db.pendingRecurringReviewCount());
+        assertTrue(db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",new String[]{String.valueOf(ruleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("no recurring copy is posted before the decision",0,c.getInt(0));
+            assertEquals("the scheduled recurring charge is posted while the manual candidate awaits review",1,c.getInt(0));
         }
     }
 
@@ -104,7 +105,8 @@ public class BudgetDbInvariantTest {
         assertEquals(1,matches.size());
         assertEquals(manualId,matches.get(0).transactionId);
 
-        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString());
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),
+                db.recurringOccurrenceIdForDue(ruleId,due.toString()));
 
         assertEquals(0,db.pendingRecurringReviewCount());
         assertTrue(db.recurringRule(ruleId).active);
@@ -193,6 +195,8 @@ public class BudgetDbInvariantTest {
         db.importJson(backup);
 
         assertEquals(1,db.pendingRecurringReviewCount());
+        assertTrue("an unresolved warning must survive restore alongside its scheduled charge",
+                db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
         assertEquals("NONE",db.recurringRule(ruleId).pauseReason);
     }
 
@@ -456,11 +460,12 @@ public class BudgetDbInvariantTest {
         assertEquals("the next period can proceed while this due waits for review",
                 due.plusMonths(1).toString(),db.recurringRule(ruleId).nextDue);
         assertEquals(1,db.pendingRecurringReviewCount());
+        assertTrue(db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(ruleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("no automatic duplicate should be inserted",0,c.getInt(0));
+            assertEquals("the scheduled recurring charge is posted while the manual candidate awaits review",1,c.getInt(0));
         }
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE _id=?",
@@ -2232,7 +2237,8 @@ public class BudgetDbInvariantTest {
         assertEquals(1,candidates.size());
         assertEquals(paid.toString(),candidates.get(0).date);
 
-        db.linkManualTransactionToRecurring(ruleId,candidates.get(0).transactionId,due.toString());
+        db.linkManualTransactionToRecurring(ruleId,candidates.get(0).transactionId,due.toString(),
+                db.recurringOccurrenceIdForDue(ruleId,due.toString()));
 
         assertEquals("the same late payment must not be offered for the following month",0,
                 db.previewManualTransactionsForDue(ruleId,due.plusMonths(1).toString()).stream()
@@ -2298,31 +2304,39 @@ public class BudgetDbInvariantTest {
         throw new AssertionError("editing the recurring rule through a transaction must also be blocked");
     }
 
-    @Test public void skippingPendingDueRemovesOnlyReviewAndDoesNotCreateTransaction() {
+    @Test public void postedChargeCannotBeSkippedAndCanBeKeptWithManualCandidate() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(1);
         long manualId=db.addTransaction("EXPENSE",9900,category,"תנועה שלא היתה חיוב ההוראה",
                 due.toString(),"מזומן");
-        long ruleId=db.addRecurring("EXPENSE",9900,category,"הוראה עם אפשרות דילוג",
+        long ruleId=db.addRecurring("EXPENSE",9900,category,"הוראה עם אפשרות החלטה",
                 "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
         db.processRecurring();
         assertEquals(1,db.pendingRecurringReviewCount());
+        assertTrue(db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
 
-        db.skipPendingRecurringReview(ruleId,due.toString());
+        try {
+            db.skipPendingRecurringReview(ruleId,due.toString());
+            throw new AssertionError("a posted recurring charge must not be discarded by skip");
+        } catch(IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("כבר נרשם חיוב"));
+        }
+        assertEquals(1,db.pendingRecurringReviewCount());
 
+        db.resolvePendingRecurringReviewAsSeparate(ruleId,due.toString());
         assertEquals(0,db.pendingRecurringReviewCount());
         assertTrue(db.recurringRule(ruleId).active);
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
                 new String[]{String.valueOf(ruleId),due.toString()})) {
             assertTrue(c.moveToFirst());
-            assertEquals("skipping must not write a recurring transaction",0,c.getInt(0));
+            assertEquals("keep-both clears only the warning and does not duplicate the charge",1,c.getInt(0));
         }
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT recurring_id FROM transactions WHERE _id=?",
                 new String[]{String.valueOf(manualId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("the unrelated manual transaction remains untouched",0,c.getLong(0));
+            assertEquals("the manual transaction remains independent",0,c.getLong(0));
         }
     }
 
@@ -2405,6 +2419,7 @@ public class BudgetDbInvariantTest {
 
         assertEquals("a matching payment outside the seven-day window must wait for review",
                 1,db.pendingRecurringReviewCount());
+        assertTrue(db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
         List<BudgetDb.ManualOccurrenceMatch> matches=
                 db.previewManualTransactionsForDue(ruleId,due.toString());
         assertEquals(1,matches.size());
@@ -2414,7 +2429,7 @@ public class BudgetDbInvariantTest {
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
                 new String[]{String.valueOf(ruleId),due.toString()})) {
             assertTrue(c.moveToFirst());
-            assertEquals("the scheduled payment must not be duplicated",0,c.getInt(0));
+            assertEquals("the scheduled charge is posted; the exact distant match remains for review",1,c.getInt(0));
         }
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT recurring_id FROM transactions WHERE _id=?",
@@ -2885,6 +2900,8 @@ public class BudgetDbInvariantTest {
 
         List<BudgetDb.RecurringPendingReview> pending=db.pendingRecurringReviews();
         assertEquals("exact description with a changed bill amount must be sent for review",1,pending.size());
+        assertTrue("the recurring charge should already be posted alongside the warning",
+                pending.get(0).chargeAlreadyRegistered);
         assertEquals(due.toString(),pending.get(0).dueDate);
         List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(ruleId,due.toString());
         assertEquals(1,matches.size());
@@ -2894,7 +2911,7 @@ public class BudgetDbInvariantTest {
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(ruleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("the system must not silently create a second charge",0,c.getInt(0));
+            assertEquals("the scheduled charge is posted and the weak match awaits an explicit decision",1,c.getInt(0));
         }
     }
 
