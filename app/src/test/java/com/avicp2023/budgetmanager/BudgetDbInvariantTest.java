@@ -1814,11 +1814,13 @@ public class BudgetDbInvariantTest {
         assertEquals(3,preview.overdueOccurrences);
         assertEquals(2,preview.missingOccurrences);
         assertEquals(1,preview.manualMatches.size());
+        assertEquals(46000L,preview.missingTotalAmount);
 
         BudgetDb.RecurringActivationResult result=db.reactivateRecurring(id,true);
         assertEquals(3,result.overdueOccurrences);
         assertEquals(2,result.createdOccurrences);
         assertEquals(1,result.manualMatches);
+        assertEquals("manual candidate remains individually reviewable",1,db.pendingRecurringReviewCount());
         assertTrue(db.recurringRule(id).active);
         assertTrue(LocalDate.parse(db.recurringRule(id).nextDue).isAfter(today));
         try(Cursor rows=db.getReadableDatabase().rawQuery(
@@ -2897,6 +2899,128 @@ public class BudgetDbInvariantTest {
     }
 
 
+    @Test public void weakManualMatchDoesNotBlockRecurringChargeAndCanReplaceItOnExplicitLink() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",99100,category,"קנייה מזדמנת",
+                due.toString(),"מזומן");
+        long ruleId=db.addRecurring("EXPENSE",50000,category,"חשבון שירות",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+
+        assertTrue(db.processRecurring());
+        assertTrue(db.recurringRule(ruleId).active);
+        assertEquals(1,db.pendingRecurringReviewCount());
+        assertTrue(db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
+        List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(ruleId,due.toString());
+        assertEquals(1,matches.size());
+        assertEquals(manualId,matches.get(0).transactionId);
+
+        long generatedId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
+        assertTrue(generatedId>0);
+        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId);
+
+        assertEquals(0,db.pendingRecurringReviewCount());
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT _id,amount FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(manualId,rows.getLong(0));
+            assertEquals(99100L,rows.getLong(1));
+            assertFalse(rows.moveToNext());
+        }
+    }
+
+    @Test public void nonBlockingWarningCanBeResolvedByKeepingBothTransactions() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long manualId=db.addTransaction("EXPENSE",99000,category,"קנייה אחרת",
+                due.toString(),"מזומן");
+        long ruleId=db.addRecurring("EXPENSE",50000,category,"חשבון מים",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+        db.processRecurring();
+
+        assertTrue(db.pendingRecurringReviews().get(0).chargeAlreadyRegistered);
+        db.resolvePendingRecurringReviewAsSeparate(ruleId,due.toString());
+        assertEquals(0,db.pendingRecurringReviewCount());
+        assertTrue(db.recurringOccurrenceIdForDue(ruleId,due.toString())>0);
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(manual.moveToFirst());
+            assertEquals(0L,manual.getLong(0));
+        }
+    }
+
+    @Test public void skippingCatchUpStillLeavesManualCandidatesForIndividualReview() {
+        BudgetDb.Category expense=db.categories("EXPENSE").get(0);
+        BudgetDb.Category income=db.categories("INCOME").get(0);
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusDays(3);
+        db.addTransaction("INCOME",10000,income,"קו בסיס",
+                firstDue.minusDays(1).toString(),"מזומן");
+        long manualId=db.addTransaction("EXPENSE",13000,expense,"תשלום ידני",
+                firstDue.toString(),"מזומן");
+        long ruleId=db.addRecurring("EXPENSE",12000,expense,"חיוב יומי",
+                "כרטיס אשראי","DAILY",firstDue.toString(),"","NONE",0);
+        db.toggleRecurring(ruleId,false);
+
+        BudgetDb.RecurringActivationPreview preview=db.previewRecurringActivation(ruleId);
+        assertEquals(4,preview.overdueOccurrences);
+        assertEquals(1,preview.manualMatches.size());
+        BudgetDb.RecurringActivationResult result=db.reactivateRecurring(ruleId,false);
+
+        assertEquals(1,result.manualMatches);
+        assertEquals(3,result.skippedOccurrences);
+        assertEquals(1,db.pendingRecurringReviewCount());
+        assertTrue(db.recurringRule(ruleId).active);
+        assertEquals(today.plusDays(1).toString(),db.recurringRule(ruleId).nextDue);
+        try(Cursor manual=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(manual.moveToFirst());
+            assertEquals(0L,manual.getLong(0));
+        }
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0,rows.getInt(0));
+        }
+    }
+
+    @Test public void recurringCatchUpBatchRollsBackCompletelyWhenAnInsertFails() {
+        BudgetDb.Category expense=db.categories("EXPENSE").get(0);
+        BudgetDb.Category income=db.categories("INCOME").get(0);
+        LocalDate today=LocalDate.now();
+        LocalDate firstDue=today.minusDays(2);
+        LocalDate failingDue=firstDue.plusDays(1);
+        db.addTransaction("INCOME",10000,income,"קו בסיס",
+                firstDue.minusDays(1).toString(),"מזומן");
+        long ruleId=db.addRecurring("EXPENSE",12000,expense,"חיוב יומי",
+                "כרטיס אשראי","DAILY",firstDue.toString(),"","NONE",0);
+        db.toggleRecurring(ruleId,false);
+        db.getWritableDatabase().execSQL(
+                "CREATE TRIGGER force_recurring_batch_failure BEFORE INSERT ON transactions "+
+                "WHEN NEW.recurring_id="+ruleId+" AND NEW.date='"+failingDue+"' "+
+                "BEGIN SELECT RAISE(ABORT,'forced batch failure'); END");
+
+        boolean failed=false;
+        try {
+            db.reactivateRecurring(ruleId,true);
+        } catch(RuntimeException expected) {
+            failed=true;
+        }
+        assertTrue("the injected database failure must be surfaced",failed);
+        assertFalse(db.recurringRule(ruleId).active);
+        assertEquals(firstDue.toString(),db.recurringRule(ruleId).nextDue);
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals("all earlier inserts in the failed batch must roll back",0,rows.getInt(0));
+        }
+    }
+
     @Test public void sameDayManualPaymentIsNotAutoLinkedWhenAnotherRuleCanClaimIt() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
@@ -2909,14 +3033,16 @@ public class BudgetDbInvariantTest {
 
         db.processRecurring();
 
-        assertEquals("both rules must wait for an explicit choice when one payment could match either",
+        assertEquals("both rules keep a warning when one payment could match either",
                 2,db.pendingRecurringReviewCount());
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id IN (?,?)",
                 new String[]{String.valueOf(firstRule),String.valueOf(secondRule)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("no ambiguous manual payment may be assigned automatically",0,c.getInt(0));
+            assertEquals("weak candidates must not block either recurring charge",2,c.getInt(0));
         }
+        for(BudgetDb.RecurringPendingReview review:db.pendingRecurringReviews())
+            assertTrue("each warning must reflect a posted recurring charge",review.chargeAlreadyRegistered);
     }
 
 

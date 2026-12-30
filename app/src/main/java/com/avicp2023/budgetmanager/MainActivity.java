@@ -686,16 +686,19 @@ public class MainActivity extends Activity {
         if(!pendingRecurring.isEmpty()) {
             LinearLayout reviewCard=card();
             reviewCard.addView(text("נדרשת בדיקה של הוראות מחזוריות",15,Color.rgb(18,45,86),true));
-            boolean hasRestoreReview=false,hasPausedRule=false;
+            boolean hasRestoreReview=false,hasPausedRule=false,hasNonBlockingWarning=false;
             for(BudgetDb.RecurringPendingReview item:pendingRecurring) {
                 hasRestoreReview|=item.restoreReview;
                 hasPausedRule|=!item.ruleActive;
+                hasNonBlockingWarning|=item.chargeAlreadyRegistered&&!item.restoreReview;
             }
             String reviewText;
             if(hasRestoreReview) {
                 reviewText="יש "+pendingRecurring.size()+" פריטים לבדיקה. הוראות שהגיעו מגיבוי ישן נשארות מושהות עד שתבחר אם להפעיל אותן.";
             } else if(hasPausedRule) {
-                reviewText="יש "+pendingRecurring.size()+" מועדים לבדיקה. לפחות הוראה אחת מושהית עד להשלמת ההחלטה.";
+                reviewText="יש "+pendingRecurring.size()+" מועדים לבדיקה. לפחות הוראה אחת מושהית עד להשלמת ההחלטות.";
+            } else if(hasNonBlockingWarning) {
+                reviewText="יש "+pendingRecurring.size()+" התאמות ידניות לבדיקה. החיובים המחזוריים כבר נרשמו וההוראות ממשיכות לפעול; אפשר לקשר תשלום קיים או להשאיר את שתי התנועות.";
             } else {
                 reviewText="יש "+pendingRecurring.size()+" מועדים שבהם נמצאה תנועה ידנית אפשרית. ההוראות הפעילות ממשיכות לפעול; צריך להחליט אם זו אותה הוצאה או תשלום נפרד.";
             }
@@ -2980,27 +2983,46 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(review.recurringId,review.dueDate);
+            List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(
+                    review.recurringId,review.dueDate);
             String title=(review.categoryName==null?"הוראה מחזורית":review.categoryName)+
                     " · "+money(review.amount)+" · "+DateFormats.display(review.dueDate);
             StringBuilder message=new StringBuilder();
-            message.append("נמצאו ").append(matches.size()).append(" תנועות ידניות אפשריות למועד הזה.\n")
-                    .append(review.ruleActive
-                            ?"ההוראה ממשיכה לפעול. בחר כיצד לטפל במועד המסוים."
-                            :"ההוראה מושהית עד להשלמת ההחלטות.");
+            message.append("נמצאו ").append(matches.size()).append(" תנועות ידניות אפשריות למועד הזה.\n");
+            if(review.chargeAlreadyRegistered) {
+                message.append("החיוב המחזורי כבר נרשם וההוראה ממשיכה לפעול. אפשר להחליף את החיוב בתנועה ידנית או להשאיר את שתי התנועות.");
+            } else {
+                message.append(review.ruleActive
+                        ?"ההוראה ממשיכה לפעול. בחר כיצד לטפל במועד המסוים."
+                        :"ההוראה מושהית עד להשלמת ההחלטות.");
+            }
             if(matches.isEmpty()) {
-                message.append("\n\nלא נמצאה כרגע תנועה ידנית מתאימה. אפשר לרשום את החיוב המתוכנן בנפרד או לדלג על המועד.");
-                showTrackedAlert(new AlertDialog.Builder(this).setTitle(title).setMessage(message.toString())
-                        .setNeutralButton("לא עכשיו",null)
-                        .setNegativeButton("דלג על המועד הזה",(d,w)->confirmSkipPendingRecurringReview(review))
-                        .setPositiveButton("רשום חיוב נפרד",(d,w)->resolvePendingRecurringAsSeparate(review)).create());
+                if(review.chargeAlreadyRegistered) {
+                    message.append("\n\nלא נמצאה כרגע תנועה ידנית מתאימה. החיוב המחזורי שכבר נרשם יישאר.");
+                    showTrackedAlert(new AlertDialog.Builder(this).setTitle(title).setMessage(message.toString())
+                            .setNegativeButton("לא עכשיו",null)
+                            .setPositiveButton("השאר את החיוב שנרשם",
+                                    (d,w)->resolvePendingRecurringAsSeparate(review)).create());
+                } else {
+                    message.append("\n\nלא נמצאה כרגע תנועה ידנית מתאימה. אפשר לרשום את החיוב המתוכנן בנפרד או לדלג על המועד.");
+                    showTrackedAlert(new AlertDialog.Builder(this).setTitle(title).setMessage(message.toString())
+                            .setNeutralButton("לא עכשיו",null)
+                            .setNegativeButton("דלג על המועד הזה",(d,w)->confirmSkipPendingRecurringReview(review))
+                            .setPositiveButton("רשום חיוב נפרד",(d,w)->resolvePendingRecurringAsSeparate(review)).create());
+                }
                 return;
             }
             showTrackedAlert(new AlertDialog.Builder(this).setTitle(title).setMessage(message.toString())
-                    .setNegativeButton("קישור לתנועה קיימת",(d,w)->chooseManualRecurringCandidate(review,matches))
+                    .setNegativeButton("קישור לתנועה קיימת",
+                            (d,w)->chooseManualRecurringCandidate(review,matches))
                     .setNeutralButton("לא עכשיו",null)
-                    .setPositiveButton("אפשרויות נוספות",(d,w)->showPendingRecurringActions(review,matches)).create());
-        } catch(Exception error) { toast(error.getMessage()==null?"לא ניתן לבדוק את המועד":error.getMessage()); }
+                    .setPositiveButton(review.chargeAlreadyRegistered?"השאר את שתי התנועות":"אפשרויות נוספות",
+                            (d,w)->review.chargeAlreadyRegistered
+                                    ?confirmPendingRecurringAsSeparate(review)
+                                    :showPendingRecurringActions(review,matches)).create());
+        } catch(Exception error) {
+            toast(error.getMessage()==null?"לא ניתן לבדוק את המועד":error.getMessage());
+        }
     }
 
     private void showRestoredPausedReviewChoices(BudgetDb.RecurringPendingReview review) {
@@ -3013,6 +3035,7 @@ public class MainActivity extends Activity {
                     .append("כדי למנוע חיוב לא מתוכנן, ההוראה נשארת מושהית עד לבחירתך.\n\n")
                     .append("מועדים שהגיעו או עברו: ").append(preview.overdueOccurrences).append("\n")
                     .append("חיובים חסרים ללא תנועה תואמת: ").append(preview.missingOccurrences).append("\n")
+                    .append("סכום החיובים החסרים: ").append(money(preview.missingTotalAmount)).append("\n")
                     .append("מועדים עם תנועה ידנית אפשרית: ").append(preview.manualMatches.size()).append("\n")
                     .append("מועדים שכבר רשומים: ").append(preview.alreadyRecordedOccurrences)
                     .append("\n\nבחר אם להשאיר את ההוראה מושהית או להפעיל אותה.");
@@ -3115,9 +3138,13 @@ public class MainActivity extends Activity {
     private void confirmPendingRecurringLink(BudgetDb.RecurringPendingReview review,
             BudgetDb.ManualOccurrenceMatch match) {
         String note=match.note==null||match.note.trim().isEmpty()?"ללא תיאור":match.note.trim();
+        long replaceId=review.chargeAlreadyRegistered
+                ?db.recurringOccurrenceIdForDue(review.recurringId,review.dueDate):0;
         String message="לשייך את התנועה מ־"+DateFormats.display(match.date)+" בסך "+money(match.amount)+
                 " ("+note+") למועד ההוראה "+DateFormats.display(review.dueDate)+"?";
         if(!match.amountExact)message+="\n\nשים לב: הסכום שונה מסכום ההוראה. התנועה תישמר בסכומה המקורי.";
+        if(replaceId>0)
+            message+="\n\nכבר נרשם חיוב מחזורי למועד הזה. רק לאחר אישורך החיוב שנוצר יוחלף בתנועה הידנית.";
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("אישור קישור תנועה").setMessage(message)
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("כן, זו אותה הוצאה",(d,w)->{
@@ -3125,29 +3152,39 @@ public class MainActivity extends Activity {
                         BudgetDb.RecurringRule rule=db.recurringRule(review.recurringId);
                         boolean autoPaused=rule!=null&&!rule.active&&"REVIEW".equals(rule.pauseReason);
                         boolean userPaused=rule!=null&&!rule.active&&!autoPaused&&!"ENDED".equals(rule.pauseReason);
-                        db.linkManualTransactionToRecurring(review.recurringId,match.transactionId,review.dueDate);
+                        db.linkManualTransactionToRecurring(review.recurringId,match.transactionId,
+                                review.dueDate,replaceId);
                         String status=autoPaused?" ההוראה שהושהתה אוטומטית חזרה לפעול."
                                 :(userPaused?" ההוראה נשארה מושהית, כי היא הושהתה ידנית.":"");
                         toast("התנועה קושרה למועד החיוב."+status);
                         processRecurringInBackground();render();
                         if(db.pendingRecurringReviewCount()>0)showPendingRecurringReviewDialog();
-                    } catch(Exception error) { toast(error.getMessage()==null?"לא ניתן לקשר את התנועה":error.getMessage()); }
+                    } catch(Exception error) {
+                        toast(error.getMessage()==null?"לא ניתן לקשר את התנועה":error.getMessage());
+                    }
                 }).create());
     }
 
     private void confirmPendingRecurringAsSeparate(BudgetDb.RecurringPendingReview review) {
-        showTrackedAlert(new AlertDialog.Builder(this).setTitle("אישור תשלום נפרד")
-                .setMessage("האם לרשום גם את החיוב המתוכנן של "+money(review.amount)+
+        String message=review.chargeAlreadyRegistered
+                ?"החיוב המחזורי של "+money(review.amount)+" בתאריך "+DateFormats.display(review.dueDate)+
+                        " כבר נרשם. התנועה הידנית תישאר בנפרד ושתי התנועות יישמרו."
+                :"האם לרשום גם את החיוב המתוכנן של "+money(review.amount)+
                         " בתאריך "+DateFormats.display(review.dueDate)+
-                        "? התנועה הידנית הקיימת תישאר, והחיוב המחזורי יירשם בנוסף.")
+                        "? התנועה הידנית הקיימת תישאר, והחיוב המחזורי יירשם בנוסף.";
+        showTrackedAlert(new AlertDialog.Builder(this).setTitle("אישור תשלום נפרד")
+                .setMessage(message)
                 .setNegativeButton("ביטול",null)
-                .setPositiveButton("כן, זה תשלום נפרד",(d,w)->resolvePendingRecurringAsSeparate(review)).create());
+                .setPositiveButton(review.chargeAlreadyRegistered?"השאר את שתי התנועות":"כן, זה תשלום נפרד",
+                        (d,w)->resolvePendingRecurringAsSeparate(review)).create());
     }
 
     private void resolvePendingRecurringAsSeparate(BudgetDb.RecurringPendingReview review) {
         try {
             db.resolvePendingRecurringReviewAsSeparate(review.recurringId,review.dueDate);
-            toast("החיוב המתוכנן נרשם בנפרד. התנועה הידנית הקיימת נשמרה.");
+            toast(review.chargeAlreadyRegistered
+                    ?"החיוב המחזורי נשאר והתנועה הידנית נשמרה בנפרד."
+                    :"החיוב המתוכנן נרשם בנפרד. התנועה הידנית הקיימת נשמרה.");
             processRecurringInBackground();render();
             if(db.pendingRecurringReviewCount()>0)showPendingRecurringReviewDialog();
         } catch(Exception error) { toast(error.getMessage()==null?"לא ניתן לרשום את החיוב הנפרד":error.getMessage()); }
@@ -3601,6 +3638,11 @@ public class MainActivity extends Activity {
                 if(preview.manualMatches.size()>shown)
                     message.append("\nועוד ").append(preview.manualMatches.size()-shown).append(" תנועות.");
             }
+            if(preview.missingOccurrences>0)
+                message.append("\nסך החיובים החסרים (אם יירשמו): ")
+                        .append(money(preview.missingTotalAmount)).append('.');
+            if(!preview.manualMatches.isEmpty())
+                message.append("\nמועדים עם תנועה ידנית יישארו לבדיקה נפרדת ולא ייכללו בחיובים האוטומטיים.");
             message.append("\n\nבחר כיצד להמשיך.");
             showTrackedAlert(new AlertDialog.Builder(this)
                     .setTitle("הוראה מושהית — מועדים שהוחמצו")
