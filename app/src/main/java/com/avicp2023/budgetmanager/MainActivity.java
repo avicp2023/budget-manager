@@ -3348,11 +3348,11 @@ public class MainActivity extends Activity {
                             return;
                         }
                         boolean replacing=selected.existingTransactionId>0;
-                        String manualPayment=selected.manualPayment==null||
+                        String selectedPayment=selected.manualPayment==null||
                                 selected.manualPayment.trim().isEmpty()
                                 ?"לא צוין":selected.manualPayment.trim();
                         String message="התנועה הידנית מ־"+DateFormats.display(selected.date)+
-                                " בסך "+money(selected.amount)+" ("+description+"; "+manualPayment+") תשויך למועד "+
+                                " בסך "+money(selected.amount)+" ("+description+"; "+selectedPayment+") תשויך למועד "+
                                 DateFormats.display(selected.matchedDue)+" של ההוראה.";
                         if(replacing) {
                             String oldDescription=selected.existingNote==null||
