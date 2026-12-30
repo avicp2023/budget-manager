@@ -1925,9 +1925,9 @@ public class BudgetDb extends SQLiteOpenHelper {
         if(categoryId>0){sql+="category_id=? AND ";args.add(String.valueOf(categoryId));}
         else {sql+="category_name=? AND ";args.add(categoryName==null?"":categoryName);}
         String note=expectedNote==null?"":expectedNote.trim();
-        // An exact instruction description remains a useful review candidate even
-        // when the real bill amount changed beyond the normal tolerance. It is never
-        // auto-linked solely on this basis; the user still confirms the match.
+        // An exact instruction description remains a useful review candidate
+        // within the normal seven-day window even when the real bill amount changed
+        // beyond the normal tolerance. It is never auto-linked solely on this basis.
         sql+="((amount>=? AND amount<=?) OR (?<>'' AND "+
                 "LOWER(TRIM(COALESCE(note,'')))=LOWER(TRIM(?)))) ";
         args.add(String.valueOf(minAmount));args.add(String.valueOf(maxAmount));
