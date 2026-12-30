@@ -1659,8 +1659,8 @@ public class BudgetDbInvariantTest {
         db=new BudgetDb(context);
         SQLiteDatabase upgraded=db.getWritableDatabase();
 
-        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v16",
-                16,upgraded.getVersion());
+        assertEquals("the real SQLiteOpenHelper upgrade must finish at schema v17",
+                17,upgraded.getVersion());
         assertEquals("the migration must clamp the stored future data baseline",
                 today.toString(),db.getSetting("data_start_date",""));
     }
@@ -2644,6 +2644,102 @@ public class BudgetDbInvariantTest {
                 new String[]{String.valueOf(ruleId)})) {
             assertTrue(c.moveToFirst());
             assertEquals("migration must not create charges for unreviewed dates",1,c.getInt(0));
+        }
+    }
+
+
+    @Test public void restoringExpiredActiveRuleQueuesEveryMissingPaymentForReview() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now().minusMonths(2).withDayOfMonth(10);
+        LocalDate end=firstDue.plusMonths(2);
+        db.setSetting("data_start_date",firstDue.toString());
+        long ruleId=db.addRecurring("EXPENSE",50000,category,"שלושה תשלומים שהוחמצו",
+                "הוראת קבע","MONTHLY",firstDue.toString(),end.toString(),"DATE",0);
+        String backup=db.exportJson();
+        db.importJson(backup);
+        BudgetDb.RecurringRule restored=db.recurringRule(ruleId);
+        assertFalse(restored.active);
+        assertEquals("REVIEW",restored.pauseReason);
+        assertEquals(end.plusMonths(1).toString(),restored.nextDue);
+        List<BudgetDb.RecurringPendingReview> pending=db.pendingRecurringReviews();
+        assertEquals(3,pending.size());
+        assertEquals(firstDue.toString(),pending.get(0).dueDate);
+        assertEquals(firstDue.plusMonths(1).toString(),pending.get(1).dueDate);
+        assertEquals(end.toString(),pending.get(2).dueDate);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());assertEquals(0,c.getInt(0));
+        }
+        JSONObject legacy=new JSONObject(backup);
+        legacy.put("format","budget-manager-backup-v1");legacy.put("backup_version",3);
+        db.importJson(legacy.toString());
+        assertEquals("older 2.8.32-style backups must recover the same missed installments",
+                3,db.pendingRecurringReviewCount());
+    }
+
+    @Test public void expiredRestoreReviewMarkerSurvivesAndPreviewUsesItsDueDate() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate firstDue=LocalDate.now().minusMonths(2).withDayOfMonth(10);
+        LocalDate finalDue=firstDue.plusMonths(2),end=finalDue;
+        db.setSetting("data_start_date",firstDue.toString());
+        long ruleId=db.addRecurring("EXPENSE",50000,category,"מועד אחרון לבדיקה",
+                "הוראת קבע","MONTHLY",end.plusMonths(1).toString(),end.toString(),"DATE",0);
+        insertRecurringTransaction(ruleId,50000,category,"תשלום ראשון",firstDue.toString(),firstDue.toString());
+        insertRecurringTransaction(ruleId,50000,category,"תשלום שני",
+                firstDue.plusMonths(1).toString(),firstDue.plusMonths(1).toString());
+        ContentValues paused=new ContentValues();paused.put("active",0);paused.put("pause_reason","RESTORE_REVIEW");
+        db.getWritableDatabase().update("recurring",paused,"_id=?",new String[]{String.valueOf(ruleId)});
+        ContentValues pending=new ContentValues();pending.put("recurring_id",ruleId);
+        pending.put("due_date",finalDue.toString());pending.put("candidate_count",-1);
+        db.getWritableDatabase().insertOrThrow("recurring_pending_reviews",null,pending);
+        String backup=db.exportJson();db.importJson(backup);
+        List<BudgetDb.RecurringPendingReview> reviews=db.pendingRecurringReviews();
+        assertEquals(1,reviews.size());assertTrue(reviews.get(0).restoreReview);
+        BudgetDb.RecurringActivationPreview preview=db.previewRecurringActivation(ruleId);
+        assertEquals(1,preview.overdueOccurrences);assertEquals(0,preview.alreadyRecordedOccurrences);
+        BudgetDb.RecurringActivationResult result=db.reactivateRecurring(ruleId,true);
+        assertEquals(1,result.createdOccurrences);assertTrue(result.ended);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(ruleId),finalDue.toString()})) {
+            assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0));
+        }
+    }
+
+    @Test public void restoreFromLegacyBackupShowsNoticeForQuietlyPausedOverdueRule() throws Exception {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusMonths(1).withDayOfMonth(10);
+        db.setSetting("data_start_date",due.toString());
+        long ruleId=db.addRecurring("EXPENSE",24000,category,"הוראה ישנה מושהית",
+                "הוראת קבע","MONTHLY",due.toString(),"","NONE",0);
+        db.toggleRecurring(ruleId,false);
+        JSONObject backup=new JSONObject(db.exportJson());
+        backup.put("format","budget-manager-backup-v1");backup.put("backup_version",3);
+        db.importJson(backup.toString());
+        assertTrue(db.shouldPromptInactiveOverdueRecurringReview());
+        assertTrue(db.inactiveOverdueRecurringReviewMessage().contains("הוראה ישנה מושהית"));
+        assertFalse(db.recurringRule(ruleId).active);
+    }
+
+    @Test public void upgradeRepairsLegacyPausedPendingReviewWithoutRegisteringCharge() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now().minusDays(10);
+        long ruleId=db.addRecurring("EXPENSE",12300,category,"בדיקת שדרוג ישנה",
+                "הוראת קבע","MONTHLY",due.toString(),"","NONE",0);
+        ContentValues pause=new ContentValues();pause.put("active",0);pause.put("pause_reason","USER");
+        db.getWritableDatabase().update("recurring",pause,"_id=?",new String[]{String.valueOf(ruleId)});
+        ContentValues pending=new ContentValues();pending.put("recurring_id",ruleId);
+        pending.put("due_date",due.toString());pending.put("candidate_count",0);
+        db.getWritableDatabase().insertOrThrow("recurring_pending_reviews",null,pending);
+        db.onUpgrade(db.getWritableDatabase(),16,17);
+        List<BudgetDb.RecurringPendingReview> reviews=db.pendingRecurringReviews();
+        assertEquals(1,reviews.size());assertTrue(reviews.get(0).restoreReview);
+        assertEquals("RESTORE_REVIEW",db.recurringRule(ruleId).pauseReason);
+        try(Cursor c=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(c.moveToFirst());assertEquals(0,c.getInt(0));
         }
     }
 
