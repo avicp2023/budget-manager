@@ -487,6 +487,8 @@ public class MainActivity extends Activity {
         });
         form.addView(reveal,params(-1,-2,0,8,0,0));
         addText(form,"הזן את אותו הקוד בשני השדות. אפשר להציג את הספרות כדי לוודא שהן זהות.",11,Color.rgb(103,122,148),false,4,4);
+        addText(form,"חשוב: אין אפשרות לאפס קוד PIN שנשכח. אם תאבד את הקוד לא תוכל לפתוח את הנתונים במכשיר. לפני הפעלת הנעילה מומלץ ליצור גיבוי מלא ולשמור אותו במקום בטוח.",
+                11,Color.rgb(158,91,24),false,8,4);
         showAsyncFormDialog(alreadyEnabled?"שינוי קוד PIN":"הפעלת נעילה עם PIN",form,"שמירה",completion->{
             String one=PinSecurity.normalizeDigits(newPin.getText().toString());
             String two=PinSecurity.normalizeDigits(confirm.getText().toString());
@@ -1481,21 +1483,28 @@ public class MainActivity extends Activity {
                 } else if(recurring) {
                     showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת תנועה מחזורית")
                             .setMessage("אפשר למחוק רק את התנועה הזאת ולהשאיר את ההוראה פעילה, או למחוק את ההוראה מההגדרות. במקרה השני כל התנועות שכבר נרשמו יישארו בהיסטוריה כתנועות רגילות.")
-                            .setNegativeButton("ביטול",null)
-                            .setNeutralButton("רק תנועה זו",(x,y)->{
+                            .setNegativeButton("אפשרויות נוספות", (x,y)->confirmDeleteRecurringRule(t))
+                            .setNeutralButton("ביטול",null)
+                            .setPositiveButton("רק תנועה זו",(x,y)->{
                                 db.deleteTransaction(t.id);
                                 toast("התנועה נמחקה; ההוראה המחזורית נשארה פעילה");
                                 render();
-                            })
-                            .setPositiveButton("מחיקת ההוראה ושמירת כל התנועות",(x,y)->{
-                                db.deleteRecurringAndTransactions(t.recurringId);
-                                toast("ההוראה נמחקה; כל התנועות נשמרו");
-                                render();
-                            }).create());
-                } else showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת תנועה")
+                            }).create());                } else showTrackedAlert(new AlertDialog.Builder(this).setTitle("מחיקת תנועה")
                     .setMessage("למחוק את התנועה של "+money(t.amount)+"? לא ניתן לבטל את המחיקה.")
                     .setNegativeButton("ביטול",null).setPositiveButton("מחיקה",(x,y)->{db.deleteTransaction(t.id);toast("התנועה נמחקה");render();}).create());
             }).create());
+    }
+
+    private void confirmDeleteRecurringRule(BudgetDb.TransactionRecord transaction) {
+        showTrackedAlert(new AlertDialog.Builder(this)
+                .setTitle("מחיקת ההוראה המחזורית")
+                .setMessage("הפעולה תעצור את כל החיובים העתידיים של ההוראה. התנועות שכבר נרשמו יישארו בהיסטוריה כתנועות רגילות. האם למחוק את ההוראה?")
+                .setNegativeButton("ביטול",null)
+                .setPositiveButton("כן, למחוק את ההוראה",(dialog,which)->{
+                    db.deleteRecurringAndTransactions(transaction.recurringId);
+                    toast("ההוראה נמחקה; התנועות שכבר נרשמו נשמרו");
+                    render();
+                }).create());
     }
 
     private void showTransactionDialog(String type,BudgetDb.TransactionRecord existing) {
@@ -1579,10 +1588,13 @@ public class MainActivity extends Activity {
                     recurrenceOptions.setVisibility(checked?View.VISIBLE:View.GONE));
         } else {
             String scopeMessage=applyToFuture
-                    ?"↻ התנועה הזו וההוראה יעודכנו. חיובים עתידיים שטרם נרשמו יתעדכנו; היסטוריה שכבר נרשמה לא תשוכתב."
+                    ?"↻ התנועה הזו וההוראה יעודכנו. חיובים עתידיים שטרם נרשמו יתעדכנו; היסטוריה שכבר נרשמה לא תשוכתב. יום החיוב הבא נשאר כפי שהיה."
                     :"↻ השינוי יחול רק על התנועה הזו. ההוראה והחיובים הבאים לא ישתנו.";
             TextView notice=text(scopeMessage,11,Color.rgb(37,99,235),true);
             form.addView(notice,params(-1,-2,0,8,0,0));
+            if(applyToFuture)
+                form.addView(text("לשינוי יום החיוב הבא, יש לערוך את ההוראה המחזורית בנפרד.",
+                        10,Color.rgb(103,122,148),false),params(-1,-2,0,3,0,0));
         }
 
         if(existing!=null) {
@@ -1658,20 +1670,30 @@ public class MainActivity extends Activity {
                 form,existing==null?"שמירה":"עדכון",()->{
             long value=parseMoney(amount.getText().toString());
             String rawDate=date.getText().toString().trim();
-            String dt=DateFormats.toIso(rawDate,LocalDate.now().getYear());
+            String dt=DateFormats.toIsoNearest(rawDate,LocalDate.now());
             if(value<=0){amount.setError("הזן סכום תקין");return false;}
             if(dt==null){date.setError("הזן תאריך תקין בפורמט DD/MM או DD/MM/YY");return false;}
-            if(!DateFormats.hasExplicitYear(rawDate)&&LocalDate.parse(dt).isAfter(LocalDate.now())&&
-                    !futureDateConfirmed[0]) {
-                String interpreted=DateFormats.display(dt);
+            LocalDate parsedTransactionDate=LocalDate.parse(dt);
+            long distanceFromToday=Math.abs(java.time.temporal.ChronoUnit.DAYS.between(
+                    LocalDate.now(),parsedTransactionDate));
+            boolean yearlessFuture=!DateFormats.hasExplicitYear(rawDate)&&
+                    parsedTransactionDate.isAfter(LocalDate.now());
+            boolean distantDate=distanceFromToday>180;
+            if(!futureDateConfirmed[0]&&(yearlessFuture||distantDate)) {
+                String interpretation=!DateFormats.hasExplicitYear(rawDate)
+                        ?"לא הוזנה שנה, ולכן נבחרה השנה הקרובה ביותר לתאריך של היום."
+                        :"הוזנה שנה מפורשת.";
+                String reason=distantDate
+                        ?"התאריך רחוק ביותר משישה חודשים מהיום."
+                        :"התאריך נמצא בעתיד.";
                 showTrackedAlert(new AlertDialog.Builder(this)
-                        .setTitle("אישור תאריך עתידי")
-                        .setMessage("לא הוזנה שנה. התאריך פורש לשנה הנוכחית: "+interpreted+
-                                ". הוא נמצא בעתיד. האם לשמור אותו כך?")
+                        .setTitle("בדיקת התאריך והשנה")
+                        .setMessage(interpretation+"\n"+reason+"\nהתאריך שיישמר: "+
+                                DateFormats.display(dt)+".\nבדוק שהשנה והתאריך נכונים לפני השמירה.")
                         .setNegativeButton("חזרה לתיקון",null)
-                        .setPositiveButton("כן, זה התאריך הנכון",(dialog,which)->{
+                        .setPositiveButton("כן, התאריך נכון",(dialog,which)->{
                             futureDateConfirmed[0]=true;
-                            toast("התאריך העתידי אושר. לחץ שוב על שמירה להשלמת הפעולה.");
+                            toast("התאריך אושר. לחץ שוב על שמירה להשלמת הפעולה.");
                         }).create());
                 return false;
             }
@@ -1816,7 +1838,7 @@ public class MainActivity extends Activity {
         BudgetDb.Category selected=(BudgetDb.Category)category.getSelectedItem();
         if(selected==null||frequency==null||frequency.getSelectedItemPosition()<0){preview.setText("בחר קטגוריה ותדירות כדי לחשב את השיוך.");return;}
         Long cents=MoneyParser.parseCents(amount.getText().toString());
-        String isoDate=DateFormats.toIso(date.getText().toString().trim(),LocalDate.now().getYear());
+        String isoDate=DateFormats.toIsoNearest(date.getText().toString().trim(),LocalDate.now());
         if(cents==null||cents<=0||isoDate==null){preview.setText("הזן סכום ותאריך תקינים כדי לחשב את השיוך.");return;}
         try{
             String frequencyCode=frequencyCodes[frequency.getSelectedItemPosition()];
@@ -2936,8 +2958,8 @@ public class MainActivity extends Activity {
         backup.addView(actionButton("ייצוא דוח Excel חודשי ושנתי עם תרשימים",Color.rgb(37,99,235),()->excelIntent()),params(-1,45,0,8,0,0));
         backup.addView(actionButton("ייצוא תנועות ל־CSV",Color.rgb(26,83,166),()->csvIntent()),params(-1,45,0,8,0,0));
         backup.addView(actionButton("שחזור מגיבוי",Color.rgb(103,122,148),()->restoreIntent()),params(-1,45,0,8,0,0));
-        backup.addView(actionButton("שחזור עותק הבטיחות האחרון",Color.rgb(37,99,235),()->restoreLatestSafetyBackup()),params(-1,45,0,8,0,0));
-        backup.addView(text("לפני כל שחזור נשמר עותק בטיחות פנימי. אפשר להחזיר אותו מכאן; נשמרים שלושת העותקים האחרונים.",
+        backup.addView(actionButton("בחירת עותק בטיחות לשחזור",Color.rgb(37,99,235),()->restoreLatestSafetyBackup()),params(-1,45,0,8,0,0));
+        backup.addView(text("לפני כל שחזור נשמר עותק בטיחות פנימי. אפשר לבחור אחד משלושת העותקים האחרונים לפי תאריך, שעה ומספר התנועות.",
                 10,Color.rgb(103,122,148),false),params(-1,-2,0,4,0,0));
         backup.addView(text("חשוב: גיבוי שנוצר בגרסה 2.8.33 ומעלה משתמש בפורמט חדש שאינו נתמך בגרסאות קודמות. לפני שחזור במכשיר אחר, יש לעדכן גם בו את האפליקציה לגרסה 2.8.33 ומעלה. גיבויים מגרסאות קודמות עדיין נתמכים בגרסה זו.",
                 10,Color.rgb(158,91,24),false),params(-1,-2,0,6,0,0));
@@ -3946,7 +3968,21 @@ public class MainActivity extends Activity {
         }
         if(first!=null&&!first.trim().isEmpty()&&isoDate.compareTo(first)<0&&
                 (unchangedDate==null||!isoDate.equals(unchangedDate))) {
-            field.setError("אי אפשר להזין תאריך שקודם לתחילת הנתונים ("+DateFormats.display(first)+").");
+            field.setError("התאריך קודם לתחילת הנתונים.");
+            showTrackedAlert(new AlertDialog.Builder(this)
+                    .setTitle("התאריך קודם לתחילת הנתונים")
+                    .setMessage("תחילת הנתונים הנוכחית היא "+DateFormats.display(first)+
+                            ". כדי לרשום תנועה מתאריך "+DateFormats.display(isoDate)+
+                            " צריך להקדים את תחילת הנתונים. הפעולה תשפיע גם על טווחי היתרות והסטטיסטיקה.")
+                    .setNegativeButton("ביטול",null)
+                    .setPositiveButton("הקדמת תחילת הנתונים",(dialog,which)->{
+                        try {
+                            db.setDataStartDate(isoDate);
+                            toast("תחילת הנתונים הוקדמה. לחץ שוב על שמירה כדי לרשום את התנועה.");
+                        } catch(Exception error) {
+                            toast(error.getMessage()==null?"לא ניתן לשנות את תחילת הנתונים":error.getMessage());
+                        }
+                    }).create());
             return true;
         }
         return false;
@@ -4101,6 +4137,19 @@ public class MainActivity extends Activity {
         worker.start();
     }
 
+    private void deleteIncompleteBackupDocument(Uri uri) {
+        if(uri==null)return;
+        boolean deleted=false;
+        try {
+            deleted=android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);
+        } catch(Exception ignored) { }
+        if(!deleted) {
+            try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
+                if(out!=null)out.flush();
+            } catch(Exception ignored) { }
+        }
+    }
+
     private void showFileOperationError(String message) {
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("לא ניתן להשלים את הפעולה")
                 .setMessage(message)
@@ -4110,10 +4159,22 @@ public class MainActivity extends Activity {
     private static class RestorePreviewData {
         final String json;
         final String summary;
+        final String sourceName;
+        final String displayLabel;
         RestorePreviewData(String json,String summary) {
+            this(json,summary,"","");
+        }
+        RestorePreviewData(String json,String summary,String sourceName,String displayLabel) {
             this.json=json;
             this.summary=summary;
+            this.sourceName=sourceName==null?"":sourceName;
+            this.displayLabel=displayLabel==null?"":displayLabel;
         }
+    }
+
+    private static class BackupWriteResult {
+        final String summary;
+        BackupWriteResult(String summary) { this.summary=summary; }
     }
 
     private void processSelectedFile(int requestCode,Uri uri) {
@@ -4135,18 +4196,32 @@ public class MainActivity extends Activity {
         }
 
         if(requestCode==REQ_BACKUP) {
-            runFileIoOperation("יוצר גיבוי מלא...",
-                    "אין די זיכרון ליצירת הגיבוי. לא ניתן לוודא שנוצר קובץ גיבוי תקין; סגור יישומים אחרים ונסה שוב.",()->{
-                String backupJson=db.exportJson();
-                db.previewBackup(backupJson);
-                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                    if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
-                    out.write(backupJson.getBytes(StandardCharsets.UTF_8));
-                    out.flush();
+            runFileIoOperation("יוצר ובודק גיבוי מלא...",
+                    "אין די זיכרון ליצירת הגיבוי. סגור יישומים אחרים ונסה שוב.",()->{
+                try {
+                    String backupJson=db.exportJson();
+                    db.previewBackup(backupJson);
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
+                        if(out==null)throw new IllegalStateException("לא ניתן לפתוח את קובץ הגיבוי לכתיבה");
+                        out.write(backupJson.getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                    String savedJson;
+                    try(InputStream in=getContentResolver().openInputStream(uri)) {
+                        if(in==null)throw new IllegalStateException("לא ניתן לקרוא חזרה את קובץ הגיבוי שנשמר");
+                        savedJson=BackupJsonReader.readUtf8(in);
+                    }
+                    if(!backupJson.equals(savedJson))
+                        throw new IllegalStateException("הקובץ שנשמר אינו זהה לגיבוי המקורי. הקובץ יוסר ולא יוצג כגיבוי תקין.");
+                    String verifiedSummary=db.previewBackup(savedJson);
+                    return new BackupWriteResult(verifiedSummary);
+                } catch(Exception error) {
+                    deleteIncompleteBackupDocument(uri);
+                    throw error;
                 }
-                return Boolean.TRUE;
-            },ignored->{
-                if(!locked&&!lockOnResume)toast("הגיבוי נוצר בהצלחה");
+            },result->{
+                if(!locked&&!lockOnResume)
+                    toast("הגיבוי נוצר ואומת בהצלחה: "+result.summary.replace("\n"," · "));
             });
             return;
         }
@@ -4215,8 +4290,9 @@ public class MainActivity extends Activity {
     }
 
     private void showRestorePreview(RestorePreviewData preview) {
+        String source=preview.sourceName.isEmpty()?"":"\nעותק בטיחות שנבחר: "+preview.sourceName;
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("בדיקת הגיבוי לפני שחזור")
-                .setMessage("הקובץ עבר בדיקת תקינות:\n"+preview.summary+
+                .setMessage("הקובץ עבר בדיקת תקינות:\n"+preview.summary+source+
                         "\n\nהשחזור יחליף את הנתונים הקיימים. לפני השחזור יישמר עותק בטיחות פנימי.")
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("שחזור",(d,w)->restoreBackupInBackground(preview.json))
@@ -4235,23 +4311,47 @@ public class MainActivity extends Activity {
         runFileIoOperation("בודק את עותקי הבטיחות...",
                     "אין די זיכרון לבדיקה של עותקי הבטיחות. לא בוצע שחזור; סגור יישומים אחרים ונסה שוב.",()->{
             List<String> backups=new ArrayList<>();
-            for(String name:fileList())if(name.startsWith("before-restore-")&&name.endsWith(".json"))backups.add(name);
-            java.util.Collections.sort(backups);
+            for(String name:fileList())
+                if(name.startsWith("before-restore-")&&name.endsWith(".json"))backups.add(name);
+            java.util.Collections.sort(backups,java.util.Collections.reverseOrder());
             if(backups.isEmpty())throw new IllegalStateException("לא נמצא עותק בטיחות פנימי לשחזור.");
-            Exception lastFailure=null;
-            for(int i=backups.size()-1;i>=0;i--) {
-                String candidate=backups.get(i);
+            List<RestorePreviewData> validCopies=new ArrayList<>();
+            int invalidCopies=0;
+            for(String candidate:backups) {
                 try(InputStream in=openFileInput(candidate)) {
                     String json=BackupJsonReader.readUtf8(in);
                     String summary=db.previewBackup(json);
-                    return new RestorePreviewData(json,summary+"\nעותק בטיחות: "+candidate);
+                    int transactionCount=new org.json.JSONObject(json)
+                            .getJSONArray("transactions").length();
+                    String timestampText=candidate.substring("before-restore-".length(),
+                            candidate.length()-".json".length());
+                    long timestamp=Long.parseLong(timestampText);
+                    String dateText=new java.text.SimpleDateFormat("dd/MM/yy HH:mm",
+                            Locale.getDefault()).format(new java.util.Date(timestamp));
+                    String label=dateText+" · "+transactionCount+" תנועות";
+                    validCopies.add(new RestorePreviewData(json,summary,candidate,label));
                 } catch(Exception invalidCopy) {
-                    lastFailure=invalidCopy;
+                    invalidCopies++;
                 }
             }
-            throw new IllegalStateException("לא נמצא עותק בטיחות תקין מבין העותקים השמורים.",
-                    lastFailure);
-        },this::showRestorePreview);
+            if(validCopies.isEmpty())
+                throw new IllegalStateException("לא נמצא עותק בטיחות תקין מבין העותקים השמורים.");
+            return new Object[]{validCopies,invalidCopies};
+        },result->{
+            @SuppressWarnings("unchecked")
+            List<RestorePreviewData> copies=(List<RestorePreviewData>)result[0];
+            int invalidCount=(Integer)result[1];
+            String[] labels=new String[copies.size()];
+            for(int i=0;i<copies.size();i++)labels[i]=copies.get(i).displayLabel;
+            AlertDialog.Builder chooser=new AlertDialog.Builder(this)
+                    .setTitle("בחר עותק בטיחות לשחזור")
+                    .setItems(labels,(dialog,which)->showRestorePreview(copies.get(which)))
+                    .setNegativeButton("ביטול",null);
+            if(invalidCount>0)
+                chooser.setMessage("נמצאו "+copies.size()+" עותקים תקינים ו-"+invalidCount+
+                        " עותקים פגומים שלא יוצגו לבחירה.");
+            showTrackedAlert(chooser.create());
+        });
     }
 
     private void restoreBackupInBackground(String backupJson) {
