@@ -1612,11 +1612,13 @@ public class MainActivity extends Activity {
         LinearLayout recurringOptionsView=recurrenceOptionsPanel;
         boolean[] linkConfirmationAccepted={false};
         boolean[] futureDateConfirmed={false};
+        int[] retroactiveRecurringChoice={0};
         java.util.Set<Long> selectedManualTransactionIds=new java.util.LinkedHashSet<>();
         date.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){
                 futureDateConfirmed[0]=false;
+                retroactiveRecurringChoice[0]=0;
             }
             public void afterTextChanged(android.text.Editable s){}
         });
@@ -1630,7 +1632,10 @@ public class MainActivity extends Activity {
             };
             android.text.TextWatcher previewWatcher=new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-                public void onTextChanged(CharSequence s,int start,int before,int count){refreshLinkPreview.run();}
+                public void onTextChanged(CharSequence s,int start,int before,int count){
+                    retroactiveRecurringChoice[0]=0;
+                    refreshLinkPreview.run();
+                }
                 public void afterTextChanged(android.text.Editable s){}
             };
             amount.addTextChangedListener(previewWatcher);
@@ -1652,6 +1657,7 @@ public class MainActivity extends Activity {
             if(frequencyChoice!=null)frequencyChoice.setOnItemSelectedListener(
                     new AdapterView.OnItemSelectedListener(){
                         public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                            retroactiveRecurringChoice[0]=0;
                             refreshDurationPreview(selectedEndControls,date,null,null);
                             refreshLinkPreview.run();
                         }
@@ -1660,6 +1666,7 @@ public class MainActivity extends Activity {
             if(linkMatchingManualToggle!=null)
                 linkMatchingManualToggle.setOnCheckedChangeListener((button,checked)->refreshLinkPreview.run());
             if(recurringToggle!=null)recurringToggle.setOnCheckedChangeListener((button,checked)->{
+                retroactiveRecurringChoice[0]=0;
                 if(recurringOptionsView!=null)
                     recurringOptionsView.setVisibility(checked?View.VISIBLE:View.GONE);
                 refreshLinkPreview.run();
@@ -1704,6 +1711,22 @@ public class MainActivity extends Activity {
             String pay=selectedPayment(payment,existing==null?null:existing.payment);
             boolean makeRecurring=recurringToggle!=null&&recurringToggle.isChecked();
             boolean linkManualTransactions=linkMatchingManualToggle!=null&&linkMatchingManualToggle.isChecked();
+            if(makeRecurring&&(existing==null||existing.recurringId==0)&&retroactiveRecurringChoice[0]==0) {
+                String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
+                String catchUpEnd=resolveRecurringEndDate(selectedEndControls,dt,LocalDate.parse(dt));
+                if(catchUpEnd==null)return false;
+                try {
+                    List<LocalDate> missed=previewPastDueRecurringDates(
+                            LocalDate.parse(dt),frequency,catchUpEnd,true);
+                    if(!missed.isEmpty()) {
+                        promptPastDueRecurringChoice(missed,value,true,retroactiveRecurringChoice);
+                        return false;
+                    }
+                } catch(Exception error) {
+                    toast(error.getMessage()==null?"לא ניתן לחשב את מועדי החיוב שהוחמצו":error.getMessage());
+                    return false;
+                }
+            }
             if((existing==null||existing.recurringId==0)&&makeRecurring&&
                     linkManualTransactions&&!linkConfirmationAccepted[0]) {
                 String frequency=frequencyCodes[frequencyChoice.getSelectedItemPosition()];
@@ -1811,7 +1834,8 @@ public class MainActivity extends Activity {
                         existingManualId=selectedManualTransactionIds.iterator().next();
                     }
                     db.addTransactionWithRecurring(type,value,selected,description,dt,pay,
-                            frequency,endDate,endMode,durationMonths,existingManualId);
+                            frequency,endDate,endMode,durationMonths,existingManualId,
+                            retroactiveRecurringChoice[0]==2);
                 } else db.updateTransactionWithRecurring(existing.id,type,value,selected,description,dt,pay,
                         frequency,endDate,endMode,durationMonths,
                         linkManualTransactions?selectedManualTransactionIds:java.util.Collections.emptySet());
@@ -2183,6 +2207,58 @@ public class MainActivity extends Activity {
         int bottom=scroll.getScrollY()+scroll.getHeight()-dp(18);
         if(rect.bottom>bottom)scroll.smoothScrollTo(0,rect.bottom-scroll.getHeight()+dp(30));
         else if(rect.top<top)scroll.smoothScrollTo(0,Math.max(0,rect.top-dp(20)));
+    }
+
+    private List<LocalDate> previewPastDueRecurringDates(LocalDate firstDue,String frequency,
+            String endDate,boolean firstOccurrenceAlreadyRecorded) {
+        LocalDate today=LocalDate.now();
+        LocalDate anchor=firstDue;
+        LocalDate due=firstOccurrenceAlreadyRecorded
+                ?RecurringDates.next(firstDue,frequency,anchor):firstDue;
+        LocalDate end=endDate==null||endDate.trim().isEmpty()?null:LocalDate.parse(endDate);
+        List<LocalDate> dates=new ArrayList<>();
+        while(!due.isAfter(today)&&(end==null||!due.isAfter(end))) {
+            if(dates.size()>=5000)
+                throw new IllegalStateException("נמצאו יותר מדי מועדי חיוב שהוחמצו. יש לבדוק את ההוראה לפני שמירה.");
+            dates.add(due);
+            LocalDate following=RecurringDates.next(due,frequency,anchor);
+            if(!following.isAfter(due))
+                throw new IllegalStateException("לוח החיובים אינו מתקדם. לא בוצעו שינויים.");
+            due=following;
+        }
+        return dates;
+    }
+
+    private void promptPastDueRecurringChoice(List<LocalDate> dates,long amount,
+            boolean firstOccurrenceAlreadyRecorded,int[] choice) {
+        long total;
+        try { total=Math.multiplyExact(amount,(long)dates.size()); }
+        catch(ArithmeticException overflow) {
+            toast("סכום החיובים שהוחמצו חורג מהמגבלה. לא בוצעו שינויים.");
+            return;
+        }
+        StringBuilder message=new StringBuilder("נמצאו ").append(dates.size())
+                .append(" מועדי חיוב שכבר עברו. אם לא תימצא תנועה ידנית מתאימה, יירשמו חיובים בסך כולל של ")
+                .append(money(total)).append(".\n");
+        int shown=Math.min(6,dates.size());
+        for(int i=0;i<shown;i++)
+            message.append("\n").append(DateFormats.display(dates.get(i).toString()));
+        if(dates.size()>shown)message.append("\nועוד ").append(dates.size()-shown).append(" מועדים.");
+        message.append("\n\nאפשר לרשום את המועדים שהוחמצו, או להתחיל רק מהחיוב הבא. תנועות ידניות קיימות לא יוכפלו; התאמות שדורשות בדיקה יועברו להחלטה.");
+        if(firstOccurrenceAlreadyRecorded)
+            message.append("\nהתנועה שהוזנה כעת תישאר רשומה גם אם תבחר לדלג על המועדים שהוחמצו.");
+        showTrackedAlert(new AlertDialog.Builder(this)
+                .setTitle("נמצאו חיובים שמועדיהם עברו")
+                .setMessage(message.toString())
+                .setNeutralButton("ביטול",null)
+                .setNegativeButton("להתחיל מהמועד הבא",(dialog,which)->{
+                    choice[0]=2;
+                    toast("נבחר להתחיל מהמועד הבא. לחץ שוב על שמירה.");
+                })
+                .setPositiveButton("לרשום את המועדים שהוחמצו",(dialog,which)->{
+                    choice[0]=1;
+                    toast("נבחר לרשום את המועדים שהוחמצו. לחץ שוב על שמירה.");
+                }).create());
     }
 
     private LocalDate nextOccurrence(LocalDate date,String frequency) {
@@ -3821,6 +3897,26 @@ public class MainActivity extends Activity {
         RecurrenceEndControls endControls=addRecurringEndControls(form,next,existing,freq);
         boolean[] endBeforeNextConfirmed={false};
         boolean[] nextDuePreviewConfirmed={false};
+        int[] retroactiveRecurringChoice={0};
+        if(existing==null) {
+            amount.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){retroactiveRecurringChoice[0]=0;}
+                public void afterTextChanged(android.text.Editable s){}
+            });
+            next.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){retroactiveRecurringChoice[0]=0;}
+                public void afterTextChanged(android.text.Editable s){}
+            });
+            endControls.frequencyChanged=()->retroactiveRecurringChoice[0]=0;
+            endControls.modeChanged=()->retroactiveRecurringChoice[0]=0;
+            endControls.endDate.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){retroactiveRecurringChoice[0]=0;}
+                public void afterTextChanged(android.text.Editable s){}
+            });
+        }
         if(existing!=null){
             amount.setText(formatInput(existing.amount));
             note.setText(existing.note==null?"":existing.note);
@@ -3939,9 +4035,22 @@ public class MainActivity extends Activity {
             String paymentMethod=selectedPayment(payment,existing==null?null:existing.payment);
             String endMode=recurringEndMode(endControls);
             int durationMonths=recurringDurationMonths(endControls);
+            if(existing==null&&retroactiveRecurringChoice[0]==0) {
+                try {
+                    List<LocalDate> missed=previewPastDueRecurringDates(
+                            LocalDate.parse(n),frequency,endDate,false);
+                    if(!missed.isEmpty()) {
+                        promptPastDueRecurringChoice(missed,value,false,retroactiveRecurringChoice);
+                        return false;
+                    }
+                } catch(Exception error) {
+                    toast(error.getMessage()==null?"לא ניתן לחשב את מועדי החיוב שהוחמצו":error.getMessage());
+                    return false;
+                }
+            }
             String savedNextDue=n;
             if(existing==null)db.addRecurring(type,value,selected,description,paymentMethod,
-                    frequency,n,endDate,endMode,durationMonths);
+                    frequency,n,endDate,endMode,durationMonths,retroactiveRecurringChoice[0]==2);
             else {
                 db.updateRecurring(existing.id,type,value,selected,description,paymentMethod,
                         frequency,n,endDate,endMode,durationMonths);
