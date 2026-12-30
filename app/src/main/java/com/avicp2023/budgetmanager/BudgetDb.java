@@ -472,11 +472,61 @@ public class BudgetDb extends SQLiteOpenHelper {
      * linked, making both available actions reject the same slot.
      */
     private void repairLinkedPendingReviews(SQLiteDatabase database) {
-        // A recurring row may now be posted while a weak manual match is unresolved.
-        // Without a dedicated origin field the database cannot reliably distinguish
-        // that generated row from an older manually linked occurrence. Do not guess:
-        // preserve every positive pending decision until the user explicitly resolves it.
-        // Negative restore markers are handled by their separate, protected path.
+        List<ContentValues> stale=new ArrayList<>();
+        // candidate_count=0 is a legacy/migration marker with no manual candidate.
+        // Positive counts are real manual-match decisions; under the non-blocking
+        // flow the planned charge may already exist, but the user must still decide
+        // whether to link that manual payment or keep both transactions.
+        try(Cursor c=database.rawQuery(
+                "SELECT p.recurring_id,p.due_date,r.frequency,r.anchor_date,r.next_due,"+
+                        "COALESCE(r.end_date,''),r.pause_reason "+
+                        "FROM recurring_pending_reviews p JOIN recurring r ON r._id=p.recurring_id "+
+                        "WHERE p.candidate_count=0 ORDER BY p.due_date,p.recurring_id",null)) {
+            while(c.moveToNext()) {
+                long id=c.getLong(0);
+                LocalDate due;
+                try { due=LocalDate.parse(c.getString(1)); }
+                catch(Exception invalid) { continue; }
+                if(hasRecurringChargeInPeriod(database,id,due,c.getString(2),-1)) {
+                    ContentValues row=new ContentValues();
+                    row.put("id",id);row.put("due",due.toString());row.put("frequency",c.getString(2));
+                    row.put("anchor",c.getString(3));row.put("next",c.getString(4));
+                    row.put("end",c.getString(5));row.put("pause_reason",c.getString(6));
+                    stale.add(row);
+                }
+            }
+        }
+        for(ContentValues row:stale) {
+            long id=row.getAsLong("id");String dueText=row.getAsString("due");
+            database.delete("recurring_pending_reviews",
+                    "recurring_id=? AND due_date=? AND candidate_count=0",
+                    new String[]{String.valueOf(id),dueText});
+            boolean anotherPending=false;
+            try(Cursor remaining=database.rawQuery(
+                    "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",
+                    new String[]{String.valueOf(id)})) { anotherPending=remaining.moveToFirst(); }
+            String resolvedPause=row.getAsString("pause_reason");
+            // Restore-review markers require an explicit user decision. Only an ordinary
+            // REVIEW may be resumed automatically after its already-linked occurrence
+            // has been reconciled.
+            if(!"REVIEW".equals(resolvedPause)||anotherPending)continue;
+            LocalDate due=LocalDate.parse(dueText),next=LocalDate.parse(row.getAsString("next"));
+            LocalDate anchor=parseAnchor(row.getAsString("anchor"),row.getAsString("next"));
+            if(!next.isAfter(due))next=nextDate(due,row.getAsString("frequency"),anchor);
+            String endText=row.getAsString("end");
+            LocalDate end=endText==null||endText.trim().isEmpty()?null:LocalDate.parse(endText);
+            // The linked occurrence is resolved, but later missed slots may still
+            // need review. Do not resume into automatic catch-up during an upgrade.
+            next=queueOverdueRecurringReviews(database,id,row.getAsString("frequency"),
+                    anchor,next,end);
+            boolean pending=hasPendingRecurringReviewForRule(database,id);
+            boolean ended=end!=null&&next.isAfter(end);
+            ContentValues resume=new ContentValues();
+            resume.put("active",pending||ended?0:1);
+            resume.put("pause_reason",pending?"REVIEW":(ended?"ENDED":"NONE"));
+            resume.put("next_due",next.toString());
+            database.update("recurring",resume,"_id=?",new String[]{String.valueOf(id)});
+        }
     }
 
     private boolean isUnambiguousLegacyFrequencyPause(SQLiteDatabase database,ContentValues row) {
