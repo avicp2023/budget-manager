@@ -1647,9 +1647,11 @@ public class MainActivity extends Activity {
                         BudgetDb.ManualOccurrenceMatch match=matches.get(i);
                         String noteText=match.note==null||match.note.trim().isEmpty()
                                 ?"ללא תיאור":match.note.trim();
+                        String paymentText=match.manualPayment==null||match.manualPayment.trim().isEmpty()
+                                ?"לא צוין":match.manualPayment.trim();
                         labels[i]=DateFormats.display(match.date)+" · "+
                                 String.format(Locale.US,"%.2f ₪",match.amount/100.0)+
-                                " · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
+                                " · "+paymentText+" · "+noteText+" · חיוב "+DateFormats.display(match.matchedDue);
                         // Preselect no more than one exact-amount transaction per
                         // due date. Other candidates remain visible for an explicit choice.
                         selectedChoices[i]=match.amount==value&&preselectedDueDates.add(match.matchedDue);
@@ -1783,9 +1785,12 @@ public class MainActivity extends Activity {
                 int shown=Math.min(3,matches.size());
                 for(int i=0;i<shown;i++) {
                     BudgetDb.ManualOccurrenceMatch match=matches.get(i);
+                    String paymentText=match.manualPayment==null||match.manualPayment.trim().isEmpty()
+                            ?"לא צוין":match.manualPayment.trim();
                     details.append("\n").append(DateFormats.display(match.date)).append(" · ")
                             .append(String.format(Locale.US,"%.2f ₪",match.amount/100.0))
-                            .append(" · ").append(match.note==null||match.note.trim().isEmpty()
+                            .append(" · ").append(paymentText).append(" · ")
+                            .append(match.note==null||match.note.trim().isEmpty()
                                     ?"ללא תיאור":match.note.trim());
                 }
                 if(matches.size()>shown)details.append("\nועוד ").append(matches.size()-shown).append(" תנועות...");
@@ -3326,8 +3331,10 @@ public class MainActivity extends Activity {
                 String occupancy=match.occupied
                         ?" · כבר רשומה תנועה להוראה במועד הזה"
                         :"";
-                labels[i]=DateFormats.display(match.date)+" · "+money(match.amount)+" · "+description+
-                        " · "+(match.amountExact?"סכום זהה":"סכום קרוב")+" · חיוב "+
+                String payment=match.manualPayment==null||match.manualPayment.trim().isEmpty()
+                        ?"לא צוין":match.manualPayment.trim();
+                labels[i]=DateFormats.display(match.date)+" · "+money(match.amount)+" · "+payment+" · "+description+
+                        " · "+(match.amountExact?"סכום זהה":"סכום שונה")+" · חיוב "+
                         DateFormats.display(match.matchedDue)+occupancy;
             }
             showTrackedAlert(new AlertDialog.Builder(this)
@@ -3341,8 +3348,11 @@ public class MainActivity extends Activity {
                             return;
                         }
                         boolean replacing=selected.existingTransactionId>0;
+                        String manualPayment=selected.manualPayment==null||
+                                selected.manualPayment.trim().isEmpty()
+                                ?"לא צוין":selected.manualPayment.trim();
                         String message="התנועה הידנית מ־"+DateFormats.display(selected.date)+
-                                " בסך "+money(selected.amount)+" ("+description+") תשויך למועד "+
+                                " בסך "+money(selected.amount)+" ("+description+"; "+manualPayment+") תשויך למועד "+
                                 DateFormats.display(selected.matchedDue)+" של ההוראה.";
                         if(replacing) {
                             String oldDescription=selected.existingNote==null||
