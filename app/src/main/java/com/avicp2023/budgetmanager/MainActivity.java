@@ -1411,7 +1411,7 @@ public class MainActivity extends Activity {
         };
         android.os.Handler searchHandler=new android.os.Handler(android.os.Looper.getMainLooper());
         Runnable debouncedRefresh=()->{
-            if(search.isAttachedToWindow())refresh.run();
+            if(search.isAttachedToWindow())refreshAction[0].run();
         };
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
