@@ -2465,7 +2465,9 @@ public class BudgetDb extends SQLiteOpenHelper {
     /**
      * Reactivates a rule only after an explicit choice about past-due occurrences.
      * When registerMissing is true, only unrecorded slots without a matching manual
-     * transaction are generated. When false, all overdue slots are deliberately skipped.
+     * candidate are generated. Dates with manual candidates remain individually reviewable.
+     * When false, overdue slots without manual candidates are skipped; candidate dates
+     * remain pending for an individual user decision.
      */
     public RecurringActivationResult reactivateRecurring(long id,boolean registerMissing) {
         SQLiteDatabase database=getWritableDatabase();

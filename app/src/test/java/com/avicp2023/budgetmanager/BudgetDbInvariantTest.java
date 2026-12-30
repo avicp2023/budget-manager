@@ -2587,7 +2587,7 @@ public class BudgetDbInvariantTest {
                 db.categories("EXPENSE").size()>0);
     }
 
-    @Test public void distantManualMatchRequiresExactAmountAndExactNoteOrPayment() {
+    @Test public void sameCategoryTransactionsInsideHalfCycleRemainManualCandidates() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(10);
         long exactNote=db.addTransaction("EXPENSE",25000,category,"ארנונה",
