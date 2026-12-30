@@ -3273,4 +3273,4 @@ public class BudgetDbInvariantTest {
         for(BudgetDb.RecurringPendingReview review:db.pendingRecurringReviews())
             assertFalse(review.chargeAlreadyRegistered);
     }
-
+}
