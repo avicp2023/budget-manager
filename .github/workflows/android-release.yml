@@ -87,7 +87,7 @@ jobs:
             exit 1
           fi
 
-          NOTES=".github/release-notes/$TAG.md"
+          NOTES="docs/releases/$TAG.md"
           if [[ ! -s "$NOTES" ]]; then
             echo "::error::Missing release notes file: $NOTES"
             exit 1
