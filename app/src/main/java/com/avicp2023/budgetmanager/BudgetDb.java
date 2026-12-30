@@ -2485,10 +2485,9 @@ public class BudgetDb extends SQLiteOpenHelper {
                 due=following;
             }
             boolean ended=end!=null&&due.isAfter(end);
-            boolean pendingAfterReactivation=hasPendingRecurringReviews(id);
             ContentValues update=new ContentValues();
-            update.put("active",pendingAfterReactivation||ended?0:1);
-            update.put("pause_reason",pendingAfterReactivation?"REVIEW":(ended?"ENDED":"NONE"));
+            update.put("active",ended?0:1);
+            update.put("pause_reason",ended?"ENDED":"NONE");
             update.put("next_due",due.toString());
             update.put("anchor_date",anchor.toString());
             if(database.update("recurring",update,"_id=?",
