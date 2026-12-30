@@ -1967,7 +1967,8 @@ public class BudgetDb extends SQLiteOpenHelper {
                     // separately pre-entered upcoming payment, not a late payment
                     // already made. Do not let it suppress today's overdue occurrence.
                     if(paid.isAfter(due)&&paid.isAfter(LocalDate.now()))continue;
-                    if(paidAmount!=amount||(!exactNote&&!exactPayment))continue;
+                    if(paidAmount!=amount&&!exactNote)continue;
+                    if(paidAmount==amount&&!exactNote&&!exactPayment)continue;
                 }
                 ContentValues row=new ContentValues();row.put("_id",c.getLong(0));
                 row.put("date",c.getString(1));row.put("amount",c.getLong(2));
