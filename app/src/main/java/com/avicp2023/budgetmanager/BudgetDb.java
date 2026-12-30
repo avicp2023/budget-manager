@@ -2396,6 +2396,17 @@ public class BudgetDb extends SQLiteOpenHelper {
         return found;
     }
 
+    /** Returns the persisted amount for an exact transaction row. */
+    public long transactionAmountById(long transactionId) {
+        if(transactionId<=0)throw new IllegalArgumentException("מזהה התנועה אינו תקין");
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT amount FROM transactions WHERE _id=? LIMIT 1",
+                new String[]{String.valueOf(transactionId)})) {
+            if(!c.moveToFirst())throw new IllegalStateException("התנועה שאמורה להיות מוחלפת כבר אינה קיימת.");
+            return c.getLong(0);
+        }
+    }
+
     public boolean hasPendingRecurringReviews(long recurringId) {
         try(Cursor c=getReadableDatabase().rawQuery(
                 "SELECT 1 FROM recurring_pending_reviews WHERE recurring_id=? LIMIT 1",

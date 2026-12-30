@@ -687,6 +687,21 @@ public class MainActivity extends Activity {
     }
 
     static String pendingRecurringDecisionStatusText(BudgetDb.RecurringPendingReview review) {
+        return pendingRecurringDecisionStatusText(review,false);
+    }
+
+    static String pendingRecurringDecisionStatusText(BudgetDb.RecurringPendingReview review,
+            boolean ruleEnded) {
+        if(ruleEnded) {
+            String chargeStatus=review.chargeAlreadyRegistered
+                    ?"החיוב המחזורי למועד האחרון כבר נרשם."
+                    :"החיוב למועד האחרון טרם נרשם.";
+            String nextStep=review.chargeAlreadyRegistered
+                    ?" אפשר לקשר תנועה מתאימה או להשאיר את שתי התנועות."
+                    :" בחר כיצד לטפל בתנועה הידנית; אין צורך להפעיל מחדש את ההוראה.";
+            return "ההוראה הסתיימה. "+chargeStatus+
+                    " ההחלטה לגבי המועד האחרון עדיין פתוחה."+nextStep;
+        }
         if(review.chargeAlreadyRegistered)
             return "החיוב המחזורי כבר נרשם. "+
                     (review.ruleActive?"ההוראה ממשיכה לפעול.":"ההוראה מושהית.")+
@@ -694,6 +709,11 @@ public class MainActivity extends Activity {
         return review.ruleActive
                 ?"ההוראה ממשיכה לפעול, אך החיוב למועד הזה טרם נרשם. בחר כיצד לטפל בתנועה הידנית."
                 :"ההוראה מושהית והחיוב למועד הזה טרם נרשם. אפשר להפעיל את ההוראה; ההחלטה על התנועה הידנית תישאר פתוחה לטיפול בנפרד.";
+    }
+
+    static String buildRecurringReplacementConfirmationText(String existingAmountText) {
+        return "\n\nכבר נרשם חיוב מחזורי של "+existingAmountText+
+                " למועד הזה. רק לאחר אישורך החיוב הקיים יוסר והתנועה הידנית תישמר במקומו.";
     }
 
     static String buildManualRecurringLinkAmountsText(long scheduledAmount,long manualAmount,
@@ -3026,7 +3046,9 @@ public class MainActivity extends Activity {
                     " · "+money(review.amount)+" · "+DateFormats.display(review.dueDate);
             StringBuilder message=new StringBuilder();
             message.append("נמצאו ").append(matches.size()).append(" תנועות ידניות אפשריות למועד הזה.\n");
-            message.append(pendingRecurringDecisionStatusText(review));
+            BudgetDb.RecurringRule currentRule=db.recurringRule(review.recurringId);
+            boolean ruleEnded=currentRule!=null&&"ENDED".equals(currentRule.pauseReason);
+            message.append(pendingRecurringDecisionStatusText(review,ruleEnded));
             if(matches.isEmpty()) {
                 if(review.chargeAlreadyRegistered) {
                     message.append("\n\nלא נמצאה כרגע תנועה ידנית מתאימה. החיוב המחזורי שכבר נרשם יישאר.");
@@ -3183,9 +3205,10 @@ public class MainActivity extends Activity {
         String message="לשייך את התנועה מ־"+DateFormats.display(match.date)+" ("+note+") למועד ההוראה "+
                 DateFormats.display(review.dueDate)+"?\n\n"+
                 buildManualRecurringLinkAmountsText(scheduledAmount,match.amount,meaningful);
-        if(replaceId>0)
-            message+="\n\nכבר נרשם חיוב מחזורי של "+money(review.amount)+
-                    " למועד הזה. רק לאחר אישורך החיוב הקיים יוסר והתנועה הידנית תישמר במקומו.";
+        if(replaceId>0) {
+            long replacedTransactionAmount=db.transactionAmountById(replaceId);
+            message+=buildRecurringReplacementConfirmationText(money(replacedTransactionAmount));
+        }
         showTrackedAlert(new AlertDialog.Builder(this).setTitle("אישור קישור תנועה").setMessage(message)
                 .setNegativeButton("ביטול",null)
                 .setPositiveButton("כן, זו אותה הוצאה",(d,w)->{

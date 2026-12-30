@@ -3355,6 +3355,34 @@ public class BudgetDbInvariantTest {
         assertEquals("התאמה אפשרית",MainActivity.manualCandidateStrengthLabel(true));
     }
 
+    @Test public void endedRecurringInstructionDoesNotSuggestReactivation() {
+        BudgetDb.RecurringPendingReview ended=new BudgetDb.RecurringPendingReview(
+                1,LocalDate.now().toString(),380000,"דיור","שכירות","MONTHLY",false,false,false);
+        String message=MainActivity.pendingRecurringDecisionStatusText(ended,true);
+        assertTrue(message.contains("ההוראה הסתיימה"));
+        assertTrue(message.contains("ההחלטה לגבי המועד האחרון עדיין פתוחה"));
+        assertTrue(message.contains("אין צורך להפעיל מחדש את ההוראה"));
+        assertFalse(message.contains("אפשר להפעיל את ההוראה"));
+    }
+
+    @Test public void replacementConfirmationUsesTheExistingTransactionAmount() {
+        String message=MainActivity.buildRecurringReplacementConfirmationText("₪3,500.00");
+        assertTrue(message.contains("₪3,500.00"));
+        assertFalse(message.contains("₪3,800.00"));
+    }
+
+    @Test public void transactionAmountLookupReadsTheExistingRecurringRowNotTheUpdatedRuleAmount() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long ruleId=db.addRecurring("EXPENSE",380000,category,"rent",
+                "כרטיס אשראי","MONTHLY",due.toString(),"","NONE",0);
+        insertRecurringTransaction(ruleId,350000,category,"חיוב קודם בסכום המקורי",
+                due.toString(),due.toString());
+        long existingId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
+        assertTrue(existingId>0);
+        assertEquals(350000L,db.transactionAmountById(existingId));
+    }
+
     @Test public void restoredPausedReviewCountsDistinctDueDatesNotCandidateRows() {
         String due=LocalDate.now().toString();
         BudgetDb.ManualOccurrenceMatch row=new BudgetDb.ManualOccurrenceMatch(
