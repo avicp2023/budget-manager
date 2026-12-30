@@ -818,13 +818,39 @@ public class BudgetDb extends SQLiteOpenHelper {
     public long addTransactionWithRecurring(String type, long amount, Category category, String note,
                                             String date, String payment, String frequency, String endDate,
                                             String endMode, int durationMonths,long existingManualTransactionId) {
+        return addTransactionWithRecurring(type,amount,category,note,date,payment,frequency,
+                endDate,endMode,durationMonths,existingManualTransactionId,false);
+    }
+
+    public long addTransactionWithRecurring(String type, long amount, Category category, String note,
+                                            String date, String payment, String frequency, String endDate,
+                                            String endMode, int durationMonths,long existingManualTransactionId,
+                                            boolean skipOverdueOccurrences) {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
             if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
             requireValidAmount(amount);
             LocalDate firstDate = LocalDate.parse(date);
+            String normalizedEndMode = normalizeEndMode(endMode, endDate, durationMonths);
+            validateRecurringEndDate(firstDate,endDate,normalizedEndMode,durationMonths);
+            String resolvedEnd=resolvedEndDate(firstDate,endDate,normalizedEndMode,durationMonths);
+            LocalDate endLimit=resolvedEnd==null||resolvedEnd.trim().isEmpty()
+                    ?null:LocalDate.parse(resolvedEnd);
             LocalDate nextDue = nextDate(firstDate, frequency, firstDate);
+            if(skipOverdueOccurrences) {
+                int advances=0;
+                while(!nextDue.isAfter(LocalDate.now())&&
+                        (endLimit==null||!nextDue.isAfter(endLimit))) {
+                    if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                        throw new IllegalStateException("לוח החיובים חרג ממגבלת הבטיחות בזמן דילוג על מועדים שהוחמצו.");
+                    LocalDate following=nextDate(nextDue,frequency,firstDate);
+                    if(!following.isAfter(nextDue))
+                        throw new IllegalStateException("לוח החיובים אינו מתקדם.");
+                    nextDue=following;
+                }
+            }
+            boolean endedBeforeNext=endLimit!=null&&nextDue.isAfter(endLimit);
             ContentValues rule = new ContentValues();
             rule.put("type", type);
             rule.put("amount", amount);
@@ -838,12 +864,11 @@ public class BudgetDb extends SQLiteOpenHelper {
             rule.put("anchor_date", firstDate.toString());
             rule.put("start_date", firstDate.toString());
             rule.put("schedule_start_date",firstDate.toString());
-            String normalizedEndMode = normalizeEndMode(endMode, endDate, durationMonths);
-            validateRecurringEndDate(firstDate,endDate,normalizedEndMode,durationMonths);
-            rule.put("end_date", resolvedEndDate(firstDate, endDate, normalizedEndMode, durationMonths));
+            rule.put("end_date", resolvedEnd);
             rule.put("end_mode", normalizedEndMode);
             rule.put("duration_months", normalizedEndMode.equals("DURATION") ? durationMonths : 0);
-            rule.put("active", 1);rule.put("pause_reason","NONE");
+            rule.put("active", endedBeforeNext?0:1);
+            rule.put("pause_reason",endedBeforeNext?"ENDED":"NONE");
             long ruleId = database.insertOrThrow("recurring", null, rule);
             long transactionId;
             if(existingManualTransactionId>0) {
@@ -1540,21 +1565,46 @@ public class BudgetDb extends SQLiteOpenHelper {
     public long addRecurring(String type, long amount, Category category, String note, String payment,
                              String frequency, String nextDue, String endDate, String endMode,
                              int durationMonths) {
+        return addRecurring(type,amount,category,note,payment,frequency,nextDue,endDate,
+                endMode,durationMonths,false);
+    }
+
+    public long addRecurring(String type, long amount, Category category, String note, String payment,
+                             String frequency, String nextDue, String endDate, String endMode,
+                             int durationMonths,boolean skipOverdueOccurrences) {
         if(category==null)throw new IllegalArgumentException("יש לבחור קטגוריה");
         requireValidAmount(amount);
         LocalDate anchor=LocalDate.parse(nextDue);
         String normalizedEndMode=normalizeEndMode(endMode,endDate,durationMonths);
         validateRecurringEndDate(anchor,endDate,normalizedEndMode,durationMonths);
+        String resolvedEnd=resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths);
+        LocalDate endLimit=resolvedEnd==null||resolvedEnd.trim().isEmpty()
+                ?null:LocalDate.parse(resolvedEnd);
+        LocalDate effectiveNext=anchor;
+        if(skipOverdueOccurrences) {
+            int advances=0;
+            while(!effectiveNext.isAfter(LocalDate.now())&&
+                    (endLimit==null||!effectiveNext.isAfter(endLimit))) {
+                if(++advances>MAX_RECURRENCE_ADVANCES_PER_RULE)
+                    throw new IllegalStateException("לוח החיובים חרג ממגבלת הבטיחות בזמן דילוג על מועדים שהוחמצו.");
+                LocalDate following=nextDate(effectiveNext,frequency,anchor);
+                if(!following.isAfter(effectiveNext))
+                    throw new IllegalStateException("לוח החיובים אינו מתקדם.");
+                effectiveNext=following;
+            }
+        }
+        boolean endedBeforeNext=endLimit!=null&&effectiveNext.isAfter(endLimit);
         ContentValues v = new ContentValues(); v.put("type", type); v.put("amount", amount); v.put("category_id", category.id);
         v.put("category_name", category.name); v.put("category_icon", storeCategoryIcon(getWritableDatabase(),category.icon)); v.put("note", note);
         v.put("payment", normalizeRecurringPayment(payment));
-        v.put("frequency", frequency); v.put("next_due", nextDue); v.put("anchor_date", nextDue);
+        v.put("frequency", frequency); v.put("next_due", effectiveNext.toString()); v.put("anchor_date", nextDue);
         v.put("start_date", nextDue);
         v.put("schedule_start_date",nextDue);
-        v.put("end_date", resolvedEndDate(anchor,endDate,normalizedEndMode,durationMonths));
+        v.put("end_date", resolvedEnd);
         v.put("end_mode",normalizedEndMode);
         v.put("duration_months",normalizedEndMode.equals("DURATION")?durationMonths:0);
-        v.put("active", 1); v.put("pause_reason","NONE");
+        v.put("active", endedBeforeNext?0:1);
+        v.put("pause_reason",endedBeforeNext?"ENDED":"NONE");
         return getWritableDatabase().insert("recurring", null, v);
     }
 

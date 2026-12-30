@@ -42,6 +42,64 @@ public class BudgetDbInvariantTest {
         if(context!=null)context.deleteDatabase("budget_manager.db");
     }
 
+    @Test public void standaloneRecurringCanStartAtNextFutureDueWithoutChangingItsOriginalAnchor() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate originalStart=LocalDate.now().minusMonths(3);
+        long ruleId=db.addRecurring("EXPENSE",12500,category,"הוראה עם התחלה בעבר",
+                "כרטיס אשראי","MONTHLY",originalStart.toString(),"","NONE",0,true);
+
+        BudgetDb.RecurringRule rule=db.recurringRule(ruleId);
+        assertEquals(originalStart.toString(),rule.anchorDate);
+        assertEquals(originalStart.toString(),rule.startDate);
+        assertTrue(LocalDate.parse(rule.nextDue).isAfter(LocalDate.now()));
+        db.processRecurring();
+
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0,rows.getInt(0));
+        }
+    }
+
+    @Test public void transactionBasedRecurringCanSkipMissedSlotsButKeepTheFirstTransaction() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate originalStart=LocalDate.now().minusMonths(3);
+        long transactionId=db.addTransactionWithRecurring("EXPENSE",12500,category,
+                "תנועה ראשונה בסדרה",originalStart.toString(),"כרטיס אשראי",
+                "MONTHLY","","NONE",0,0,true);
+        assertTrue(transactionId>0);
+        long ruleId=0;
+        try(Cursor row=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(transactionId)})) {
+            assertTrue(row.moveToFirst());
+            ruleId=row.getLong(0);
+        }
+        assertTrue(ruleId>0);
+        BudgetDb.RecurringRule rule=db.recurringRule(ruleId);
+        assertEquals(originalStart.toString(),rule.anchorDate);
+        assertTrue(LocalDate.parse(rule.nextDue).isAfter(LocalDate.now()));
+        db.processRecurring();
+
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
+                new String[]{String.valueOf(ruleId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(1,rows.getInt(0));
+        }
+    }
+
+    @Test public void explicitEarlierDataStartCanBeSavedWithoutChangingTransactions() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        db.addTransaction("EXPENSE",10000,category,"תנועה ראשונה",today.toString(),"מזומן");
+        LocalDate earlier=today.minusDays(12);
+        db.setDataStartDate(earlier.toString());
+        assertEquals(earlier.toString(),db.dataStartDate());
+        assertEquals(1,db.transactions("","ALL",today.toString(),today.toString()).size());
+    }
+
     @Test public void ambiguousManualPaymentQueuesOnlyOneDueAndDoesNotPauseRecurringRule() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
