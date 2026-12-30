@@ -713,6 +713,10 @@ public class MainActivity extends Activity {
         return "מועדים עם תנועה ידנית אפשרית: "+preview.manualReviewDueCount;
     }
 
+    static String manualCandidateStrengthLabel(boolean meaningfulCandidate) {
+        return meaningfulCandidate?"התאמה אפשרית":"התאמה חלשה — נדרש אישור מפורש";
+    }
+
     private void renderHome() {
         LinearLayout b=body();
         LocalDate today=LocalDate.now();
@@ -3364,9 +3368,11 @@ public class MainActivity extends Activity {
                         :"";
                 String payment=match.manualPayment==null||match.manualPayment.trim().isEmpty()
                         ?"לא צוין":match.manualPayment.trim();
+                boolean meaningful=db.isMeaningfulManualCandidate(rule.id,match.transactionId);
                 labels[i]=DateFormats.display(match.date)+" · "+money(match.amount)+" · "+payment+" · "+description+
-                        " · "+(match.amountExact?"סכום זהה":"סכום שונה")+" · חיוב "+
-                        DateFormats.display(match.matchedDue)+occupancy;
+                        " · "+(match.amountExact?"סכום זהה":"סכום שונה")+" · "+
+                        manualCandidateStrengthLabel(meaningful)+" · סכום ההוראה "+money(rule.amount)+
+                        " · חיוב "+DateFormats.display(match.matchedDue)+occupancy;
             }
             showTrackedAlert(new AlertDialog.Builder(this)
                     .setTitle("בחירת תנועה לקישור להוראה")

@@ -3350,6 +3350,9 @@ public class BudgetDbInvariantTest {
         assertTrue(message.contains("3,700.00 ₪"));
         assertTrue(message.contains("200.00 ₪"));
         assertTrue(message.contains("התאמה חלשה"));
+        assertEquals("התאמה חלשה — נדרש אישור מפורש",
+                MainActivity.manualCandidateStrengthLabel(false));
+        assertEquals("התאמה אפשרית",MainActivity.manualCandidateStrengthLabel(true));
     }
 
     @Test public void restoredPausedReviewCountsDistinctDueDatesNotCandidateRows() {
