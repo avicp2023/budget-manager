@@ -183,7 +183,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void closeAmountPaidBeforeDueIsOfferedAsCandidateButNotLinkedAutomatically() {
+    @Test public void closeAmountPaidBeforeDueIsReviewedButNotOfferedForManualLink() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(2);
         LocalDate earlyPayment=due.minusDays(1);
@@ -197,12 +197,16 @@ public class BudgetDbInvariantTest {
         List<BudgetDb.RecurringPendingReview> pending=db.pendingRecurringReviews();
         assertEquals(1,pending.size());
         assertEquals(due.toString(),pending.get(0).dueDate);
-        List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(ruleId,due.toString());
-        assertEquals(1,matches.size());
-        assertEquals(manualId,matches.get(0).transactionId);
-        assertFalse("a close amount must be explicitly reviewed, not treated as exact",matches.get(0).amountExact);
-        assertEquals(6230L,matches.get(0).amountDifference);
+        assertTrue("a close but different amount is reviewed by duplicate prevention, not offered for linking",
+                db.previewManualTransactionsForDue(ruleId,due.toString()).isEmpty());
         assertTrue("the monthly instruction remains active",db.recurringRule(ruleId).active);
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0L,rows.getLong(0));
+            assertEquals(41230L,rows.getLong(1));
+        }
     }
 
     @Test public void linkResumesOnlyLegacySystemPausedRuleAndDoesNotResumeUserPausedRule() {
@@ -2694,7 +2698,7 @@ public class BudgetDbInvariantTest {
                 db.categories("EXPENSE").size()>0);
     }
 
-    @Test public void sameCategoryTransactionsInsideHalfCycleRemainManualCandidates() {
+    @Test public void sameCategoryTransactionsInsideHalfCycleOfferOnlyExactAmounts() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(10);
         long exactNote=db.addTransaction("EXPENSE",25000,category,"ארנונה",
@@ -2709,13 +2713,12 @@ public class BudgetDbInvariantTest {
         List<BudgetDb.ManualOccurrenceMatch> matches=
                 db.previewManualTransactionsForDue(ruleId,due.toString());
 
-        assertEquals("all same-category/type payments inside half a cycle remain candidates",3,matches.size());
+        assertEquals("only exact-amount same-category/type transactions are link candidates",2,matches.size());
         assertTrue(matches.stream().anyMatch(m->m.transactionId==exactNote));
         assertTrue(matches.stream().anyMatch(m->m.transactionId==wrongDetails));
-        assertTrue(matches.stream().anyMatch(m->m.transactionId==wrongAmount));
-        BudgetDb.ManualOccurrenceMatch changedAmount=matches.stream()
-                .filter(m->m.transactionId==wrongAmount).findFirst().orElseThrow();
-        assertFalse("different amount is shown but never auto-matched",changedAmount.amountExact);
+        assertFalse("a different amount is not offered, even with an identical description",
+                matches.stream().anyMatch(m->m.transactionId==wrongAmount));
+        assertTrue(matches.stream().allMatch(m->m.amountExact));
     }
 
     @Test public void unsupportedBackupFormatIsRejectedBeforeExistingDataIsReplaced() throws Exception {
@@ -2997,7 +3000,7 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void exactInstructionDescriptionFindsChangedManualAmountWithoutCreatingDuplicate() {
+    @Test public void exactInstructionDescriptionTriggersReviewButDoesNotOfferChangedManualAmount() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now().minusDays(3);
         LocalDate paid=due.minusDays(3);
@@ -3013,21 +3016,27 @@ public class BudgetDbInvariantTest {
         assertFalse("same description holds the planned charge for review",
                 pending.get(0).chargeAlreadyRegistered);
         assertEquals(due.toString(),pending.get(0).dueDate);
-        List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(ruleId,due.toString());
-        assertEquals(1,matches.size());
-        assertEquals(manualId,matches.get(0).transactionId);
-        assertFalse(matches.get(0).amountExact);
-        assertTrue(db.isMeaningfulManualCandidate(ruleId,manualId));
+        assertTrue("same-description, different-amount transaction is not offered for linking",
+                db.previewManualTransactionsForDue(ruleId,due.toString()).isEmpty());
+        assertTrue("same description may still trigger duplicate-prevention review",
+                db.isMeaningfulManualCandidate(ruleId,manualId));
         try(Cursor c=db.getReadableDatabase().rawQuery(
                 "SELECT COUNT(*) FROM transactions WHERE recurring_id=?",
                 new String[]{String.valueOf(ruleId)})) {
             assertTrue(c.moveToFirst());
-            assertEquals("the planned charge is not posted while the exact description awaits review",0,c.getInt(0));
+            assertEquals("the planned charge remains withheld for the pending review",0,c.getInt(0));
+        }
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0L,rows.getLong(0));
+            assertEquals(80000L,rows.getLong(1));
         }
     }
 
 
-        @Test public void weakManualMatchDoesNotBlockRecurringChargeAndCanReplaceItOnExplicitLink() {
+        @Test public void weakManualMatchDoesNotBlockRecurringChargeAndCannotBeLinkedEvenWithOverride() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
         long manualId=db.addTransaction("EXPENSE",99100,category,"קנייה מזדמנת",
@@ -3040,35 +3049,37 @@ public class BudgetDbInvariantTest {
         assertEquals(0,db.pendingRecurringReviewCount());
         assertFalse(db.hasUnpostedPendingRecurringReviews(ruleId));
 
-        List<BudgetDb.ManualOccurrenceMatch> matches=db.previewManualTransactionsForDue(ruleId,due.toString());
-        assertEquals(1,matches.size());
-        assertEquals(manualId,matches.get(0).transactionId);
+        assertTrue("a different-amount transaction is not shown as a link candidate",
+                db.previewManualTransactionsForDue(ruleId,due.toString()).isEmpty());
         assertFalse(db.isMeaningfulManualCandidate(ruleId,manualId));
 
         long generatedId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
         assertTrue(generatedId>0);
-        try {
-            db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId);
-            throw new AssertionError("weak candidates must be rejected by the default database API");
-        } catch(IllegalStateException expected) {
-            assertTrue(expected.getMessage().contains("מועמדת חלשה"));
+        for(boolean allowWeakCandidate:new boolean[]{false,true}) {
+            try {
+                db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),
+                        generatedId,allowWeakCandidate);
+                throw new AssertionError("a different amount must never be linkable");
+            } catch(IllegalStateException expected) {
+                assertTrue(expected.getMessage().contains("התנועה אינה מתאימה עוד"));
+            }
+            assertEquals(generatedId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
         }
-        assertTrue("the generated row must remain intact until a user explicitly confirms",
-                db.recurringOccurrenceIdForDue(ruleId,due.toString())==generatedId);
-
-        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
-        assertEquals(0,db.pendingRecurringReviewCount());
-        assertEquals(manualId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
         try(Cursor rows=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*),SUM(CASE WHEN _id=? AND recurring_id=? THEN 1 ELSE 0 END),"+
-                        "SUM(CASE WHEN recurring_id=? AND recurring_due=? THEN 1 ELSE 0 END) "+
-                        "FROM transactions WHERE _id=? OR (recurring_id=? AND recurring_due=?)",
-                new String[]{String.valueOf(manualId),String.valueOf(ruleId),String.valueOf(ruleId),
-                        due.toString(),String.valueOf(manualId),String.valueOf(ruleId),due.toString()})) {
+                "SELECT recurring_id,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0L,rows.getLong(0));
+            assertEquals(99100L,rows.getLong(1));
+        }
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT COUNT(*),MAX(recurring_id),MAX(amount) FROM transactions "+
+                        "WHERE recurring_id=? AND recurring_due=?",
+                new String[]{String.valueOf(ruleId),due.toString()})) {
             assertTrue(rows.moveToFirst());
             assertEquals(1,rows.getInt(0));
-            assertEquals(1,rows.getInt(1));
-            assertEquals(1,rows.getInt(2));
+            assertEquals(ruleId,rows.getLong(1));
+            assertEquals(50000L,rows.getLong(2));
         }
     }
 
