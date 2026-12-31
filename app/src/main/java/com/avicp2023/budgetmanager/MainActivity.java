@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private boolean locked = false;
     private boolean categoryTransactionsOpen = false;
     private boolean recurringManagementOpen = false;
+    private boolean upcomingRecurringOpen = false;
     private boolean categoryManagementOpen = false;
     private String categorySearchText = "";
     private String recurringSearchText = "";
@@ -342,6 +343,12 @@ public class MainActivity extends Activity {
         if (categoryManagementOpen) {
             categoryManagementOpen = false;
             categorySearchText = "";
+            currentTab = 3;
+            render();
+            return;
+        }
+        if (upcomingRecurringOpen) {
+            upcomingRecurringOpen = false;
             currentTab = 3;
             render();
             return;
@@ -643,7 +650,8 @@ public class MainActivity extends Activity {
         recurringRuleCache.clear();
         if(db!=null)for(BudgetDb.RecurringRule rule:db.recurringRules())
             recurringRuleCache.put(rule.id,rule);
-        if (recurringManagementOpen) renderRecurringManagementPage();
+        if (upcomingRecurringOpen) renderUpcomingRecurringPage();
+        else if (recurringManagementOpen) renderRecurringManagementPage();
         else if (categoryManagementOpen) renderCategoryManagementPage();
         else if (categoryTransactionsOpen) renderCategoryTransactionsPage();
         else if (currentTab == 0) renderHome();
@@ -3057,6 +3065,15 @@ public class MainActivity extends Activity {
             currentTab=3;
             render();
         }),params(-1,45,0,8,0,0));
+        recurringShortcut.addView(actionButton("הצגת החיובים הבאים",Color.rgb(37,99,235),()->{
+            upcomingRecurringOpen=true;
+            recurringManagementOpen=false;
+            categoryManagementOpen=false;
+            categorySearchText="";
+            recurringSearchText="";
+            currentTab=3;
+            render();
+        }),params(-1,45,0,8,0,0));
         recurringShortcut.setOnClickListener(v->{
             recurringManagementOpen=true;
             recurringSearchText="";
@@ -3390,6 +3407,196 @@ public class MainActivity extends Activity {
             processRecurringInBackground();render();
             if(db.pendingRecurringReviewCount()>0)showPendingRecurringReviewDialog();
         } catch(Exception error) { toast(error.getMessage()==null?"לא ניתן לרשום את החיוב הנפרד":error.getMessage()); }
+    }
+
+
+    private void renderUpcomingRecurringPage() {
+        LinearLayout b=body();
+        LinearLayout header=row();
+        header.addView(text("החיובים הבאים",21,Color.rgb(18,45,86),true),
+                new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(actionButton("חזרה להגדרות",Color.rgb(103,122,148),()->{
+            upcomingRecurringOpen=false;
+            currentTab=3;
+            render();
+        }));
+        b.addView(header,params(-1,-2,0,0,0,8));
+        b.addView(text("רשימה מאוחדת של החיובים העתידיים מכל ההוראות הפעילות, לפי תאריך.",
+                11,Color.rgb(103,122,148),false),params(-1,-2,0,0,0,5));
+        b.addView(text("מוצגים רק חיובים שטרם נרשמו. תנועה שכבר הוזנה מראש נשארת ברשימת התנועות ולא תופיע כאן שוב.",
+                10,Color.rgb(45,92,158),false),params(-1,-2,0,0,0,10));
+
+        List<BudgetDb.RecurringRule> rules=db.recurringRules();
+        LocalDate today=LocalDate.now();
+        LocalDate oneYearEnd=today.plusMonths(12);
+        LocalDate forecastEnd=oneYearEnd;
+        int activeRules=0,pausedRules=0;
+        for(BudgetDb.RecurringRule rule:rules) {
+            if(!rule.active) {
+                pausedRules++;
+                continue;
+            }
+            activeRules++;
+            if(rule.endDate!=null&&!rule.endDate.trim().isEmpty()) {
+                try {
+                    LocalDate ruleEnd=LocalDate.parse(rule.endDate);
+                    if(ruleEnd.isAfter(forecastEnd))forecastEnd=ruleEnd;
+                } catch(Exception invalidEndDate) {
+                    android.util.Log.w("BudgetManager","Invalid recurring end date for rule "+rule.id);
+                }
+            }
+        }
+
+        List<BudgetDb.RecurringForecastItem> allForecast=
+                db.recurringForecastItems("ALL",0,today.toString(),forecastEnd.toString());
+        List<BudgetDb.RecurringForecastItem> forecast=new ArrayList<>();
+        Map<Long,Integer> remainingByRule=new LinkedHashMap<>();
+        Map<Long,String> lastDueByRule=new LinkedHashMap<>();
+        for(BudgetDb.RecurringForecastItem occurrence:allForecast) {
+            BudgetDb.RecurringRule rule=occurrence.rule;
+            // An instruction without an end date has an infinite schedule. Show
+            // a useful 12-month window for it, while finite rules show every
+            // remaining unposted occurrence through their stored end boundary.
+            if((rule.endDate==null||rule.endDate.trim().isEmpty()) &&
+                    LocalDate.parse(occurrence.dueDate).isAfter(oneYearEnd))continue;
+            forecast.add(occurrence);
+            Integer count=remainingByRule.get(rule.id);
+            remainingByRule.put(rule.id,count==null?1:count+1);
+            lastDueByRule.put(rule.id,occurrence.dueDate);
+        }
+
+        LinearLayout overview=card();
+        overview.addView(text("מצב כל ההוראות",15,Color.rgb(18,45,86),true));
+        overview.addView(text(rules.size()+" הוראות בסך הכול · "+activeRules+
+                " פעילות · "+pausedRules+" מושהות",11,Color.rgb(103,122,148),false),
+                params(-1,-2,0,5,0,7));
+        overview.addView(text("בהוראות עם תאריך סיום מוצגים כל המועדים שנותרו. בהוראות ללא תאריך סיום מוצגים 12 החודשים הקרובים.",
+                10,Color.rgb(103,122,148),false));
+        b.addView(overview,params(-1,-2,0,0,0,10));
+
+        if(!rules.isEmpty()) {
+            LinearLayout ruleStatus=card();
+            ruleStatus.addView(text("פירוט לפי הוראה",15,Color.rgb(18,45,86),true));
+            for(BudgetDb.RecurringRule rule:rules) {
+                LinearLayout item=row();
+                item.setPadding(0,dp(7),0,dp(7));
+                item.addView(categoryIconView(rule.categoryIcon,34,softCategoryColor(rule.categoryId)),
+                        params(34,34,0,0,0,0));
+                LinearLayout labels=new LinearLayout(this);
+                labels.setOrientation(LinearLayout.VERTICAL);
+                labels.setPadding(dp(8),0,dp(4),0);
+                labels.addView(text(("INCOME".equals(rule.type)?"הכנסה":"הוצאה")+" · "+
+                        rule.categoryName+" · "+money(rule.amount),12,Color.rgb(29,67,119),true));
+                String description=rule.note==null||rule.note.trim().isEmpty()
+                        ?"ללא תיאור":rule.note.trim();
+                labels.addView(text(description+" · "+frequencyHeb(rule.frequency),
+                        10,Color.rgb(103,122,148),false));
+                if(!rule.active) {
+                    String pausedLabel="מושהית על ידך";
+                    if("ENDED".equals(rule.pauseReason))pausedLabel="ההוראה הסתיימה";
+                    else if("REVIEW".equals(rule.pauseReason))pausedLabel="מושהית לצורך בדיקה";
+                    labels.addView(text(pausedLabel+" · לא נכללת בחיובים הצפויים",
+                            10,Color.rgb(145,105,69),true));
+                } else {
+                    int remaining=remainingByRule.containsKey(rule.id)?remainingByRule.get(rule.id):0;
+                    String status=remaining>0
+                            ?"נותרו "+remaining+" חיובים שטרם נרשמו"
+                            :"אין חיובים נוספים שטרם נרשמו בטווח המוצג";
+                    String last=lastDueByRule.get(rule.id);
+                    if(last!=null)status+=" · האחרון בטווח: "+DateFormats.display(last);
+                    labels.addView(text(status,10,Color.rgb(35,120,98),true));
+                    labels.addView(text(rule.endDate==null||rule.endDate.trim().isEmpty()
+                            ?"ללא תאריך סיום · מוצגים 12 חודשים קדימה"
+                            :"תוקף ההוראה עד: "+displayEndDate(rule.endDate),
+                            10,Color.rgb(103,122,148),false));
+                }
+                item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                item.setOnClickListener(v->showRecurringDialog(rule.type,rule));
+                ruleStatus.addView(item,params(-1,-2,0,0,0,0));
+                addDivider(ruleStatus);
+            }
+            b.addView(ruleStatus,params(-1,-2,0,0,0,10));
+        }
+
+        LinearLayout filters=row();
+        Spinner typeFilter=spinner(new String[]{"כל החיובים","הוצאות בלבד","הכנסות בלבד"});
+        filters.addView(typeFilter,new LinearLayout.LayoutParams(0,dp(48),1));
+        b.addView(filters,params(-1,-2,0,0,0,6));
+        EditText search=edit("חיפוש לפי קטגוריה, תיאור או סכום",InputType.TYPE_CLASS_TEXT);
+        search.setSingleLine(true);
+        b.addView(search,params(-1,48,0,0,0,6));
+        TextView totalsLabel=text("",11,Color.rgb(45,92,158),true);
+        b.addView(totalsLabel,params(-1,-2,0,2,0,4));
+        TextView countLabel=text("",11,Color.rgb(103,122,148),true);
+        b.addView(countLabel,params(-1,-2,0,2,0,6));
+        LinearLayout results=new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        b.addView(results,params(-1,-2,0,0,0,0));
+
+        Runnable refresh=()->{
+            if(!search.isAttachedToWindow())return;
+            String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            String queryDigits=query.replaceAll("[^0-9]","");
+            int selectedType=typeFilter.getSelectedItemPosition();
+            results.removeAllViews();
+            int visible=0;
+            long visibleIncome=0,visibleExpenses=0;
+            for(BudgetDb.RecurringForecastItem occurrence:forecast) {
+                BudgetDb.RecurringRule rule=occurrence.rule;
+                boolean income="INCOME".equals(rule.type);
+                if(selectedType==1&&income)continue;
+                if(selectedType==2&&!income)continue;
+                String note=rule.note==null||rule.note.trim().isEmpty()
+                        ?"ללא תיאור":rule.note.trim();
+                String amountText=String.format(Locale.US,"%.2f",rule.amount/100.0);
+                String dateText=DateFormats.display(occurrence.dueDate);
+                String searchable=(rule.categoryName+" "+note+" "+amountText+" "+
+                        dateText+" "+frequencyHeb(rule.frequency)).toLowerCase(Locale.ROOT);
+                String amountDigits=amountText.replaceAll("[^0-9]","");
+                if(!query.isEmpty()&&!searchable.contains(query)&&
+                        (queryDigits.isEmpty()||!amountDigits.contains(queryDigits)))continue;
+
+                visible++;
+                if(income)visibleIncome+=rule.amount;else visibleExpenses+=rule.amount;
+                LinearLayout item=card();
+                LinearLayout line=row();
+                line.addView(categoryIconView(rule.categoryIcon,38,softCategoryColor(rule.categoryId)),
+                        params(38,38,0,0,0,0));
+                LinearLayout details=new LinearLayout(this);
+                details.setOrientation(LinearLayout.VERTICAL);
+                details.setPadding(dp(8),0,dp(4),0);
+                details.addView(text(dateText+" · "+rule.categoryName,13,
+                        Color.rgb(29,67,119),true));
+                details.addView(text(note,11,Color.rgb(55,78,108),false));
+                String payment=(rule.payment==null||rule.payment.trim().isEmpty())
+                        ?"לא צוין":rule.payment.trim();
+                details.addView(text(frequencyHeb(rule.frequency)+" · "+payment,
+                        10,Color.rgb(103,122,148),false));
+                line.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+                TextView amount=text((income?"+":"−")+money(rule.amount),14,
+                        income?Color.rgb(35,145,112):Color.rgb(190,74,91),true);
+                amount.setMaxLines(1);
+                line.addView(amount);
+                item.addView(line);
+                results.addView(item,params(-1,-2,0,0,0,7));
+            }
+            totalsLabel.setText("סך החיובים בתצוגה: הכנסות +"+money(visibleIncome)+
+                    " · הוצאות −"+money(visibleExpenses));
+            countLabel.setText("מוצגים "+visible+" חיובים עתידיים שטרם נרשמו");
+            if(visible==0)results.addView(emptyMessage(query.isEmpty()
+                    ?"אין חיובים עתידיים שטרם נרשמו בטווח המוצג."
+                    :"לא נמצאו חיובים שמתאימים לחיפוש או לסינון."));
+        };
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){refresh.run();}
+            public void afterTextChanged(android.text.Editable s){}
+        });
+        typeFilter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View view,int position,long id){refresh.run();}
+            public void onNothingSelected(AdapterView<?> parent){}
+        });
+        refresh.run();
     }
 
     private void renderRecurringManagementPage() {
