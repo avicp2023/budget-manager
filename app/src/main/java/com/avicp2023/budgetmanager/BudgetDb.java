@@ -873,8 +873,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             long transactionId;
             if(existingManualTransactionId>0) {
                 boolean matchingManualFound=false;
-                for(ContentValues match:findManualTransactionsForDue(database,type,amount,
-                        category.id,category.name,firstDate,frequency,note,payment)) {
+                for(ContentValues match:findExactManualTransactionsForDue(database,type,amount,
+                        category.id,category.name,firstDate,frequency,firstDate,note,payment)) {
                     if(match.getAsLong("_id")==existingManualTransactionId) {
                         matchingManualFound=true;
                         break;
@@ -1045,8 +1045,8 @@ public class BudgetDb extends SQLiteOpenHelper {
             throw new IllegalArgumentException("נתוני ההוראה אינם תקינים");
         LocalDate due=LocalDate.parse(firstDate);
         List<ManualOccurrenceMatch> out=new ArrayList<>();
-        for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),type,amount,
-                category.id,category.name,due,frequency,expectedNote,expectedPayment)) {
+        for(ContentValues row:findExactManualTransactionsForDue(getReadableDatabase(),type,amount,
+                category.id,category.name,due,frequency,due,expectedNote,expectedPayment)) {
             out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),
                     row.getAsLong("amount"),row.getAsString("note"),due.toString()));
         }
@@ -1085,12 +1085,12 @@ public class BudgetDb extends SQLiteOpenHelper {
             LocalDate firstNextDue,String frequency,String note,String endDate) {
         List<ContentValues> candidates=new ArrayList<>();
         String sql="SELECT _id,date,amount,COALESCE(note,'') FROM transactions WHERE _id<>? AND recurring_id=0 AND type=? "+
-                "AND category_id=? AND date>? ";
+                "AND category_id=? AND amount=? AND date>? ";
         List<String> args=new ArrayList<>();
         args.add(String.valueOf(firstTransactionId));args.add(type);
-        args.add(String.valueOf(categoryId));args.add(firstDate.toString());
-        // Amount is deliberately not a filter: a rent or bill may have changed.
-        // The UI shows each amount and requires an explicit per-row user selection.
+        args.add(String.valueOf(categoryId));args.add(String.valueOf(amount));args.add(firstDate.toString());
+        // Only exact-amount transactions are offered for linking; different amounts
+        // remain ordinary transactions and cannot be selected as recurring occurrences.
         sql+="ORDER BY date,_id LIMIT 10000";
         try(Cursor c=database.rawQuery(sql,args.toArray(new String[0]))) {
             while(c.moveToNext()) {
@@ -2029,6 +2029,20 @@ public class BudgetDb extends SQLiteOpenHelper {
     }
 
     /**
+     * Candidate lists used for an actual manual link are strict: only a transaction
+     * with the exact amount of the recurring instruction may be selected. The broader
+     * same-category scan below remains available to recurring duplicate-prevention
+     * logic, which must be able to notice a possible variable bill without offering
+     * that different amount as a link.
+     */
+    private List<ContentValues> findExactManualTransactionsForDue(SQLiteDatabase database,String type,long amount,
+            long categoryId,String categoryName,LocalDate due,String frequency,LocalDate scheduleAnchor,
+            String expectedNote,String expectedPayment) {
+        return findManualTransactionsForDue(database,type,amount,categoryId,categoryName,due,frequency,
+                scheduleAnchor,expectedNote,expectedPayment,true);
+    }
+
+    /**
      * A manual payment can be a few days early or late, but it belongs only to
      * the closest scheduled due date. The narrow window prevents old same-category
      * purchases from blocking a bill many weeks or months later. The nearest-slot
@@ -2038,6 +2052,13 @@ public class BudgetDb extends SQLiteOpenHelper {
     private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
             String categoryName,LocalDate due,String frequency,LocalDate scheduleAnchor,
             String expectedNote,String expectedPayment) {
+        return findManualTransactionsForDue(database,type,amount,categoryId,categoryName,due,frequency,
+                scheduleAnchor,expectedNote,expectedPayment,false);
+    }
+
+    private List<ContentValues> findManualTransactionsForDue(SQLiteDatabase database,String type,long amount,long categoryId,
+            String categoryName,LocalDate due,String frequency,LocalDate scheduleAnchor,
+            String expectedNote,String expectedPayment,boolean exactAmountOnly) {
         LocalDate previous=previousRecurringDue(due,frequency,scheduleAnchor);
         LocalDate following=nextDate(due,frequency,scheduleAnchor);
         long previousCycleDays=ChronoUnit.DAYS.between(previous,due);
@@ -2055,6 +2076,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         args.add(type);args.add(start.toString());args.add(finish.toString());
         if(categoryId>0){sql+="category_id=? AND ";args.add(String.valueOf(categoryId));}
         else {sql+="category_name=? AND ";args.add(categoryName==null?"":categoryName);}
+        if(exactAmountOnly){sql+="amount=? AND ";args.add(String.valueOf(amount));}
         String note=expectedNote==null?"":expectedNote.trim();
         String payment=expectedPayment==null?"":expectedPayment.trim();
         // Every same-category/type transaction in the nearest half-cycle is a
@@ -2171,7 +2193,7 @@ public class BudgetDb extends SQLiteOpenHelper {
                 existingAmount=occupied.get(0).getAsLong("amount");
                 existingPayment=occupied.get(0).getAsString("payment");
             }
-            for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
+            for(ContentValues row:findExactManualTransactionsForDue(database,rule.type,rule.amount,
                     rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue),rule.note,rule.payment)) {
                 long transactionId=row.getAsLong("_id");
                 if(!seenTransactions.add(transactionId))continue;
@@ -2237,7 +2259,7 @@ public class BudgetDb extends SQLiteOpenHelper {
             }
 
             boolean candidateFound=false,meaningfulCandidate=false;
-            for(ContentValues row:findManualTransactionsForDue(database,rule.type,rule.amount,
+            for(ContentValues row:findExactManualTransactionsForDue(database,rule.type,rule.amount,
                     rule.categoryId,rule.categoryName,due,rule.frequency,parseAnchor(rule.anchorDate,rule.nextDue),rule.note,rule.payment)) {
                 if(row.getAsLong("_id")==transactionId) {
                     candidateFound=true;
@@ -2550,7 +2572,7 @@ public class BudgetDb extends SQLiteOpenHelper {
         RecurringRule rule=recurringRule(recurringId);if(rule==null)throw new IllegalArgumentException("ההוראה המחזורית לא נמצאה");
         LocalDate due=LocalDate.parse(dueText),anchor=parseAnchor(rule.anchorDate,rule.nextDue);
         List<ManualOccurrenceMatch> out=new ArrayList<>();
-        for(ContentValues row:findManualTransactionsForDue(getReadableDatabase(),rule.type,rule.amount,
+        for(ContentValues row:findExactManualTransactionsForDue(getReadableDatabase(),rule.type,rule.amount,
                 rule.categoryId,rule.categoryName,due,rule.frequency,anchor,rule.note,rule.payment)) {
             long actual=row.getAsLong("amount");
             out.add(new ManualOccurrenceMatch(row.getAsLong("_id"),row.getAsString("date"),actual,row.getAsString("note"),
