@@ -1956,24 +1956,29 @@ public class BudgetDbInvariantTest {
         }
     }
 
-    @Test public void weeklyManualLinkUsesTheUpcomingDueDateAndAllowsPerRowSelection() {
+    @Test public void weeklyManualLinkOffersOnlyExactAmountsAndAllowsPerRowSelection() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate firstDate=LocalDate.now().minusDays(24);
         long firstId=db.addTransaction("EXPENSE",500000,category,"שכירות",
                 firstDate.toString(),"כרטיס אשראי");
         LocalDate firstManualDate=firstDate.plusDays(6);
-        LocalDate secondManualDate=firstDate.plusDays(13);
+        LocalDate mismatchedManualDate=firstDate.plusDays(13);
+        LocalDate secondManualDate=firstDate.plusDays(20);
         long firstManualId=db.addTransaction("EXPENSE",500000,category,"שכירות",
                 firstManualDate.toString(),"כרטיס אשראי");
-        long secondManualId=db.addTransaction("EXPENSE",510000,category,"שכירות מעודכנת",
+        long mismatchedManualId=db.addTransaction("EXPENSE",510000,category,"שכירות מעודכנת",
+                mismatchedManualDate.toString(),"כרטיס אשראי");
+        long secondManualId=db.addTransaction("EXPENSE",500000,category,"שכירות",
                 secondManualDate.toString(),"כרטיס אשראי");
 
         List<BudgetDb.ManualOccurrenceMatch> matches=db.previewMatchingManualOccurrenceDetails(
                 firstId,"EXPENSE",500000,category.id,firstDate.toString(),"WEEKLY","","");
         assertEquals(2,matches.size());
         assertEquals(firstDate.plusWeeks(1).toString(),matches.get(0).matchedDue);
-        assertEquals(firstDate.plusWeeks(2).toString(),matches.get(1).matchedDue);
-        assertEquals(510000,matches.get(1).amount);
+        assertEquals(firstDate.plusWeeks(3).toString(),matches.get(1).matchedDue);
+        assertEquals(500000,matches.get(1).amount);
+        assertEquals(secondManualDate.toString(),matches.get(1).date);
+        assertFalse(matches.stream().anyMatch(match->match.transactionId==mismatchedManualId));
 
         java.util.Set<Long> selected=new java.util.LinkedHashSet<>();
         selected.add(secondManualId);
@@ -1985,14 +1990,20 @@ public class BudgetDbInvariantTest {
                 new String[]{String.valueOf(secondManualId)})) {
             assertTrue(linked.moveToFirst());
             assertEquals(ruleId,linked.getLong(0));
-            assertEquals(firstDate.plusWeeks(2).toString(),linked.getString(1));
-            assertEquals("the actual historical amount must be preserved",510000L,linked.getLong(2));
+            assertEquals(firstDate.plusWeeks(3).toString(),linked.getString(1));
+            assertEquals("the exact historical amount must be preserved",500000L,linked.getLong(2));
         }
         try(Cursor unlinked=db.getReadableDatabase().rawQuery(
                 "SELECT recurring_id FROM transactions WHERE _id=?",
                 new String[]{String.valueOf(firstManualId)})) {
             assertTrue(unlinked.moveToFirst());
-            assertEquals("unselected candidate must remain a manual transaction",0L,unlinked.getLong(0));
+            assertEquals("unselected exact candidate must remain a manual transaction",0L,unlinked.getLong(0));
+        }
+        try(Cursor unlinked=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(mismatchedManualId)})) {
+            assertTrue(unlinked.moveToFirst());
+            assertEquals("a different-amount transaction must remain manual",0L,unlinked.getLong(0));
         }
     }
 
@@ -3342,7 +3353,7 @@ public class BudgetDbInvariantTest {
         assertTrue(summary.contains("הוראות מושהות: 3"));
     }
 
-    @Test public void variableRent3700Against3500CanBeLinkedOnlyAfterExplicitConfirmation() {
+    @Test public void variableRent3700Against3500IsNotOfferedOrLinkable() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
         long manualId=db.addTransaction("EXPENSE",370000,category,"שכר דירה ששולם",
@@ -3356,29 +3367,25 @@ public class BudgetDbInvariantTest {
         long generatedId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
         assertTrue(generatedId>0);
         assertFalse(db.isMeaningfulManualCandidate(ruleId,manualId));
+        assertTrue("different-amount rows must not appear as manual link candidates",
+                db.previewManualTransactionsForDue(ruleId,due.toString()).isEmpty());
         try {
-            db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId);
-            throw new AssertionError("the default link API must not silently accept a weak candidate");
+            db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
+            throw new AssertionError("even explicit weak-match confirmation must not link a different amount");
         } catch(IllegalStateException expected) {
-            assertTrue(expected.getMessage().contains("מועמדת חלשה"));
+            assertTrue(expected.getMessage().contains("התנועה אינה מתאימה עוד"));
         }
-
-        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
-
-        assertEquals(manualId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
+        assertEquals(generatedId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
         try(Cursor rows=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*),MAX(amount),MAX(recurring_id),MAX(recurring_due) "+
-                        "FROM transactions WHERE recurring_id=? AND recurring_due=?",
-                new String[]{String.valueOf(ruleId),due.toString()})) {
+                "SELECT recurring_id,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
             assertTrue(rows.moveToFirst());
-            assertEquals(1,rows.getInt(0));
+            assertEquals(0L,rows.getLong(0));
             assertEquals(370000L,rows.getLong(1));
-            assertEquals(ruleId,rows.getLong(2));
-            assertEquals(due.toString(),rows.getString(3));
         }
     }
 
-    @Test public void variableElectricity420Against300CanBeLinkedAfterExplicitConfirmation() {
+    @Test public void variableElectricity420Against300IsNotOfferedOrLinkable() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate due=LocalDate.now();
         long manualId=db.addTransaction("EXPENSE",42000,category,"חשבון חשמל",
@@ -3391,13 +3398,19 @@ public class BudgetDbInvariantTest {
         long generatedId=db.recurringOccurrenceIdForDue(ruleId,due.toString());
         assertTrue(generatedId>0);
         assertFalse(db.isMeaningfulManualCandidate(ruleId,manualId));
-        db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
-        assertEquals(manualId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
+        assertTrue(db.previewManualTransactionsForDue(ruleId,due.toString()).isEmpty());
+        try {
+            db.linkManualTransactionToRecurring(ruleId,manualId,due.toString(),generatedId,true);
+            throw new AssertionError("a different electricity bill amount must not be linkable");
+        } catch(IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("התנועה אינה מתאימה עוד"));
+        }
+        assertEquals(generatedId,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
         try(Cursor rows=db.getReadableDatabase().rawQuery(
-                "SELECT COUNT(*),MAX(amount) FROM transactions WHERE recurring_id=? AND recurring_due=?",
-                new String[]{String.valueOf(ruleId),due.toString()})) {
+                "SELECT recurring_id,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(manualId)})) {
             assertTrue(rows.moveToFirst());
-            assertEquals(1,rows.getInt(0));
+            assertEquals(0L,rows.getLong(0));
             assertEquals(42000L,rows.getLong(1));
         }
     }
@@ -3473,6 +3486,85 @@ public class BudgetDbInvariantTest {
         }
         for(BudgetDb.RecurringPendingReview review:db.pendingRecurringReviews())
             assertFalse(review.chargeAlreadyRegistered);
+    }
+
+    @Test public void transactionSummaryFiltersMatchTheSelectedTransactionType() {
+        LocalDate today=LocalDate.now();
+        String start=today.minusDays(5).toString(),end=today.toString();
+        db.setDataStartDate(start);
+        BudgetDb.Category incomeCategory=db.categories("INCOME").get(0);
+        BudgetDb.Category expenseCategory=db.categories("EXPENSE").get(0);
+        db.addTransaction("INCOME",120000,incomeCategory,"הכנסה לסיכום",today.toString(),"העברה בנקאית");
+        db.addTransaction("EXPENSE",30000,expenseCategory,"הוצאה ראשונה",today.toString(),"מזומן");
+        db.addTransaction("EXPENSE",15000,expenseCategory,"הוצאה שנייה",today.minusDays(1).toString(),"מזומן");
+
+        BudgetDb.TransactionListSummary all=db.transactionListSummary("","ALL",start,end);
+        BudgetDb.TransactionListSummary income=db.transactionListSummary("","INCOME",start,end);
+        BudgetDb.TransactionListSummary expense=db.transactionListSummary("","EXPENSE",start,end);
+        assertEquals(3L,all.count);
+        assertEquals(120000L,all.incomeTotal);
+        assertEquals(45000L,all.expenseTotal);
+        assertEquals(1L,income.count);
+        assertEquals(120000L,income.incomeTotal);
+        assertEquals(0L,income.expenseTotal);
+        assertEquals(2L,expense.count);
+        assertEquals(0L,expense.incomeTotal);
+        assertEquals(45000L,expense.expenseTotal);
+
+        List<BudgetDb.TransactionRecord> incomeRows=db.transactions("","INCOME",start,end,50,0);
+        List<BudgetDb.TransactionRecord> expenseRows=db.transactions("","EXPENSE",start,end,50,0);
+        assertEquals(1,incomeRows.size());
+        assertTrue(incomeRows.stream().allMatch(row->"INCOME".equals(row.type)));
+        assertEquals(2,expenseRows.size());
+        assertTrue(expenseRows.stream().allMatch(row->"EXPENSE".equals(row.type)));
+
+        assertEquals("סך ההכנסות: ",MainActivity.transactionSummaryTitle("INCOME"));
+        assertEquals("סך ההוצאות: ",MainActivity.transactionSummaryTitle("EXPENSE"));
+        assertEquals("סך התנועות (הכנסות + הוצאות): ",MainActivity.transactionSummaryTitle("ALL"));
+        assertEquals(120000L,MainActivity.transactionSummaryTotal("INCOME",income));
+        assertEquals(45000L,MainActivity.transactionSummaryTotal("EXPENSE",expense));
+        assertEquals(165000L,MainActivity.transactionSummaryTotal("ALL",all));
+    }
+
+    @Test public void manualLinkSuggestionsAndLinkApiRequireAnExactAmount() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate due=LocalDate.now();
+        long differentAmountSameDescription=db.addTransaction("EXPENSE",370000,category,"שכירות",
+                due.minusDays(1).toString(),"העברה בנקאית");
+        long exactAmountDifferentDescription=db.addTransaction("EXPENSE",350000,category,"תשלום בפועל",
+                due.minusDays(2).toString(),"העברה בנקאית");
+        long ruleId=db.addRecurring("EXPENSE",350000,category,"שכירות",
+                "העברה בנקאית","MONTHLY",due.toString(),"","NONE",0);
+
+        List<BudgetDb.ManualOccurrenceMatch> dueCandidates=
+                db.previewManualTransactionsForDue(ruleId,due.toString());
+        assertEquals(1,dueCandidates.size());
+        assertEquals(exactAmountDifferentDescription,dueCandidates.get(0).transactionId);
+        assertEquals(350000L,dueCandidates.get(0).amount);
+        assertTrue(dueCandidates.get(0).amountExact);
+
+        List<BudgetDb.ManualOccurrenceMatch> newRuleCandidates=
+                db.previewManualTransactionsForNewRecurring("EXPENSE",350000,category,
+                        due.toString(),"MONTHLY","שכירות","העברה בנקאית");
+        assertEquals(1,newRuleCandidates.size());
+        assertEquals(exactAmountDifferentDescription,newRuleCandidates.get(0).transactionId);
+
+        try {
+            db.linkManualTransactionToRecurring(ruleId,differentAmountSameDescription,due.toString(),0,true);
+            throw new AssertionError("a same-description transaction with a different amount must not be linked");
+        } catch(IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("התנועה אינה מתאימה עוד"));
+        }
+        try(Cursor rows=db.getReadableDatabase().rawQuery(
+                "SELECT recurring_id,amount FROM transactions WHERE _id=?",
+                new String[]{String.valueOf(differentAmountSameDescription)})) {
+            assertTrue(rows.moveToFirst());
+            assertEquals(0L,rows.getLong(0));
+            assertEquals(370000L,rows.getLong(1));
+        }
+
+        db.linkManualTransactionToRecurring(ruleId,exactAmountDifferentDescription,due.toString(),0,false);
+        assertEquals(exactAmountDifferentDescription,db.recurringOccurrenceIdForDue(ruleId,due.toString()));
     }
 
     @Test public void transactionPagesAreOrderedAndWholeResultSummaryIncludesEveryMatch() {

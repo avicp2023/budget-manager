@@ -751,6 +751,19 @@ public class MainActivity extends Activity {
         return meaningfulCandidate?"התאמה אפשרית":"התאמה חלשה — נדרש אישור מפורש";
     }
 
+    static String transactionSummaryTitle(String filter) {
+        if("INCOME".equals(filter))return "סך ההכנסות: ";
+        if("EXPENSE".equals(filter))return "סך ההוצאות: ";
+        return "סך התנועות (הכנסות + הוצאות): ";
+    }
+
+    static long transactionSummaryTotal(String filter,BudgetDb.TransactionListSummary summary) {
+        if(summary==null)return 0;
+        if("INCOME".equals(filter))return summary.incomeTotal;
+        if("EXPENSE".equals(filter))return summary.expenseTotal;
+        return summary.incomeTotal+summary.expenseTotal;
+    }
+
     private void renderHome() {
         LinearLayout b=body();
         LocalDate today=LocalDate.now();
@@ -1383,13 +1396,14 @@ public class MainActivity extends Activity {
                     query,f,start,end,transactionVisibleLimit,0);
             LinearLayout totals=card();
             totals.addView(text("נמצאו "+allMatches.count+" תנועות",13,Color.rgb(20,48,91),true));
-            totals.addView(text("סך התנועות (הכנסות + הוצאות): "+
-                    money(allMatches.incomeTotal+allMatches.expenseTotal),
+            totals.addView(text(transactionSummaryTitle(f)+money(transactionSummaryTotal(f,allMatches)),
                     19,Color.rgb(37,99,235),true));
-            totals.addView(text("הכנסות: "+money(allMatches.incomeTotal)+"  ·  הוצאות: "+
-                    money(allMatches.expenseTotal)+"  ·  מאזן: "+
-                    money(allMatches.incomeTotal-allMatches.expenseTotal),
-                    11,Color.rgb(103,122,148),false));
+            if("ALL".equals(f)) {
+                String summaryDetails="הכנסות: "+money(allMatches.incomeTotal)+"  ·  הוצאות: "+
+                        money(allMatches.expenseTotal)+"  ·  מאזן: "+
+                        money(allMatches.incomeTotal-allMatches.expenseTotal);
+                totals.addView(text(summaryDetails,11,Color.rgb(103,122,148),false));
+            }
             if(range!=null)totals.addView(text("טווח: "+DateFormats.display(start)+" – "+
                     DateFormats.display(end),10,Color.rgb(103,122,148),false));
             summary.addView(totals);
