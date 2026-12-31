@@ -1384,6 +1384,19 @@ public class BudgetDb extends SQLiteOpenHelper {
     /** A single source of truth for every not-yet-recorded recurring occurrence in a date range. */
     public List<RecurringForecastItem> recurringForecastItems(String type,long categoryId,
                                                                String start,String end) {
+        return recurringForecastItemsInternal(type,categoryId,0,start,end);
+    }
+
+    /** Returns unposted occurrences for exactly one recurring instruction. */
+    public List<RecurringForecastItem> recurringForecastItemsForRule(long recurringRuleId,
+                                                                       String start,String end) {
+        if(recurringRuleId<=0)throw new IllegalArgumentException("recurringRuleId must be positive");
+        return recurringForecastItemsInternal("ALL",0,recurringRuleId,start,end);
+    }
+
+    private List<RecurringForecastItem> recurringForecastItemsInternal(String type,long categoryId,
+                                                                         long onlyRecurringRuleId,
+                                                                         String start,String end) {
         if(!"ALL".equals(type)&&!"INCOME".equals(type)&&!"EXPENSE".equals(type))
             throw new IllegalArgumentException("type must be ALL, INCOME or EXPENSE");
         LocalDate from=LocalDate.parse(start);
@@ -1395,6 +1408,7 @@ public class BudgetDb extends SQLiteOpenHelper {
 
         for(RecurringRule rule:recurringRules()) {
             try {
+                if(onlyRecurringRuleId>0&&rule.id!=onlyRecurringRuleId)continue;
                 if(!rule.active)continue;
                 if(!"ALL".equals(type)&&!type.equals(rule.type))continue;
                 if(categoryId>0&&rule.categoryId!=categoryId)continue;

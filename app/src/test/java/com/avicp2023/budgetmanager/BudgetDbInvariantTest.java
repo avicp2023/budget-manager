@@ -42,6 +42,22 @@ public class BudgetDbInvariantTest {
         if(context!=null)context.deleteDatabase("budget_manager.db");
     }
 
+    @Test public void recurringForecastForRuleReturnsOnlyThatInstruction() {
+        BudgetDb.Category category=db.categories("EXPENSE").get(0);
+        LocalDate today=LocalDate.now();
+        long firstRule=db.addRecurring("EXPENSE",10000,category,"הוראה ראשונה",
+                "כרטיס אשראי","YEARLY",today.plusDays(10).toString(),"","NONE",0);
+        db.addRecurring("EXPENSE",20000,category,"הוראה שנייה",
+                "כרטיס אשראי","YEARLY",today.plusDays(20).toString(),"","NONE",0);
+
+        List<BudgetDb.RecurringForecastItem> selected=
+                db.recurringForecastItemsForRule(firstRule,today.toString(),today.plusMonths(12).toString());
+
+        assertEquals(1,selected.size());
+        assertEquals(firstRule,selected.get(0).rule.id);
+        assertEquals(today.plusDays(10).toString(),selected.get(0).dueDate);
+    }
+
     @Test public void standaloneRecurringCanStartAtNextFutureDueWithoutChangingItsOriginalAnchor() {
         BudgetDb.Category category=db.categories("EXPENSE").get(0);
         LocalDate originalStart=LocalDate.now().minusMonths(3);
